@@ -20,6 +20,10 @@ jobs:
   verify:
     name: verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Bash on every OS: Windows' default PowerShell fails a multi-line step only on its last command, which hid failing checks.
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 60
     strategy:
       fail-fast: false

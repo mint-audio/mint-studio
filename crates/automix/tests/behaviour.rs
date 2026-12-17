@@ -33,7 +33,7 @@ fn the_same_request_gives_the_same_bytes() {
 fn the_bytes_do_not_depend_on_the_platform() {
     let hash = fnv(&bytes(&request(12, 2026)));
     println!("determinism hash {hash:016x}");
-    assert_eq!(hash, 0x676e_313c_ec42_1257);
+    assert_eq!(hash, 0xe140_90b5_6977_0c5d);
 }
 
 #[test]

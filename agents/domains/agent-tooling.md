@@ -28,9 +28,9 @@
 - **Read before editing:** [agents/orchestration.md](../orchestration.md), [docs/glossary.md](../../docs/glossary.md)
 - **Contracts owned:** Shared glossary ([docs/glossary.md](../../docs/glossary.md))
 
-### Owned files (38)
+### Owned files (39)
 
-- `./` `.gitignore`, `AGENTS.md`, `Cargo.toml`, `README.md`, `package.json`
+- `./` `.gitattributes`, `.gitignore`, `AGENTS.md`, `Cargo.toml`, `README.md`, `package.json`
 - `.github/skills/orchestrate/` `SKILL.md`
 - `.github/skills/task-tracking/` `SKILL.md`
 - `.github/workflows/` `agents.yml`
