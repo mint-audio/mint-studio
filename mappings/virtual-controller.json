@@ -1,0 +1,607 @@
+{
+  "schema": 1,
+  "id": "org.mint.mapping.virtual-controller",
+  "name": "Mint virtual controller",
+  "version": "1.0.0",
+  "author": "Mint Studio",
+  "description": "Layout of the software test controller (two decks, channel = deck, ch16 = mixer). Used by CI trace replay; needs no hardware.",
+  "match": {
+    "midi": {
+      "in": "^Mint Virtual Controller( \\d+)?$",
+      "out": "^Mint Virtual Controller( \\d+)?$"
+    },
+    "priority": 0
+  },
+  "inputs": [
+    {
+      "on": "midi:note:ch1:0x00",
+      "control": "deck.1.play",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:note:ch1:0x01",
+      "control": "deck.1.cue"
+    },
+    {
+      "on": "midi:note:ch1:0x02",
+      "control": "deck.1.sync",
+      "value": "phase",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x03",
+      "control": "deck.1.pfl",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc14:ch1:0x00",
+      "control": "deck.1.fader",
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:cc14:ch1:0x01",
+      "control": "deck.1.tempo",
+      "scale": {
+        "range": [
+          0.92,
+          1.08
+        ],
+        "curve": "detent"
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x10",
+      "control": "deck.1.eq.low",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "curve": "detent",
+        "center": 1
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x11",
+      "control": "deck.1.eq.mid",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "curve": "detent",
+        "center": 1
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x12",
+      "control": "deck.1.eq.high",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "curve": "detent",
+        "center": 1
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x13",
+      "control": "deck.1.filter",
+      "scale": {
+        "range": [
+          -1,
+          1
+        ],
+        "curve": "detent"
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x24",
+      "control": "deck.1.jog",
+      "mode": "relative-twos"
+    },
+    {
+      "on": "midi:note:ch1:0x20",
+      "control": "deck.1.jog.touch"
+    },
+    {
+      "on": "midi:note:ch1:0x30",
+      "control": "deck.1.hotcue.1.trigger"
+    },
+    {
+      "on": "midi:note:ch1:0x31",
+      "control": "deck.1.hotcue.2.trigger"
+    },
+    {
+      "on": "midi:note:ch1:0x32",
+      "control": "deck.1.hotcue.3.trigger"
+    },
+    {
+      "on": "midi:note:ch1:0x33",
+      "control": "deck.1.hotcue.4.trigger"
+    },
+    {
+      "on": "midi:cc:ch1:0x40",
+      "control": "deck.1.stem.voice.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch1:0x50",
+      "control": "deck.1.stem.voice.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc:ch1:0x41",
+      "control": "deck.1.stem.drums.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch1:0x51",
+      "control": "deck.1.stem.drums.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc:ch1:0x42",
+      "control": "deck.1.stem.bass.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch1:0x52",
+      "control": "deck.1.stem.bass.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc:ch1:0x43",
+      "control": "deck.1.stem.rest.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch1:0x53",
+      "control": "deck.1.stem.rest.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:note:ch2:0x00",
+      "control": "deck.2.play",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:note:ch2:0x01",
+      "control": "deck.2.cue"
+    },
+    {
+      "on": "midi:note:ch2:0x02",
+      "control": "deck.2.sync",
+      "value": "phase",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch2:0x03",
+      "control": "deck.2.pfl",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc14:ch2:0x00",
+      "control": "deck.2.fader",
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:cc14:ch2:0x01",
+      "control": "deck.2.tempo",
+      "scale": {
+        "range": [
+          0.92,
+          1.08
+        ],
+        "curve": "detent"
+      }
+    },
+    {
+      "on": "midi:cc:ch2:0x10",
+      "control": "deck.2.eq.low",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "curve": "detent",
+        "center": 1
+      }
+    },
+    {
+      "on": "midi:cc:ch2:0x11",
+      "control": "deck.2.eq.mid",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "curve": "detent",
+        "center": 1
+      }
+    },
+    {
+      "on": "midi:cc:ch2:0x12",
+      "control": "deck.2.eq.high",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "curve": "detent",
+        "center": 1
+      }
+    },
+    {
+      "on": "midi:cc:ch2:0x13",
+      "control": "deck.2.filter",
+      "scale": {
+        "range": [
+          -1,
+          1
+        ],
+        "curve": "detent"
+      }
+    },
+    {
+      "on": "midi:cc:ch2:0x24",
+      "control": "deck.2.jog",
+      "mode": "relative-twos"
+    },
+    {
+      "on": "midi:note:ch2:0x20",
+      "control": "deck.2.jog.touch"
+    },
+    {
+      "on": "midi:note:ch2:0x30",
+      "control": "deck.2.hotcue.1.trigger"
+    },
+    {
+      "on": "midi:note:ch2:0x31",
+      "control": "deck.2.hotcue.2.trigger"
+    },
+    {
+      "on": "midi:note:ch2:0x32",
+      "control": "deck.2.hotcue.3.trigger"
+    },
+    {
+      "on": "midi:note:ch2:0x33",
+      "control": "deck.2.hotcue.4.trigger"
+    },
+    {
+      "on": "midi:cc:ch2:0x40",
+      "control": "deck.2.stem.voice.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch2:0x50",
+      "control": "deck.2.stem.voice.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc:ch2:0x41",
+      "control": "deck.2.stem.drums.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch2:0x51",
+      "control": "deck.2.stem.drums.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc:ch2:0x42",
+      "control": "deck.2.stem.bass.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch2:0x52",
+      "control": "deck.2.stem.bass.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc:ch2:0x43",
+      "control": "deck.2.stem.rest.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:note:ch2:0x53",
+      "control": "deck.2.stem.rest.kill",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:cc14:ch16:0x00",
+      "control": "mixer.crossfader",
+      "scale": {
+        "range": [
+          -1,
+          1
+        ],
+        "curve": "detent"
+      }
+    },
+    {
+      "on": "midi:cc:ch16:0x10",
+      "control": "mixer.master.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      }
+    },
+    {
+      "on": "midi:cc:ch16:0x11",
+      "control": "mixer.cue.mix"
+    },
+    {
+      "on": "midi:note:ch16:0x00",
+      "control": "record.active",
+      "button": "toggle"
+    }
+  ],
+  "layers": [
+    {
+      "id": "shift-1",
+      "on": "midi:note:ch1:0x7F",
+      "mode": "hold",
+      "inputs": [
+        {
+          "on": "midi:note:ch1:0x30",
+          "control": "deck.1.hotcue.1.clear"
+        },
+        {
+          "on": "midi:note:ch1:0x31",
+          "control": "deck.1.hotcue.2.clear"
+        },
+        {
+          "on": "midi:note:ch1:0x32",
+          "control": "deck.1.hotcue.3.clear"
+        },
+        {
+          "on": "midi:note:ch1:0x33",
+          "control": "deck.1.hotcue.4.clear"
+        },
+        {
+          "on": "midi:cc:ch1:0x24",
+          "control": "deck.1.jog.search",
+          "mode": "relative-twos"
+        }
+      ]
+    },
+    {
+      "id": "shift-2",
+      "on": "midi:note:ch2:0x7F",
+      "mode": "hold",
+      "inputs": [
+        {
+          "on": "midi:note:ch2:0x30",
+          "control": "deck.2.hotcue.1.clear"
+        },
+        {
+          "on": "midi:note:ch2:0x31",
+          "control": "deck.2.hotcue.2.clear"
+        },
+        {
+          "on": "midi:note:ch2:0x32",
+          "control": "deck.2.hotcue.3.clear"
+        },
+        {
+          "on": "midi:note:ch2:0x33",
+          "control": "deck.2.hotcue.4.clear"
+        },
+        {
+          "on": "midi:cc:ch2:0x24",
+          "control": "deck.2.jog.search",
+          "mode": "relative-twos"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "state": "deck.1.play",
+      "to": "midi:note-on:ch1:0x00",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.pfl",
+      "to": "midi:note-on:ch1:0x03",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.level",
+      "to": "midi:cc:ch1:0x60",
+      "scale": {
+        "in": [
+          0,
+          1
+        ],
+        "out": [
+          0,
+          127
+        ]
+      }
+    },
+    {
+      "state": "deck.1.bpm",
+      "to": "midi:sysex:F0 7D 10 01 tt F7",
+      "text": {
+        "format": "decimal1",
+        "width": 5
+      },
+      "maxRateHz": 10
+    },
+    {
+      "state": "deck.1.hotcue.1.active",
+      "to": "midi:note-on:ch1:0x30",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.hotcue.2.active",
+      "to": "midi:note-on:ch1:0x31",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.hotcue.3.active",
+      "to": "midi:note-on:ch1:0x32",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.hotcue.4.active",
+      "to": "midi:note-on:ch1:0x33",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.2.play",
+      "to": "midi:note-on:ch2:0x00",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.2.pfl",
+      "to": "midi:note-on:ch2:0x03",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.2.level",
+      "to": "midi:cc:ch2:0x60",
+      "scale": {
+        "in": [
+          0,
+          1
+        ],
+        "out": [
+          0,
+          127
+        ]
+      }
+    },
+    {
+      "state": "deck.2.bpm",
+      "to": "midi:sysex:F0 7D 10 02 tt F7",
+      "text": {
+        "format": "decimal1",
+        "width": 5
+      },
+      "maxRateHz": 10
+    },
+    {
+      "state": "deck.2.hotcue.1.active",
+      "to": "midi:note-on:ch2:0x30",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.2.hotcue.2.active",
+      "to": "midi:note-on:ch2:0x31",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.2.hotcue.3.active",
+      "to": "midi:note-on:ch2:0x32",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.2.hotcue.4.active",
+      "to": "midi:note-on:ch2:0x33",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "mixer.master.level",
+      "to": "midi:cc:ch16:0x60",
+      "scale": {
+        "in": [
+          0,
+          1
+        ],
+        "out": [
+          0,
+          127
+        ]
+      }
+    }
+  ]
+}

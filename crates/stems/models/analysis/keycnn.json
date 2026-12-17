@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "keycnn",
+  "version": "1.0.0",
+  "name": "MusicalKeyCNN (key)",
+  "task": "key",
+  "license": { "spdx": "MIT", "verified": false, "url": "https://github.com/a1ex90/MusicalKeyCNN/blob/61d8fc170f262410f66a12057adffc5aceea0b2c/LICENSE" },
+  "file": { "name": "keycnn.onnx", "sha256": "6f042c302fff057ea686ac433bb4ecdaf55b9d140c6eb5b17d4642e066daf1b0", "size_bytes": 1852733 },
+  "providers": ["cpu"],
+  "upstream": "https://github.com/a1ex90/MusicalKeyCNN at 61d8fc17 (checkpoints/keynet.pt, exported to ONNX)"
+}

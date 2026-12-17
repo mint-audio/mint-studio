@@ -1,0 +1,17 @@
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [react()],
+  clearScreen: false,
+  resolve: { preserveSymlinks: true },
+  server: { port: 1420, strictPort: true, fs: { allow: ["../.."] } },
+  build: { target: "es2022", sourcemap: false },
+  test: {
+    environment: "jsdom",
+    globals: true,
+    setupFiles: ["./src/test-setup.ts"],
+    include: ["src/**/*.test.{ts,tsx}", "../../packages/*/src/**/*.test.{ts,tsx}"],
+    server: { deps: { inline: [/@mint-studio\//] } },
+  },
+});

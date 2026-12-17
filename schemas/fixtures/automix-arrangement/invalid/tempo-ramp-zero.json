@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "mix-1",
+  "revision": 1,
+  "seed": 1,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "beats_per_bar": 4,
+  "tempo": [{ "beat": 0, "bpm": 120, "ramp_beats": 0 }],
+  "total_beats": 64,
+  "songs": [],
+  "lanes": [{ "id": "l1", "song": "s1", "stem": "drums" }],
+  "parts": [
+    { "id": "p1", "lane": "l1", "at_beat": 0, "beats": 8, "gain": 1, "rise": 0, "fall": 0, "muted": false, "locked": false, "origin": "auto" }
+  ],
+  "transitions": [],
+  "scenes": [],
+  "excluded": [],
+  "diagnostics": []
+}

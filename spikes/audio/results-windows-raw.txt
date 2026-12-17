@@ -1,0 +1,36 @@
+== raw WASAPI device id Ok("{0.0.0.00000000}.{3cc36313-d5f2-44ba-8d41-3e846b5aaa82}") ==
+shared mix format: 48000 Hz 2ch 32bit; engine periods (frames): default=480 fundamental=480 min=480 max=480  => min 10.00 ms, default 10.00 ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-min: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.01/0.62/11.38/11.64ms late(>2x)=0 starved=0 timeouts=0 wakes=601 streamLatency=0.00ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-default: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.03/0.65/11.34/11.78ms late(>2x)=0 starved=0 timeouts=0 wakes=601 streamLatency=0.00ms
+exclusive device period: default=10.00 ms min=3.00 ms
+  bufferSize=144 frames (3.00 ms) mmcss=true
+exclusive 48000Hz/16bit: frames/wake=144 nominal=3.00ms period(median/sd/p99/max)=3.00/0.55/4.27/5.02ms late(>2x)=0 starved=0 timeouts=0 wakes=2001 streamLatency=3.00ms
+== raw WASAPI device id Ok("{0.0.0.00000000}.{6c104027-d3fc-42ca-875d-a8cc2d05a4cf}") ==
+shared mix format: 48000 Hz 2ch 32bit; engine periods (frames): default=480 fundamental=32 min=128 max=480  => min 2.67 ms, default 10.00 ms
+  bufferSize=280 frames (5.83 ms) mmcss=true
+shared-min: frames/wake=128 nominal=2.67ms period(median/sd/p99/max)=2.67/0.09/2.98/3.15ms late(>2x)=0 starved=0 timeouts=0 wakes=2252 streamLatency=0.00ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-default: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.00/0.07/10.24/10.32ms late(>2x)=0 starved=0 timeouts=0 wakes=602 streamLatency=0.00ms
+exclusive device period: default=10.00 ms min=2.67 ms
+  bufferSize=128 frames (2.67 ms) mmcss=true
+exclusive 48000Hz/16bit: frames/wake=128 nominal=2.67ms period(median/sd/p99/max)=2.67/0.07/2.89/3.46ms late(>2x)=0 starved=0 timeouts=0 wakes=2252 streamLatency=2.67ms
+== raw WASAPI device id Ok("{0.0.0.00000000}.{9b7b3122-a66f-412e-a7ee-6a7610a6e490}") ==
+shared mix format: 48000 Hz 2ch 32bit; engine periods (frames): default=480 fundamental=480 min=480 max=480  => min 10.00 ms, default 10.00 ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-min: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.00/0.15/10.48/10.62ms late(>2x)=0 starved=0 timeouts=0 wakes=602 streamLatency=0.00ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-default: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.00/0.13/10.39/10.61ms late(>2x)=0 starved=0 timeouts=0 wakes=602 streamLatency=0.00ms
+exclusive device period: default=10.00 ms min=3.00 ms
+  bufferSize=160 frames (3.33 ms) mmcss=true
+exclusive 48000Hz/16bit: frames/wake=160 nominal=3.33ms period(median/sd/p99/max)=3.33/0.07/3.55/3.77ms late(>2x)=0 starved=0 timeouts=0 wakes=1802 streamLatency=3.33ms
+== raw WASAPI device id Ok("{0.0.0.00000000}.{fd1b3902-df4f-4259-a3d0-20d2efaf6521}") ==
+shared mix format: 48000 Hz 2ch 32bit; engine periods (frames): default=480 fundamental=480 min=480 max=480  => min 10.00 ms, default 10.00 ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-min: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.04/0.46/11.00/11.43ms late(>2x)=0 starved=1 timeouts=0 wakes=601 streamLatency=0.00ms
+  bufferSize=1056 frames (22.00 ms) mmcss=true
+shared-default: frames/wake=480 nominal=10.00ms period(median/sd/p99/max)=10.07/0.40/10.86/11.77ms late(>2x)=0 starved=1 timeouts=0 wakes=602 streamLatency=0.00ms
+exclusive device period: default=10.00 ms min=3.00 ms
+  bufferSize=144 frames (3.00 ms) mmcss=true
+exclusive 48000Hz/16bit: frames/wake=144 nominal=3.00ms period(median/sd/p99/max)=15.42/0.30/16.23/16.33ms late(>2x)=384 starved=0 timeouts=0 wakes=389 streamLatency=3.00ms

@@ -1,0 +1,26 @@
+# Porting record: Mint `services/mix-rs` into `mint-studio-mix`
+
+Per [ADR 0005](../../docs/adr/0005-mint-code-reuse.md). Sources: `~/mint/services/mix-rs` and, for the analysis, `~/mint/services/analysis-rs` (branch `develop`, read only). Each ported file starts with a header comment naming its origin.
+
+| Studio file | Mint origin | Change |
+| --- | --- | --- |
+| `src/grid.rs` | `src/grid.rs` | none (header only) |
+| `src/filter.rs` | `src/filter.rs` | none (header only) |
+| `src/stretch.rs` | `src/stretch.rs` | the FFI is wrapped in the public `Stretcher` for streaming use by the engine; `play` uses it; `Stretcher::set_transpose` is new |
+| `src/track.rs` | `src/track.rs` | only the stem order and the beat <-> sample mapping (`at`, `beat`) kept as `BeatMap`; works with short beat lists |
+| `src/audio.rs` | `src/audio.rs` | only `Stereo` and `RATE`; FFmpeg decode/encode and Opus packing stay in Mint |
+| `src/lib.rs` | `src/lib.rs` | module list only; Mint's job runner dropped |
+| `build.rs` | `build.rs` | none (header only) |
+| `src/analysis.rs` | mix-rs `src/song.rs` (`Song::of`, `first_of_bar`, `lower`); analysis-rs `src/v3/mod.rs` (key chroma sum) | public `analyse(sound, voice)` returns the engine beat grid (beats, bpm, downbeat index, bar), `trust`, key, energy and sections in track beats; new: `metre` (refits at 2/3 and 4/3 of the period and keeps the grid on clearly stronger onsets), track energy, section kinds and `has_voice` |
+| `src/analysis/frontend.rs` | analysis-rs `src/v3/frontend.rs` | takes mono f32 samples instead of a byte stream; Chromaprint input and model excerpts dropped |
+| `src/analysis/rhythm.rs` | analysis-rs `src/v3/rhythm.rs` | tempo score adds `0.25 * ac[lag / 2]` (fewer beats 3/2 apart on electronic music) |
+| `src/analysis/sections.rs` | analysis-rs `src/v3/sections.rs` | none (header only) |
+| `src/analysis/key.rs` | analysis-rs `src/dsp.rs` `estimate_key` | returns tonic pitch class and mode, not names / Camelot / Open Key strings |
+| `vendor/` | `vendor/` | copied whole with `LICENSE-signalsmith-stretch.txt` and `LICENSE-signalsmith-linear.txt`; `shim.cpp` gains `mint_stretch_transpose` |
+
+## Not ported
+
+- `order.rs`, `arrange.rs`, `mash.rs`: automix domain.
+- `song.rs` beyond its analysis (`Song` itself), `words.rs`: automix. The rest of the analysis part of `track.rs` (`Track::of`, bars, notes, tuning) goes with it.
+- analysis-rs beyond the files above: its lease/job/database code, Chromaprint, the ONNX models (`v3/ml.rs`), the v2 descriptors and Mint's `attributes` (whose energy needs the v2 arousal classifier); Studio's energy is a simpler rule, documented on `Analysis::energy`.
+- `mint-analysis-lease` as a crate: only the analysis files above are copied; the engine still receives a deck's beat grid in `deck.load`.

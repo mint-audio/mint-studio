@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "seq": 3,
+  "client": "ui",
+  "cmd": "output.configure",
+  "host": "wasapi",
+  "mode": "exclusive",
+  "buffer_frames": 256,
+  "sample_rate": 48000,
+  "allow_fallback": true,
+  "master": { "device_id": "wasapi:{0.0.0.00000000}.{a1b2}", "channel_pair": 0 },
+  "cue": { "device_id": "wasapi:{0.0.0.00000000}.{a1b2}", "channel_pair": 1 }
+}

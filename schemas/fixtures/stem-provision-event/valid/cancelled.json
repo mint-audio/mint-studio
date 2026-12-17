@@ -1,0 +1,8 @@
+{
+  "type": "provision.cancelled",
+  "job_id": "p1",
+  "asset": {
+    "kind": "model",
+    "id": "htdemucs"
+  }
+}

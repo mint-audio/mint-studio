@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/engine-command.schema.json",
+  "title": "Engine command",
+  "description": "One message from a client (ui, hardware, automix, plugin, test) to the engine. Branches are selected by `cmd`; see docs/engine-protocol.md.",
+  "type": "object",
+  "required": ["v", "seq", "client", "cmd"],
+  "unevaluatedProperties": false,
+  "properties": {
+    "v": { "const": 1, "description": "Protocol major version." },
+    "seq": { "type": "integer", "minimum": 0, "description": "Per-client counter; the ack and any error echo it." },
+    "client": { "$ref": "#/$defs/client" },
+    "at": { "$ref": "#/$defs/at" },
+    "tag": { "$ref": "#/$defs/tag", "description": "Names a scheduled command so that `schedule.cancel` can withdraw it; only with `at`." },
+    "cmd": { "type": "string" }
+  },
+  "dependentRequired": { "tag": ["at"] },
+  "oneOf": [
+    { "properties": { "cmd": { "const": "hello" }, "protocol": { "$ref": "#/$defs/protocol" } }, "required": ["protocol"] },
+    { "properties": { "cmd": { "const": "capabilities.query" } } },
+    {
+      "properties": {
+        "cmd": { "const": "output.configure" },
+        "host": { "enum": ["wasapi", "asio", "coreaudio", "alsa", "jack", "pipewire", "pulse"] },
+        "mode": { "enum": ["exclusive", "shared", "asio"] },
+        "buffer_frames": { "type": "integer", "minimum": 32, "maximum": 4096 },
+        "sample_rate": { "enum": [44100, 48000, 88200, 96000] },
+        "sample_format": { "enum": ["i16", "i24", "i32", "f32"] },
+        "allow_fallback": { "type": "boolean" },
+        "master": { "$ref": "#/$defs/route" },
+        "cue": { "oneOf": [{ "$ref": "#/$defs/route" }, { "type": "null" }] }
+      },
+      "anyOf": [{ "properties": { "host": true }, "required": ["host"] }, { "properties": { "mode": true }, "required": ["mode"] }, { "properties": { "buffer_frames": true }, "required": ["buffer_frames"] }, { "properties": { "sample_rate": true }, "required": ["sample_rate"] }, { "properties": { "master": true }, "required": ["master"] }, { "properties": { "cue": true }, "required": ["cue"] }]
+    },
+    { "properties": { "cmd": { "const": "output.calibrate" }, "action": { "enum": ["start", "cancel"] } }, "required": ["action"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.load" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "track": { "$ref": "#/$defs/trackRef" },
+        "stems": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json" },
+        "beat_grid": { "$ref": "#/$defs/beatGrid" },
+        "start": { "$ref": "#/$defs/position" },
+        "prepare": { "type": "boolean", "description": "Load paused and prime render-ahead at `start`; `deck.ready` follows. A load onto a deck that is playing never interrupts it until the new deck is ready and the command that swaps it (deck.play with `at`) fires." }
+      },
+      "required": ["deck", "track", "stems", "beat_grid"]
+    },
+    { "properties": { "cmd": { "const": "deck.eject" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
+    { "properties": { "cmd": { "const": "deck.play" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
+    { "properties": { "cmd": { "const": "deck.pause" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
+    { "properties": { "cmd": { "const": "deck.cue" }, "deck": { "$ref": "#/$defs/deck" }, "action": { "enum": ["press", "release", "set"] } }, "required": ["deck", "action"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.seek" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "to": { "$ref": "#/$defs/signedPosition" },
+        "relative": { "type": "boolean", "description": "true: `to` is a signed offset from the playhead; otherwise it is absolute and must not be negative." },
+        "quantize": { "type": "boolean" }
+      },
+      "required": ["deck", "to"],
+      "if": { "properties": { "relative": { "const": true } }, "required": ["relative"] },
+      "else": { "properties": { "to": { "$ref": "#/$defs/position" } } }
+    },
+    { "properties": { "cmd": { "const": "deck.jog" }, "deck": { "$ref": "#/$defs/deck" }, "delta": { "type": "number" }, "mode": { "enum": ["auto", "bend", "scratch", "search"] } }, "required": ["deck", "delta"] },
+    { "properties": { "cmd": { "const": "deck.scratch" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.tempo" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "ratio": { "type": "number", "minimum": 0.5, "maximum": 2 },
+        "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
+        "ramp": { "$ref": "#/$defs/ramp" }
+      },
+      "required": ["deck"],
+      "oneOf": [{ "properties": { "ratio": true }, "required": ["ratio"] }, { "properties": { "bpm": true }, "required": ["bpm"] }]
+    },
+    { "properties": { "cmd": { "const": "deck.keylock" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "deck.pitch" }, "deck": { "$ref": "#/$defs/deck" }, "semitones": { "type": "number", "minimum": -12, "maximum": 12 } }, "required": ["deck", "semitones"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.sync" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "mode": { "enum": ["off", "tempo", "phase"] },
+        "to": { "oneOf": [{ "const": "master" }, { "$ref": "#/$defs/deck" }] }
+      },
+      "required": ["deck", "mode"]
+    },
+    { "properties": { "cmd": { "const": "deck.beatgrid.shift" }, "deck": { "$ref": "#/$defs/deck" }, "ms": { "type": "number", "minimum": -1000, "maximum": 1000 } }, "required": ["deck", "ms"] },
+    { "properties": { "cmd": { "const": "deck.beatgrid.set_bpm" }, "deck": { "$ref": "#/$defs/deck" }, "bpm": { "type": "number", "minimum": 20, "maximum": 400 } }, "required": ["deck", "bpm"] },
+    { "properties": { "cmd": { "const": "deck.beatgrid.set_downbeat" }, "deck": { "$ref": "#/$defs/deck" }, "position": { "$ref": "#/$defs/position" } }, "required": ["deck"] },
+    { "properties": { "cmd": { "const": "deck.beatgrid.tap" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
+    { "properties": { "cmd": { "const": "deck.beatgrid.scale" }, "deck": { "$ref": "#/$defs/deck" }, "factor": { "enum": [0.5, 2] } }, "required": ["deck", "factor"] },
+    { "properties": { "cmd": { "const": "deck.beatgrid.reset" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.loop.set" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "beats": { "type": "number", "minimum": 0.0625, "maximum": 64 },
+        "start": { "$ref": "#/$defs/position" },
+        "enable": { "type": "boolean" }
+      },
+      "required": ["deck", "beats"]
+    },
+    { "properties": { "cmd": { "const": "deck.loop.active" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "deck.loop.resize" }, "deck": { "$ref": "#/$defs/deck" }, "factor": { "enum": [0.5, 2] } }, "required": ["deck", "factor"] },
+    { "properties": { "cmd": { "const": "deck.loop.move" }, "deck": { "$ref": "#/$defs/deck" }, "beats": { "type": "number", "minimum": -64, "maximum": 64 } }, "required": ["deck", "beats"] },
+    { "properties": { "cmd": { "const": "deck.loop.roll" }, "deck": { "$ref": "#/$defs/deck" }, "beats": { "type": "number", "minimum": 0.0625, "maximum": 8 }, "on": { "type": "boolean" } }, "required": ["deck", "beats", "on"] },
+    { "properties": { "cmd": { "const": "deck.loop.clear" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
+    { "properties": { "cmd": { "const": "deck.hotcue.set" }, "deck": { "$ref": "#/$defs/deck" }, "index": { "$ref": "#/$defs/cueIndex" }, "position": { "$ref": "#/$defs/position" } }, "required": ["deck", "index"] },
+    { "properties": { "cmd": { "const": "deck.hotcue.trigger" }, "deck": { "$ref": "#/$defs/deck" }, "index": { "$ref": "#/$defs/cueIndex" }, "action": { "enum": ["press", "release"] } }, "required": ["deck", "index", "action"] },
+    { "properties": { "cmd": { "const": "deck.hotcue.clear" }, "deck": { "$ref": "#/$defs/deck" }, "index": { "$ref": "#/$defs/cueIndex" } }, "required": ["deck", "index"] },
+    { "properties": { "cmd": { "const": "deck.stem.gain" }, "deck": { "$ref": "#/$defs/deck" }, "stem": { "$ref": "#/$defs/stem" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["deck", "stem", "gain"] },
+    { "properties": { "cmd": { "const": "deck.stem.kill" }, "deck": { "$ref": "#/$defs/deck" }, "stem": { "$ref": "#/$defs/stem" }, "on": { "type": "boolean" } }, "required": ["deck", "stem", "on"] },
+    { "properties": { "cmd": { "const": "deck.stem.solo" }, "deck": { "$ref": "#/$defs/deck" }, "stem": { "$ref": "#/$defs/stem" }, "on": { "type": "boolean" } }, "required": ["deck", "stem", "on"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.fx.unit" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "slot": { "$ref": "#/$defs/fxSlot" },
+        "unit": { "oneOf": [{ "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" }, { "type": "null" }] },
+        "stems": { "type": "array", "items": { "$ref": "#/$defs/stem" }, "minItems": 1, "maxItems": 4, "uniqueItems": true }
+      },
+      "required": ["deck", "slot", "unit"]
+    },
+    { "properties": { "cmd": { "const": "deck.fx.on" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" }, "on": { "type": "boolean" } }, "required": ["deck", "slot", "on"] },
+    { "properties": { "cmd": { "const": "deck.fx.mix" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" }, "mix": { "$ref": "#/$defs/unit" } }, "required": ["deck", "slot", "mix"] },
+    { "properties": { "cmd": { "const": "deck.fx.param" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" }, "param": { "type": "integer", "minimum": 1, "maximum": 8 }, "value": { "$ref": "#/$defs/unit" } }, "required": ["deck", "slot", "param", "value"] },
+    { "properties": { "cmd": { "const": "deck.eq" }, "deck": { "$ref": "#/$defs/deck" }, "band": { "$ref": "#/$defs/band" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["deck", "band", "gain"] },
+    { "properties": { "cmd": { "const": "deck.eq.kill" }, "deck": { "$ref": "#/$defs/deck" }, "band": { "$ref": "#/$defs/band" }, "on": { "type": "boolean" } }, "required": ["deck", "band", "on"] },
+    { "properties": { "cmd": { "const": "deck.filter" }, "deck": { "$ref": "#/$defs/deck" }, "value": { "$ref": "#/$defs/bipolar" } }, "required": ["deck", "value"] },
+    { "properties": { "cmd": { "const": "mixer.crossfader" }, "value": { "$ref": "#/$defs/bipolar" } }, "required": ["value"] },
+    { "properties": { "cmd": { "const": "mixer.crossfader.curve" }, "curve": { "enum": ["smooth", "sharp", "constant_power", "cut"] } }, "required": ["curve"] },
+    { "properties": { "cmd": { "const": "mixer.deck.gain" }, "deck": { "$ref": "#/$defs/deck" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["deck", "gain"] },
+    { "properties": { "cmd": { "const": "mixer.deck.fader" }, "deck": { "$ref": "#/$defs/deck" }, "value": { "$ref": "#/$defs/unit" } }, "required": ["deck", "value"] },
+    { "properties": { "cmd": { "const": "mixer.deck.xfade" }, "deck": { "$ref": "#/$defs/deck" }, "side": { "enum": ["left", "center", "right"] } }, "required": ["deck", "side"] },
+    { "properties": { "cmd": { "const": "mixer.cue.route" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "mixer.cue.mix" }, "value": { "$ref": "#/$defs/unit" } }, "required": ["value"] },
+    { "properties": { "cmd": { "const": "mixer.cue.gain" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["gain"] },
+    { "properties": { "cmd": { "const": "mixer.master.gain" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["gain"] },
+    {
+      "properties": {
+        "cmd": { "const": "record.configure" },
+        "directory": { "type": "string", "minLength": 1 },
+        "format": { "enum": ["wav", "flac"] },
+        "bit_depth": { "enum": [16, 24, 32] }
+      },
+      "anyOf": [{ "properties": { "directory": true }, "required": ["directory"] }, { "properties": { "format": true }, "required": ["format"] }, { "properties": { "bit_depth": true }, "required": ["bit_depth"] }]
+    },
+    { "properties": { "cmd": { "const": "record.start" }, "path": { "type": "string", "minLength": 1 } } },
+    { "properties": { "cmd": { "const": "record.stop" } } },
+    {
+      "properties": {
+        "cmd": { "const": "export.start" },
+        "export_id": { "$ref": "#/$defs/jobId" },
+        "path": { "type": "string", "minLength": 1 },
+        "format": { "enum": ["wav", "flac"] },
+        "sample_rate": { "enum": [44100, 48000, 96000] },
+        "bit_depth": { "enum": [16, 24, 32] },
+        "duration_frames": { "type": "integer", "minimum": 1 },
+        "script": { "type": "array", "minItems": 1, "items": { "$ref": "#" } }
+      },
+      "required": ["export_id", "path", "format", "sample_rate", "bit_depth", "duration_frames", "script"]
+    },
+    { "properties": { "cmd": { "const": "export.cancel" }, "export_id": { "$ref": "#/$defs/jobId" } }, "required": ["export_id"] },
+    {
+      "properties": {
+        "cmd": { "const": "schedule.cancel" },
+        "match": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": { "client": { "$ref": "#/$defs/client" }, "tag": { "$ref": "#/$defs/tag" } },
+          "description": "Withdraws the pending scheduled commands sent by `client`, carrying `tag`, or both."
+        }
+      },
+      "required": ["match"]
+    },
+    {
+      "properties": { "cmd": { "const": "control.set" }, "path": { "$ref": "#/$defs/controlPath" }, "value": { "oneOf": [{ "type": "number" }, { "type": "boolean" }, { "type": "string" }] } },
+      "required": ["path", "value"]
+    },
+    {
+      "properties": {
+        "cmd": { "const": "state.subscribe" },
+        "id": { "$ref": "#/$defs/subscriptionId" },
+        "paths": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/controlPattern" }, "uniqueItems": true },
+        "rate_hz": { "type": "integer", "minimum": 1, "maximum": 120 }
+      },
+      "required": ["id", "paths", "rate_hz"]
+    },
+    { "properties": { "cmd": { "const": "state.unsubscribe" }, "id": { "$ref": "#/$defs/subscriptionId" } }, "required": ["id"] }
+  ],
+  "$defs": {
+    "protocol": {
+      "type": "object",
+      "required": ["major", "minor"],
+      "additionalProperties": false,
+      "properties": { "major": { "type": "integer", "minimum": 1 }, "minor": { "type": "integer", "minimum": 0 } }
+    },
+    "deck": { "type": "integer", "minimum": 1, "maximum": 4 },
+    "stem": { "enum": ["voice", "drums", "bass", "rest"] },
+    "band": { "enum": ["low", "mid", "high"] },
+    "cueIndex": { "type": "integer", "minimum": 1, "maximum": 16 },
+    "fxSlot": { "type": "integer", "minimum": 1, "maximum": 4 },
+    "gain": { "type": "number", "minimum": 0, "maximum": 1.5 },
+    "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "bipolar": { "type": "number", "minimum": -1, "maximum": 1 },
+    "subscriptionId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Chosen by the client, unique per client; subscribing again with the same id replaces that subscription only." },
+    "jobId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+    "client": { "enum": ["ui", "hardware", "automix", "plugin", "test"] },
+    "tag": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+    "controlPath": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$" },
+    "controlPattern": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.([a-z0-9_]+|\\*))+$", "description": "A concrete path, or a path whose segments may be `*` (deck.*.stem.*.level)." },
+    "position": {
+      "oneOf": [
+        { "type": "object", "required": ["frame"], "additionalProperties": false, "properties": { "frame": { "type": "integer", "minimum": 0 } } },
+        { "type": "object", "required": ["beat"], "additionalProperties": false, "properties": { "beat": { "type": "number", "minimum": 0 } } },
+        { "type": "object", "required": ["ms"], "additionalProperties": false, "properties": { "ms": { "type": "number", "minimum": 0 } } }
+      ],
+      "description": "Track position as engine frames at the deck sample rate, beats from the first beat-grid beat, or milliseconds."
+    },
+    "signedPosition": {
+      "oneOf": [
+        { "type": "object", "required": ["frame"], "additionalProperties": false, "properties": { "frame": { "type": "integer" } } },
+        { "type": "object", "required": ["beat"], "additionalProperties": false, "properties": { "beat": { "type": "number" } } },
+        { "type": "object", "required": ["ms"], "additionalProperties": false, "properties": { "ms": { "type": "number" } } }
+      ],
+      "description": "A position that may be negative; only valid as a relative offset."
+    },
+    "ramp": {
+      "oneOf": [
+        { "type": "object", "required": ["beats"], "additionalProperties": false, "properties": { "beats": { "type": "number", "minimum": 0.25, "maximum": 512, "description": "Length in beats of the master clock at the ramp's start tempo, converted to frames when the command applies." }, "curve": { "enum": ["linear", "smooth"] } } },
+        { "type": "object", "required": ["frames"], "additionalProperties": false, "properties": { "frames": { "type": "integer", "minimum": 1 }, "curve": { "enum": ["linear", "smooth"] } } }
+      ],
+      "description": "Glide from the current effective tempo to the target, starting at the frame the command applies. Computed per callback from the engine frame counter, so live and export render the same curve. Another deck.tempo cancels it."
+    },
+    "at": {
+      "oneOf": [
+        { "type": "object", "required": ["frame"], "additionalProperties": false, "properties": { "frame": { "type": "integer", "minimum": 0, "description": "Absolute engine clock frame." } } },
+        { "type": "object", "required": ["deck", "beat"], "additionalProperties": false, "properties": { "deck": { "$ref": "#/$defs/deck" }, "beat": { "type": "number", "minimum": 0, "description": "Fire when this deck's playhead reaches this beat." } } }
+      ],
+      "description": "Schedule the command on the one clock instead of applying it at the next callback."
+    },
+    "route": {
+      "type": "object",
+      "required": ["device_id"],
+      "additionalProperties": false,
+      "properties": {
+        "device_id": { "type": "string", "minLength": 1, "description": "Opaque id from the capabilities event." },
+        "channel_pair": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Stereo pair index on the device (0 = channels 1-2)." }
+      }
+    },
+    "trackRef": {
+      "type": "object",
+      "required": ["plugin_id", "track_id"],
+      "additionalProperties": false,
+      "properties": { "plugin_id": { "type": "string", "minLength": 1 }, "track_id": { "type": "string", "minLength": 1 } }
+    },
+    "beatGrid": {
+      "type": "object",
+      "required": ["beats", "bpm", "downbeat_index"],
+      "additionalProperties": false,
+      "properties": {
+        "beats": { "type": "array", "minItems": 2, "items": { "type": "number", "minimum": 0 }, "description": "Beat times in seconds from the start of the stems, strictly ascending." },
+        "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
+        "downbeat_index": { "type": "integer", "minimum": 0, "description": "Index into beats of the first bar's downbeat." },
+        "beats_per_bar": { "type": "integer", "minimum": 1, "maximum": 12 }
+      }
+    }
+  }
+}

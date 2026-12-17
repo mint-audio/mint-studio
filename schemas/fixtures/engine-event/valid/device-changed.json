@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 480000, "event": "device.changed", "role": "master", "device_id": "wasapi:usb", "reason": "restored" }

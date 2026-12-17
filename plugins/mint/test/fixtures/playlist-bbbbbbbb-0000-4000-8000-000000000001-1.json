@@ -1,0 +1,41 @@
+{
+  "id": "bbbbbbbb-0000-4000-8000-000000000001",
+  "ownerId": "dddddddd-0000-4000-8000-000000000001",
+  "title": "Warm-up set",
+  "description": "",
+  "artworkUrl": null,
+  "artworkUrls": [],
+  "rules": null,
+  "revision": 3,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-02T00:00:00Z",
+  "role": "owner",
+  "entries": [
+    {
+      "entryId": "ffffffff-0000-4000-8000-000000000003",
+      "position": 2,
+      "track": {
+        "id": "aaaaaaaa-0000-4000-8000-000000000003",
+        "title": "Quiet Signal",
+        "artist": "Imaginary Band",
+        "album": "Silence Sessions",
+        "year": 2024,
+        "durationSec": 243,
+        "stage": "ready",
+        "progress": 1.0,
+        "detail": null,
+        "source": "youtube",
+        "artworkUrl": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000003",
+        "youtubeVideoId": null,
+        "updatedAt": "2026-01-02T03:04:05Z"
+      }
+    }
+  ],
+  "collaborators": [],
+  "share": null,
+  "entryTotal": 3,
+  "durationTotal": 243,
+  "hasMore": false,
+  "ownerName": "Fictional Member",
+  "members": []
+}

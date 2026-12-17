@@ -1,0 +1,18 @@
+{
+  "$comment": "Node.js runtime bundled for plugins (plugin API: Node >= 22). Checksums are the official SHASUMS256.txt values of nodejs.org/dist/<version>/. To update: change version, copy the four checksums from that file, run the CI.",
+  "schema_version": 1,
+  "version": "22.24.0",
+  "base_url": "https://nodejs.org/dist",
+  "targets": {
+    "windows": [
+      { "archive": "node-v22.24.0-win-x64.zip", "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366", "binary": "node.exe" }
+    ],
+    "linux": [
+      { "archive": "node-v22.24.0-linux-x64.tar.xz", "sha256": "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2", "binary": "bin/node" }
+    ],
+    "macos": [
+      { "archive": "node-v22.24.0-darwin-arm64.tar.gz", "sha256": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b", "binary": "bin/node" },
+      { "archive": "node-v22.24.0-darwin-x64.tar.gz", "sha256": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741", "binary": "bin/node" }
+    ]
+  }
+}

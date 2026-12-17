@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 2, "client": "hardware", "cmd": "state.subscribe", "id": "led-feedback", "paths": ["deck.1.play"], "rate_hz": 60 }

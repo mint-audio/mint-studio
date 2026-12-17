@@ -1,0 +1,10 @@
+{
+  "type": "provision.failed",
+  "job_id": "p2",
+  "asset": {
+    "kind": "runtime_pack",
+    "id": "cuda-windows"
+  },
+  "error_code": "source_unreachable",
+  "message": "https://packs.example.org/cuda-windows/pack.json: Could not resolve host: packs.example.org (curl exit 6)"
+}

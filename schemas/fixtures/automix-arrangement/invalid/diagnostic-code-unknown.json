@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "mix-2",
+  "revision": 1,
+  "seed": 5,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "beats_per_bar": 4,
+  "tempo": [{ "beat": 0, "bpm": 120 }],
+  "total_beats": 64,
+  "songs": [],
+  "lanes": [],
+  "parts": [],
+  "transitions": [],
+  "scenes": [],
+  "excluded": [],
+  "diagnostics": [
+    { "code": "dangling_ref", "severity": "error", "message": "Lane l1 names a missing song.", "ref": "l1" }
+  ]
+}

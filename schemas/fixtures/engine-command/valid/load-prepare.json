@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 32, "client": "automix", "cmd": "deck.load", "deck": 2, "prepare": true, "start": { "beat": 0 }, "track": { "plugin_id": "p", "track_id": "t" }, "stems": { "track_hash": "1111111111111111111111111111111111111111111111111111111111111111", "model_id": "htdemucs" }, "beat_grid": { "beats": [0.5, 1.0], "bpm": 120, "downbeat_index": 0, "beats_per_bar": 3 } }

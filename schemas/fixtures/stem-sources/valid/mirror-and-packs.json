@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "models": {
+    "htdemucs": {
+      "url": "https://mirror.example.org/models/htdemucs_fp16weights.onnx"
+    }
+  },
+  "runtime_packs": {
+    "cuda-windows": {
+      "manifest": "https://packs.example.org/1.32.0/cuda-windows/pack.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    "cpu-linux": {
+      "manifest": "file:///srv/packs/cpu/pack.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+    }
+  },
+  "analysis_models": {
+    "beat-this-small0": {
+      "url": "file:///srv/models/beat_this-small0.onnx"
+    }
+  }
+}

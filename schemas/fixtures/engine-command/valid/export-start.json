@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "seq": 20,
+  "client": "automix",
+  "cmd": "export.start",
+  "export_id": "set-2026-01",
+  "path": "exports/set.flac",
+  "format": "flac",
+  "sample_rate": 48000,
+  "bit_depth": 24,
+  "duration_frames": 14400000,
+  "script": [
+    { "v": 1, "seq": 0, "client": "automix", "cmd": "deck.play", "at": { "frame": 0 }, "deck": 1 },
+    { "v": 1, "seq": 1, "client": "automix", "cmd": "mixer.crossfader", "at": { "frame": 7200000 }, "value": 1 }
+  ]
+}

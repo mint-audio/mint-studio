@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-provision-event.schema.json",
+  "title": "Stem provisioning event",
+  "description": "Events of one install job (a stem model, an analysis model or a runtime pack). Exactly one terminal event (done, failed, cancelled) per job.",
+  "type": "object",
+  "required": [
+    "type",
+    "job_id"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "provision.started",
+        "provision.progress",
+        "provision.done",
+        "provision.failed",
+        "provision.cancelled"
+      ]
+    },
+    "job_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "provision.started"
+        },
+        "job_id": true,
+        "asset": {
+          "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+        },
+        "total_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resumed_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "asset",
+        "total_bytes",
+        "resumed_bytes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "provision.progress"
+        },
+        "job_id": true,
+        "asset": {
+          "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+        },
+        "stage": {
+          "enum": [
+            "download",
+            "verify"
+          ]
+        },
+        "done_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "asset",
+        "stage",
+        "done_bytes",
+        "total_bytes",
+        "fraction"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "provision.done"
+        },
+        "job_id": true,
+        "asset": {
+          "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+        },
+        "already_installed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "asset",
+        "already_installed"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "provision.failed"
+        },
+        "job_id": true,
+        "asset": {
+          "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+        },
+        "error_code": {
+          "$ref": "#/$defs/errorCode",
+          "not": {
+            "const": "cancelled"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "asset",
+        "error_code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "provision.cancelled"
+        },
+        "job_id": true,
+        "asset": {
+          "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+        }
+      },
+      "required": [
+        "asset"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "errorCode": {
+      "description": "cancelled only appears as a Rust ProvisionError, never in provision.failed.",
+      "enum": [
+        "source_missing",
+        "source_unreachable",
+        "source_failed",
+        "downloader_missing",
+        "checksum_mismatch",
+        "license_unverified",
+        "manifest_invalid",
+        "install_busy",
+        "install_io_failed",
+        "cancelled"
+      ]
+    }
+  }
+}

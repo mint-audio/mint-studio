@@ -1,0 +1,1 @@
+{"v": 1, "frame": 0, "event": "output.state", "host": "alsa", "mode": "shared", "master": {"device_id": "a", "name": "a", "channel_pair": 0}, "cue": null, "sample_rate": 48000, "requested_frames": 256, "granted_frames": 256, "measured_round_trip_ms": null, "render_ahead_frames": 4096}

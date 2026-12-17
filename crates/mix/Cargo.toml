@@ -1,0 +1,12 @@
+[package]
+name = "mint-studio-mix"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+rustfft = "6.4"
+
+[build-dependencies]
+cc = "1"

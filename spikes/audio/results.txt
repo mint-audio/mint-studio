@@ -1,0 +1,147 @@
+   --> src/main.rs:176:9
+    |
+176 |     let mut bad = |m: String| Result_ { ok: false, msg: m, rate: 0, reported_buf: None, median_frames: 0.0, period_ms_median: 0.0, ...
+    |         ----^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+   --> src/main.rs:318:13
+    |
+318 |             frame += n as u64;
+    |             ^^^^^
+    |
+    = help: did you mean to capture by reference instead?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+   --> src/main.rs:318:13
+    |
+318 |             frame += n as u64;
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+
+   --> src/main.rs:296:9
+    |
+296 |     let mut frame = 0u64;
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_frame`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running `target/release/mint-audio-spike`
+== hosts ==
+pulseaudio  default-out=Some("RDP Sink") default-in=Some("RDP Source")
+  out[0] RDP Sink  id=Ok("pulseaudio:RDPSink")
+     ch=1 rate=1..768000 fmt=u8 buffer=1..2097152
+     ch=2 rate=1..768000 fmt=u8 buffer=1..1048576
+     ch=3 rate=1..768000 fmt=u8 buffer=1..699050
+     ch=4 rate=1..768000 fmt=u8 buffer=1..524288
+     ch=5 rate=1..768000 fmt=u8 buffer=1..419430
+     ch=6 rate=1..768000 fmt=u8 buffer=1..349525
+     ...
+  in[0] Monitor of RDP Sink
+  in[1] RDP Source
+alsa  default-out=Some("Default Audio Device") default-in=Some("Default Audio Device")
+  out[0] Discard all samples (playback) or generate zero samples (capture)  id=Ok("alsa:null")
+     ch=1 rate=1..4294967295 fmt=i8 buffer=1..2147483647
+     ch=2 rate=1..4294967295 fmt=i8 buffer=1..1073741823
+     ch=3 rate=1..4294967295 fmt=i8 buffer=1..715827882
+     ch=4 rate=1..4294967295 fmt=i8 buffer=1..536870911
+     ch=5 rate=1..4294967295 fmt=i8 buffer=1..429496729
+     ch=6 rate=1..4294967295 fmt=i8 buffer=1..357913941
+     ...
+  in[0] Discard all samples (playback) or generate zero samples (capture)
+== sweep host=PulseAudio device=RDP Sink secs/size=8 ==
+default    rate=44100 cb_frames(median)=53248 nominal=1207.44ms period(median/sd/p99/max)=1089.73/834.78/1996.99/1996.99ms late(>2x)=0 xrunErr=0 cbs=9 reportedLat=2881.45ms apiBuf=Some(882)
+req 32     rate=44100 cb_frames(median)=44    nominal=  1.00ms period(median/sd/p99/max)=  0.98/ 0.52/  3.41/  14.52ms late(>2x)=243 xrunErr=0 cbs=7538 reportedLat=31.64ms apiBuf=Some(32)
+req 64     rate=44100 cb_frames(median)=66    nominal=  1.50ms period(median/sd/p99/max)=  1.88/ 0.72/  4.02/  11.70ms late(>2x)=112 xrunErr=0 cbs=4578 reportedLat=33.78ms apiBuf=Some(64)
+req 128    rate=44100 cb_frames(median)=132   nominal=  2.99ms period(median/sd/p99/max)=  3.02/ 0.68/  5.19/  10.88ms late(>2x)=18 xrunErr=0 cbs=2514 reportedLat=34.64ms apiBuf=Some(128)
+req 256    rate=44100 cb_frames(median)=264   nominal=  5.99ms period(median/sd/p99/max)=  6.00/ 0.82/  8.65/  16.20ms late(>2x)=4 xrunErr=0 cbs=1317 reportedLat=51.14ms apiBuf=Some(256)
+req 512    rate=44100 cb_frames(median)=528   nominal= 11.97ms period(median/sd/p99/max)= 11.83/ 0.81/ 14.84/  19.61ms late(>2x)=0 xrunErr=0 cbs=675 reportedLat=51.48ms apiBuf=Some(512)
+req 1024   rate=44100 cb_frames(median)=1036  nominal= 23.49ms period(median/sd/p99/max)= 23.38/ 0.91/ 25.50/  30.45ms late(>2x)=0 xrunErr=0 cbs=341 reportedLat=58.24ms apiBuf=Some(1024)
+req 2048   rate=44100 cb_frames(median)=2068  nominal= 46.89ms period(median/sd/p99/max)= 46.73/ 0.71/ 48.67/  49.36ms late(>2x)=0 xrunErr=0 cbs=172 reportedLat=78.06ms apiBuf=Some(2048)
+== sweep host=ALSA device=Default Audio Device secs/size=8 ==
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+default    FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 32     FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 64     FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 128    FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 256    FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 512    FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 1024   FAIL no default config: The requested audio device is not available. It may have been disconnected.
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+req 2048   FAIL no default config: The requested audio device is not available. It may have been disconnected.
+== soak host=PulseAudio device=RDP Sink buffer=Some(256) 60s ==
+soak       rate=44100 cb_frames(median)=264   nominal=  5.99ms period(median/sd/p99/max)=  6.01/ 1.05/  9.89/  21.15ms late(>2x)=49 xrunErr=0 cbs=9829 reportedLat=97.59ms apiBuf=Some(256)
+== software loopback (output -> sink monitor source -> input), host=PulseAudio buf=Some(256) ==
+  out=RDP Sink in=Monitor of RDP Sink
+  unsupported fmt i16
+== stretch ==
+
+thread 'main' (330698) panicked at src/stretch.rs:75:54:
+range start index 882141 out of range for slice of length 882000
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

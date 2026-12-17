@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/theme-tokens.schema.json",
+  "title": "Mint Studio theme tokens",
+  "description": "Authoring-time validation of a theme token document (DESIGN.md). Studio itself is lenient at load time: an invalid or unknown optional value falls back to its default, an invalid color falls back to the Mint color of the same name, and a document without a usable name or colors object is rejected whole. Unknown properties are ignored by Studio but rejected here so typos are caught.",
+  "type": "object",
+  "required": ["name", "colors"],
+  "additionalProperties": false,
+  "$defs": {
+    "hex": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Six-digit sRGB hex. Studio lowercases it." },
+    "fontId": { "enum": ["usual", "pixel", "block", "terminal", "mono", "serif", "round", "wide", "hand"] }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "\\S", "description": "Display name. Studio trims it." },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bg", "surface", "elevated", "hover", "line", "text", "muted", "accent", "ink", "danger"],
+      "properties": {
+        "bg": { "$ref": "#/$defs/hex" },
+        "surface": { "$ref": "#/$defs/hex" },
+        "elevated": { "$ref": "#/$defs/hex" },
+        "hover": { "$ref": "#/$defs/hex" },
+        "line": { "$ref": "#/$defs/hex" },
+        "text": { "$ref": "#/$defs/hex" },
+        "muted": { "$ref": "#/$defs/hex" },
+        "accent": { "$ref": "#/$defs/hex" },
+        "ink": { "$ref": "#/$defs/hex" },
+        "danger": { "$ref": "#/$defs/hex" }
+      }
+    },
+    "stems": {
+      "type": "object",
+      "description": "Optional overrides of the derived stem colors.",
+      "additionalProperties": false,
+      "properties": {
+        "voice": { "$ref": "#/$defs/hex" },
+        "drums": { "$ref": "#/$defs/hex" },
+        "bass": { "$ref": "#/$defs/hex" },
+        "rest": { "$ref": "#/$defs/hex" }
+      }
+    },
+    "font": { "$ref": "#/$defs/fontId", "default": "usual" },
+    "heading": { "$ref": "#/$defs/fontId", "default": "usual" },
+    "roundness": { "type": "number", "minimum": 0, "maximum": 2, "default": 1 },
+    "spacing": { "type": "number", "minimum": 0.85, "maximum": 1.2, "default": 1 },
+    "textSize": { "type": "number", "minimum": 0.85, "maximum": 1.25, "default": 1 },
+    "iconWeight": { "type": "number", "minimum": 1, "maximum": 3.5, "default": 2 },
+    "css": { "type": "string", "maxLength": 20000, "default": "", "description": "Local-only extra CSS. Dropped when the theme is shared or loaded from a third party without the local-css permission." }
+  }
+}

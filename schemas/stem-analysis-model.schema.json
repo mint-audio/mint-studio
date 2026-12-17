@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-analysis-model.schema.json",
+  "title": "Analysis model metadata",
+  "description": "An ONNX model of track analysis (beats, key) installed by the stems provisioner as asset kind analysis_model and run through the stems runtime (docs/stems.md, ADR 0006).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "version",
+    "name",
+    "task",
+    "license",
+    "file",
+    "providers",
+    "upstream"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+    },
+    "version": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/version"
+    },
+    "name": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/name"
+    },
+    "task": {
+      "enum": [
+        "beats",
+        "key"
+      ]
+    },
+    "license": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/license"
+    },
+    "file": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/file"
+    },
+    "providers": {
+      "type": "array",
+      "minItems": 1,
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/providers"
+    },
+    "upstream": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Where the model and its weights come from, and how the ONNX file was made."
+    }
+  }
+}

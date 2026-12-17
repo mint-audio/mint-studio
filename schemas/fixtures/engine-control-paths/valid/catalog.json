@@ -1,0 +1,622 @@
+{
+  "schema_version": 1,
+  "protocol_major": 1,
+  "placeholders": {
+    "deck": {
+      "type": "integer",
+      "min": 1,
+      "max": 4
+    },
+    "stem": {
+      "type": "enum",
+      "values": [
+        "voice",
+        "drums",
+        "bass",
+        "rest"
+      ]
+    },
+    "band": {
+      "type": "enum",
+      "values": [
+        "low",
+        "mid",
+        "high"
+      ]
+    },
+    "slot": {
+      "type": "integer",
+      "min": 1,
+      "max": 4
+    },
+    "param": {
+      "type": "integer",
+      "min": 1,
+      "max": 8
+    },
+    "index": {
+      "type": "integer",
+      "min": 1,
+      "max": 16
+    }
+  },
+  "controls": [
+    {
+      "path": "deck.{deck}.play",
+      "type": "bool",
+      "access": "rw",
+      "commands": [
+        "deck.play",
+        "deck.pause"
+      ],
+      "description": "true plays, false pauses."
+    },
+    {
+      "path": "deck.{deck}.cue",
+      "type": "bool",
+      "access": "rw",
+      "commands": [
+        "deck.cue"
+      ],
+      "description": "true presses cue (go to cue point, preview while held), false releases."
+    },
+    {
+      "path": "deck.{deck}.cue.set",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.cue"
+      ],
+      "description": "Set the cue point at the playhead."
+    },
+    {
+      "path": "deck.{deck}.seek.beats",
+      "type": "relative",
+      "access": "wo",
+      "unit": "beats",
+      "commands": [
+        "deck.seek"
+      ],
+      "description": "Move the playhead by this many beats."
+    },
+    {
+      "path": "deck.{deck}.jog",
+      "type": "relative",
+      "access": "wo",
+      "unit": "ticks",
+      "commands": [
+        "deck.jog"
+      ],
+      "description": "Jog wheel ticks: scratch while touched, pitch bend otherwise."
+    },
+    {
+      "path": "deck.{deck}.jog.search",
+      "type": "relative",
+      "access": "wo",
+      "unit": "ticks",
+      "commands": [
+        "deck.jog"
+      ],
+      "description": "Fast search (shifted jog)."
+    },
+    {
+      "path": "deck.{deck}.jog.touch",
+      "type": "bool",
+      "access": "wo",
+      "commands": [
+        "deck.scratch"
+      ],
+      "description": "Jog wheel touched."
+    },
+    {
+      "path": "deck.{deck}.tempo",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0.5,
+        2
+      ],
+      "default": 1,
+      "unit": "ratio",
+      "commands": [
+        "deck.tempo"
+      ],
+      "description": "Playback speed ratio."
+    },
+    {
+      "path": "deck.{deck}.keylock",
+      "type": "bool",
+      "access": "rw",
+      "default": true,
+      "commands": [
+        "deck.keylock"
+      ],
+      "description": "Hold the key while the tempo changes."
+    },
+    {
+      "path": "deck.{deck}.pitch",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        -12,
+        12
+      ],
+      "default": 0,
+      "unit": "semitones",
+      "commands": [
+        "deck.pitch"
+      ],
+      "description": "Key shift."
+    },
+    {
+      "path": "deck.{deck}.sync",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "off",
+        "tempo",
+        "phase"
+      ],
+      "default": "off",
+      "commands": [
+        "deck.sync"
+      ],
+      "description": "Follow the master clock's tempo, or tempo and phase."
+    },
+    {
+      "path": "deck.{deck}.sync.locked",
+      "type": "bool",
+      "access": "ro",
+      "description": "Sync is on and within tolerance."
+    },
+    {
+      "path": "deck.{deck}.beatgrid.shift",
+      "type": "relative",
+      "access": "wo",
+      "unit": "ms",
+      "commands": [
+        "deck.beatgrid.shift"
+      ],
+      "description": "Move the beat grid."
+    },
+    {
+      "path": "deck.{deck}.beatgrid.tap",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.beatgrid.tap"
+      ],
+      "description": "Tap tempo."
+    },
+    {
+      "path": "deck.{deck}.beatgrid.set_downbeat",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.beatgrid.set_downbeat"
+      ],
+      "description": "Make the playhead the downbeat."
+    },
+    {
+      "path": "deck.{deck}.loop.active",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.loop.active"
+      ],
+      "description": "Loop on or off."
+    },
+    {
+      "path": "deck.{deck}.loop.beats",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        64
+      ],
+      "default": 0,
+      "unit": "beats",
+      "commands": [
+        "deck.loop.set",
+        "deck.loop.clear"
+      ],
+      "description": "Length of the loop; writing starts a loop at the playhead, 0 clears it."
+    },
+    {
+      "path": "deck.{deck}.loop.halve",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.loop.resize"
+      ],
+      "description": "Halve the loop."
+    },
+    {
+      "path": "deck.{deck}.loop.double",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.loop.resize"
+      ],
+      "description": "Double the loop."
+    },
+    {
+      "path": "deck.{deck}.loop.move",
+      "type": "relative",
+      "access": "wo",
+      "unit": "beats",
+      "commands": [
+        "deck.loop.move"
+      ],
+      "description": "Move the loop."
+    },
+    {
+      "path": "deck.{deck}.hotcue.{index}.trigger",
+      "type": "bool",
+      "access": "wo",
+      "commands": [
+        "deck.hotcue.trigger"
+      ],
+      "description": "Pad pressed (true) or released (false); an empty slot is set at the playhead."
+    },
+    {
+      "path": "deck.{deck}.hotcue.{index}.set",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.hotcue.set"
+      ],
+      "description": "Set the hot cue at the playhead."
+    },
+    {
+      "path": "deck.{deck}.hotcue.{index}.clear",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.hotcue.clear"
+      ],
+      "description": "Clear the hot cue."
+    },
+    {
+      "path": "deck.{deck}.hotcue.{index}.active",
+      "type": "bool",
+      "access": "ro",
+      "description": "The slot holds a hot cue (pad light)."
+    },
+    {
+      "path": "deck.{deck}.stem.{stem}.gain",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1.5
+      ],
+      "default": 1,
+      "unit": "linear gain",
+      "commands": [
+        "deck.stem.gain"
+      ],
+      "description": "Stem level."
+    },
+    {
+      "path": "deck.{deck}.stem.{stem}.kill",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.stem.kill"
+      ],
+      "description": "Mute the stem."
+    },
+    {
+      "path": "deck.{deck}.stem.{stem}.solo",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.stem.solo"
+      ],
+      "description": "Hear only this stem (and other soloed ones)."
+    },
+    {
+      "path": "deck.{deck}.stem.{stem}.level",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        4
+      ],
+      "description": "Stem peak for meters."
+    },
+    {
+      "path": "deck.{deck}.fx.{slot}.on",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.fx.on"
+      ],
+      "description": "Effect slot on."
+    },
+    {
+      "path": "deck.{deck}.fx.{slot}.mix",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1
+      ],
+      "default": 0,
+      "commands": [
+        "deck.fx.mix"
+      ],
+      "description": "Dry/wet."
+    },
+    {
+      "path": "deck.{deck}.fx.{slot}.param.{param}",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1
+      ],
+      "default": 0.5,
+      "commands": [
+        "deck.fx.param"
+      ],
+      "description": "Normalised effect parameter."
+    },
+    {
+      "path": "deck.{deck}.eq.{band}",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1.5
+      ],
+      "default": 1,
+      "unit": "linear gain",
+      "commands": [
+        "deck.eq"
+      ],
+      "description": "EQ band gain; 1 is flat."
+    },
+    {
+      "path": "deck.{deck}.eq.{band}.kill",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.eq.kill"
+      ],
+      "description": "Kill the EQ band."
+    },
+    {
+      "path": "deck.{deck}.filter",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        -1,
+        1
+      ],
+      "default": 0,
+      "commands": [
+        "deck.filter"
+      ],
+      "description": "DJ filter: negative low-pass, positive high-pass, 0 off."
+    },
+    {
+      "path": "deck.{deck}.gain",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1.5
+      ],
+      "default": 1,
+      "unit": "linear gain",
+      "commands": [
+        "mixer.deck.gain"
+      ],
+      "description": "Channel trim."
+    },
+    {
+      "path": "deck.{deck}.fader",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1
+      ],
+      "default": 1,
+      "commands": [
+        "mixer.deck.fader"
+      ],
+      "description": "Channel fader."
+    },
+    {
+      "path": "deck.{deck}.xfade",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "left",
+        "center",
+        "right"
+      ],
+      "default": "center",
+      "commands": [
+        "mixer.deck.xfade"
+      ],
+      "description": "Crossfader assignment."
+    },
+    {
+      "path": "deck.{deck}.pfl",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "mixer.cue.route"
+      ],
+      "description": "Send the deck to the cue output."
+    },
+    {
+      "path": "deck.{deck}.loaded",
+      "type": "bool",
+      "access": "ro",
+      "description": "A track is loaded."
+    },
+    {
+      "path": "deck.{deck}.ready",
+      "type": "bool",
+      "access": "ro",
+      "description": "The loaded deck's render-ahead is primed; playing now is glitch-free."
+    },
+    {
+      "path": "deck.{deck}.bpm",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        20,
+        400
+      ],
+      "unit": "bpm",
+      "description": "Effective tempo."
+    },
+    {
+      "path": "deck.{deck}.position",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        1
+      ],
+      "description": "Playhead as a fraction of the track."
+    },
+    {
+      "path": "deck.{deck}.beat.phase",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        1
+      ],
+      "description": "Position inside the current beat (beat LED)."
+    },
+    {
+      "path": "deck.{deck}.level",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        4
+      ],
+      "description": "Deck peak for meters."
+    },
+    {
+      "path": "mixer.crossfader",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        -1,
+        1
+      ],
+      "default": 0,
+      "commands": [
+        "mixer.crossfader"
+      ],
+      "description": "-1 left, 1 right."
+    },
+    {
+      "path": "mixer.crossfader.curve",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "smooth",
+        "sharp",
+        "constant_power",
+        "cut"
+      ],
+      "default": "constant_power",
+      "commands": [
+        "mixer.crossfader.curve"
+      ],
+      "description": "Crossfader curve."
+    },
+    {
+      "path": "mixer.master.gain",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1.5
+      ],
+      "default": 1,
+      "unit": "linear gain",
+      "commands": [
+        "mixer.master.gain"
+      ],
+      "description": "Master level."
+    },
+    {
+      "path": "mixer.cue.gain",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1.5
+      ],
+      "default": 1,
+      "unit": "linear gain",
+      "commands": [
+        "mixer.cue.gain"
+      ],
+      "description": "Headphone level."
+    },
+    {
+      "path": "mixer.cue.mix",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1
+      ],
+      "default": 0.5,
+      "commands": [
+        "mixer.cue.mix"
+      ],
+      "description": "Headphone blend: 0 cue only, 1 master only."
+    },
+    {
+      "path": "mixer.master.level",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        4
+      ],
+      "description": "Master peak."
+    },
+    {
+      "path": "mixer.cue.level",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        4
+      ],
+      "description": "Cue peak."
+    },
+    {
+      "path": "record.active",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "record.start",
+        "record.stop"
+      ],
+      "description": "true starts recording the master, false stops."
+    }
+  ]
+}

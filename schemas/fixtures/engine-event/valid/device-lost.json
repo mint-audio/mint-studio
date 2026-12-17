@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 480000, "event": "device.lost", "role": "cue", "device_id": "wasapi:usb", "fallback_device_id": null }

@@ -1,0 +1,20 @@
+{
+  "name": "mint-studio",
+  "private": true,
+  "type": "module",
+  "description": "Mint Studio: a standalone desktop DJ and mixing application.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "agents": "node scripts/agents/cli.mjs",
+    "agents:sync": "node scripts/agents/cli.mjs sync",
+    "agents:check": "node scripts/agents/cli.mjs check",
+    "test:agents": "node --test scripts/agents/lib.test.mjs",
+    "contracts": "node scripts/contracts/check.mjs"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  }
+}

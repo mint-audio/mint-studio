@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 42, "client": "automix", "cmd": "deck.stem.gain", "at": { "deck": 1, "beat": 64 }, "deck": 2, "stem": "drums", "gain": 1.25 }

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "track_hash": "00000000000000000000000000000000000000000000000000000000000000bb",
+  "model_id": "roformer+htdemucs",
+  "model_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+  "layout": "eight-channel",
+  "format": "wav",
+  "files": [
+    "stems.wav"
+  ],
+  "decode_sample_rate": 44100,
+  "sample_rate": 44100,
+  "duration_seconds": 200,
+  "provider": "cpu",
+  "device": "cpu",
+  "ort_version": "1.32.0",
+  "hop_percent": 100,
+  "split_seconds": 100,
+  "rtf": 2,
+  "created_at": "2026-12-16T12:00:00Z"
+}

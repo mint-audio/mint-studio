@@ -1,0 +1,84 @@
+import { PassThrough } from "node:stream";
+import { createInterface } from "node:readline";
+import { PluginError } from "./errors.ts";
+import { serve } from "./server.ts";
+import type { Handlers, Host, HttpFetchParams, HttpFetchResult, Method, Methods } from "./types.ts";
+
+export interface HarnessOptions {
+  /** Answers the plugin's `http.fetch` requests the way the host would. */
+  fetch?: (params: HttpFetchParams) => HttpFetchResult | Promise<HttpFetchResult>;
+  /** Called with every exchange (`{method, params, result | error}`) and plugin notification; throw to fail the test. */
+  check?: (exchange: Record<string, unknown>) => void;
+}
+
+export interface Notification {
+  method: string;
+  params: unknown;
+}
+
+export interface Harness {
+  call<M extends Method>(method: M, params: Methods[M][0]): Promise<Methods[M][1]>;
+  /** Sends a host to plugin notification such as `auth.changed`. */
+  notify(method: string, params: unknown): void;
+  /** Plugin to host notifications received so far. */
+  notifications: Notification[];
+  close(): Promise<void>;
+}
+
+/** Runs a plugin in-process against a simulated host, speaking the real wire format. */
+export function harness(handlers: Handlers | ((host: Host) => Handlers), options: HarnessOptions = {}): Harness {
+  const toPlugin = new PassThrough();
+  const fromPlugin = new PassThrough();
+  const server = serve(handlers, { input: toPlugin, output: fromPlugin });
+  const waiting = new Map<number, (message: Record<string, unknown>) => void>();
+  const notifications: Notification[] = [];
+  const send = (message: Record<string, unknown>) => toPlugin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+
+  createInterface({ input: fromPlugin }).on("line", async (line) => {
+    const message = JSON.parse(line) as Record<string, unknown>;
+    if (typeof message.method === "string" && message.id !== undefined) {
+      const params = message.params as HttpFetchParams;
+      try {
+        if (!options.fetch) throw new PluginError("permission_denied", "The harness has no fetch handler.");
+        const result = await options.fetch(params);
+        options.check?.({ method: message.method, params, result });
+        send({ id: message.id, result });
+      } catch (error) {
+        const e = error instanceof PluginError ? { code: error.code, message: error.message } : { code: "internal", message: String(error) };
+        options.check?.({ method: message.method, params, error: e });
+        send({ id: message.id, error: e });
+      }
+    } else if (typeof message.method === "string") {
+      options.check?.({ method: message.method, params: message.params });
+      notifications.push({ method: message.method, params: message.params });
+    } else if (typeof message.id === "number") {
+      waiting.get(message.id)?.(message);
+      waiting.delete(message.id);
+    }
+  });
+
+  let nextId = 1;
+  return {
+    notifications,
+    notify(method, params) {
+      options.check?.({ method, params });
+      send({ method, params });
+    },
+    async call(method, params) {
+      const id = nextId++;
+      const reply = new Promise<Record<string, unknown>>((resolve) => waiting.set(id, resolve));
+      send({ id, method, params });
+      const message = await reply;
+      options.check?.({ method, params, ...("error" in message ? { error: message.error } : { result: message.result }) });
+      if ("error" in message) {
+        const error = message.error as { code: PluginError["code"]; message: string; data?: { retryAfterSec?: number } };
+        throw new PluginError(error.code, error.message, { retryAfterSec: error.data?.retryAfterSec });
+      }
+      return message.result as never;
+    },
+    async close() {
+      toPlugin.end();
+      await server.closed;
+    },
+  };
+}

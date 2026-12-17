@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-benchmark.schema.json",
+  "title": "Stem benchmark result",
+  "description": "One first-run benchmark result per (provider, device, model), run in a child process. Stored as <cache>/bench.json, an object { schema_version, results[] }; this schema is one result.",
+  "type": "object",
+  "required": [
+    "provider",
+    "device",
+    "ort_version",
+    "model_id",
+    "model_sha256",
+    "status",
+    "timeout_seconds",
+    "measured_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "enum": [
+        "cuda",
+        "directml",
+        "coreml",
+        "cpu"
+      ]
+    },
+    "device": {
+      "type": "object",
+      "required": [
+        "name",
+        "driver_version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "driver_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vram_total_mb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "integrated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ort_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+    },
+    "model_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "failed",
+        "timeout",
+        "crashed"
+      ]
+    },
+    "error_code": {
+      "$ref": "https://mint-studio.dev/schemas/stem-error-code.schema.json"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "first_chunk_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "steady_chunk_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "projected_rtf": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "peak_vram_mb": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "blacklisted": {
+      "type": "boolean",
+      "description": "True when status is not ok, until driver_version, ort_version or model_sha256 changes."
+    },
+    "measured_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "first_chunk_seconds",
+          "steady_chunk_seconds",
+          "projected_rtf"
+        ],
+        "properties": {
+          "first_chunk_seconds": true,
+          "steady_chunk_seconds": true,
+          "projected_rtf": true,
+          "error_code": false,
+          "reason": false,
+          "blacklisted": {
+            "const": false
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "error_code",
+          "reason",
+          "blacklisted"
+        ],
+        "properties": {
+          "error_code": true,
+          "reason": true,
+          "blacklisted": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "provider": {
+            "const": "cpu"
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      }
+    }
+  ]
+}

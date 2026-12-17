@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "seed": 1,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "tracks": []
+}

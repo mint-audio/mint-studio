@@ -1,0 +1,37 @@
+{
+  "$comment": "Layout of the ONNX Runtime packs read by crates/stems (runtime.rs): <runtime_dir>/<provider>/ holds the runtime library and what its provider needs. Patterns are anchored regular expressions matched against file names in the source directory; every pattern must match at least one file.",
+  "schema_version": 1,
+  "packs": {
+    "cuda-windows": {
+      "provider": "cuda",
+      "os": "windows",
+      "runtime": ["^onnxruntime\\.dll$", "^onnxruntime_providers_shared\\.dll$", "^onnxruntime_providers_cuda\\.dll$"],
+      "nvidia": ["^cudart64_\\d+\\.dll$", "^cublas64_\\d+\\.dll$", "^cublasLt64_\\d+\\.dll$", "^cudnn64_\\d+\\.dll$", "^cudnn_[a-z_]+64_\\d+\\.dll$", "^curand64_\\d+\\.dll$", "^nvrtc64_\\d+(_\\d+)?\\.dll$"]
+    },
+    "cuda-linux": {
+      "provider": "cuda",
+      "os": "linux",
+      "runtime": ["^libonnxruntime\\.so(\\.[\\d.]+)?$", "^libonnxruntime_providers_shared\\.so$", "^libonnxruntime_providers_cuda\\.so$"],
+      "nvidia": ["^libcudart\\.so(\\.[\\d.]+)?$", "^libcublas\\.so(\\.[\\d.]+)?$", "^libcublasLt\\.so(\\.[\\d.]+)?$", "^libcudnn\\.so(\\.[\\d.]+)?$", "^libcudnn_[a-z_]+\\.so(\\.[\\d.]+)?$", "^libcurand\\.so(\\.[\\d.]+)?$", "^libnvrtc\\.so(\\.[\\d.]+)?$"]
+    },
+    "directml-windows": {
+      "provider": "directml",
+      "os": "windows",
+      "runtime": ["^onnxruntime\\.dll$", "^DirectML\\.dll$"],
+      "nvidia": []
+    },
+    "coreml-macos": {
+      "provider": "coreml",
+      "os": "macos",
+      "runtime": ["^libonnxruntime(\\.[\\d.]+)?\\.dylib$"],
+      "nvidia": []
+    },
+    "cpu-windows": { "provider": "cpu", "os": "windows", "runtime": ["^onnxruntime\\.dll$"], "nvidia": [] },
+    "cpu-linux": { "provider": "cpu", "os": "linux", "runtime": ["^libonnxruntime\\.so(\\.[\\d.]+)?$"], "nvidia": [] },
+    "cpu-macos": { "provider": "cpu", "os": "macos", "runtime": ["^libonnxruntime(\\.[\\d.]+)?\\.dylib$"], "nvidia": [] }
+  },
+  "notices": {
+    "runtime": ["LICENSE", "ThirdPartyNotices.txt"],
+    "nvidia": ["LICENSE-NVIDIA.txt"]
+  }
+}

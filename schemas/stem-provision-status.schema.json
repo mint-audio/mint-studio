@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-provision-status.schema.json",
+  "title": "Stem provisioning status",
+  "description": "What is installed and missing: every known stem model, every analysis model and the runtime pack of each provider this OS uses. Computed without hashing or network.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "os",
+    "models",
+    "analysis_models",
+    "runtime_packs"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "os": {
+      "enum": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "model_id",
+          "name",
+          "license",
+          "state",
+          "size_bytes",
+          "downloaded_bytes",
+          "source_configured"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/license"
+          },
+          "state": {
+            "enum": [
+              "installed",
+              "unchecked",
+              "partial",
+              "invalid",
+              "missing"
+            ]
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "downloaded_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_configured": {
+            "type": "boolean"
+          },
+          "pipeline": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+            }
+          }
+        }
+      }
+    },
+    "analysis_models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "model_id",
+          "name",
+          "task",
+          "license",
+          "state",
+          "size_bytes",
+          "downloaded_bytes",
+          "source_configured"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "task": {
+            "$ref": "https://mint-studio.dev/schemas/stem-analysis-model.schema.json#/properties/task"
+          },
+          "license": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/license"
+          },
+          "state": {
+            "enum": [
+              "installed",
+              "unchecked",
+              "partial",
+              "invalid",
+              "missing"
+            ]
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "downloaded_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_configured": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "runtime_packs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pack_id",
+          "provider",
+          "state",
+          "source_configured",
+          "devices"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pack_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-sources.schema.json#/$defs/packId"
+          },
+          "provider": {
+            "enum": [
+              "cuda",
+              "directml",
+              "coreml",
+              "cpu"
+            ]
+          },
+          "state": {
+            "enum": [
+              "installed",
+              "unmanaged",
+              "invalid",
+              "partial",
+              "missing"
+            ]
+          },
+          "ort_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_configured": {
+            "type": "boolean"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "model",
+            "analysis_model",
+            "runtime_pack"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

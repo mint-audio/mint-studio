@@ -1,0 +1,17 @@
+/target/
+node_modules/
+dist/
+/.agent-memory/
+.env
+.env.*
+!.env.example
+*.log
+/spikes/*/target/
+/spikes/*/node_modules/
+/spikes/*/models/
+/spikes/*/dist/
+/spikes/*/data/
+/apps/studio/src-tauri/target/
+/apps/studio/src-tauri/gen/
+/packages/*/dist/
+/packaging/stage/

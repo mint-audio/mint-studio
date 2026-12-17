@@ -1,0 +1,8 @@
+{
+  "schema_version": 1, "id": "m", "version": "1.0.0", "name": "M",
+  "license": { "spdx": "MIT", "verified": true },
+  "stems": ["piano"],
+  "file": { "name": "m.onnx", "sha256": "0000000000000000000000000000000000000000000000000000000000000001", "size_bytes": 1 },
+  "sample_rate": 44100, "chunk_samples": 1000, "default_hop_percent": 75,
+  "providers": ["cpu"], "min_vram_mb": 0, "min_ram_mb": 100
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@mint-studio/theme",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Theme token loader, validator and CSS variable generator (DESIGN.md v1).",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}

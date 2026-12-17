@@ -1,0 +1,14 @@
+{
+  "provider": "cuda",
+  "device": { "index": 0, "name": "NVIDIA GeForce RTX 3060", "driver_version": "610.88", "vram_total_mb": 12288 },
+  "ort_version": "1.32.0",
+  "model_id": "htdemucs",
+  "model_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+  "status": "ok",
+  "timeout_seconds": 120,
+  "first_chunk_seconds": 0.71,
+  "steady_chunk_seconds": 0.35,
+  "projected_rtf": 22,
+  "peak_vram_mb": 7300,
+  "measured_at": "2026-12-16T12:00:00Z"
+}

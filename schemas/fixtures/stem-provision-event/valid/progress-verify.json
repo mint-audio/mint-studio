@@ -1,0 +1,12 @@
+{
+  "type": "provision.progress",
+  "job_id": "p1",
+  "asset": {
+    "kind": "model",
+    "id": "htdemucs"
+  },
+  "stage": "verify",
+  "done_bytes": 82806318,
+  "total_bytes": 165612636,
+  "fraction": 0.5
+}

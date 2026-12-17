@@ -1,0 +1,10 @@
+{
+  "type": "provision.failed",
+  "job_id": "p1",
+  "asset": {
+    "kind": "model",
+    "id": "htdemucs"
+  },
+  "error_code": "cancelled",
+  "message": "cancelled"
+}

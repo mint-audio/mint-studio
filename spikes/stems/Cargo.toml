@@ -1,0 +1,14 @@
+[package]
+name = "stems-spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+rustfft = "6"
+hound = "3"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22", "cuda"] }
+
+[profile.release]
+debug = false

@@ -1,0 +1,1 @@
+{"id":"com.example.pack.midnight","version":"0.2.0","name":"Midnight","apiVersion":"1","extensionPoints":["mapping"],"mapping":{"files":[{"path":"a.json"}]},"theme":{"file":"theme.json","mode":"dark"}}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "runtime_packs": {
+    "tensorrt-windows": {
+      "manifest": "https://packs.example.org/trt/pack.json",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  }
+}

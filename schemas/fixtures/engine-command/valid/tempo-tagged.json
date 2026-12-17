@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 44, "client": "automix", "at": { "frame": 192000 }, "tag": "transition-3", "cmd": "deck.tempo", "deck": 2, "bpm": 126, "ramp": { "beats": 8 } }

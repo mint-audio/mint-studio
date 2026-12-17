@@ -1,0 +1,1 @@
+{"method": "track.get", "params": {"id": "t1"}, "result": {"id": "t1", "title": "A", "artist": "B", "artwork": "http://mint.example.com/a.jpg"}}

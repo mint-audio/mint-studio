@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-event.schema.json",
+  "title": "Stem job event",
+  "description": "Events the stems domain emits for a split job. Exactly one terminal event (done, failed, cancelled) per job.",
+  "type": "object",
+  "required": [
+    "type",
+    "job_id"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "stems.started",
+        "stems.progress",
+        "stems.done",
+        "stems.failed",
+        "stems.cancelled"
+      ]
+    },
+    "job_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "stems.started"
+        },
+        "job_id": true,
+        "track_hash": {
+          "$ref": "https://mint-studio.dev/schemas/stem-cache-meta.schema.json#/$defs/trackHash"
+        },
+        "model_id": {
+          "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+        },
+        "provider": {
+          "enum": [
+            "cuda",
+            "directml",
+            "coreml",
+            "cpu"
+          ]
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fallback_from": {
+          "type": "object",
+          "required": [
+            "provider",
+            "error_code",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "provider": {
+              "enum": [
+                "cuda",
+                "directml",
+                "coreml"
+              ]
+            },
+            "error_code": {
+              "$ref": "https://mint-studio.dev/schemas/stem-error-code.schema.json"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "required": [
+        "track_hash",
+        "model_id",
+        "provider",
+        "device"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stems.progress"
+        },
+        "job_id": true,
+        "stage": {
+          "enum": [
+            "load",
+            "split",
+            "encode"
+          ]
+        },
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "eta_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "stage",
+        "fraction"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stems.done"
+        },
+        "job_id": true,
+        "track_hash": {
+          "$ref": "https://mint-studio.dev/schemas/stem-cache-meta.schema.json#/$defs/trackHash"
+        },
+        "model_id": {
+          "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+        },
+        "cached": {
+          "type": "boolean",
+          "description": "True when an existing done entry was reused."
+        },
+        "rtf": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "track_hash",
+        "model_id",
+        "cached"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stems.failed"
+        },
+        "job_id": true,
+        "error_code": {
+          "$ref": "https://mint-studio.dev/schemas/stem-error-code.schema.json",
+          "not": {
+            "const": "cancelled"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "error_code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stems.cancelled"
+        },
+        "job_id": true
+      },
+      "additionalProperties": false
+    }
+  ]
+}

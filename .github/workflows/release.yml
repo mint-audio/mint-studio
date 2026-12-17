@@ -1,0 +1,208 @@
+name: release
+
+# Builds installers and, on request, a DRAFT GitHub release. Nothing is ever published by this workflow:
+# a person reviews the draft and publishes it. Builds are unsigned unless the optional secrets below exist
+# (see docs/release.md).
+on:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: "Tag for a draft release, for example v0.1.0. Empty: only upload the installers as workflow artifacts."
+        type: string
+        default: ""
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  version:
+    name: check version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: tag
+        env:
+          INPUT_TAG: ${{ inputs.draft_tag }}
+        run: |
+          tag="$INPUT_TAG"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"; fi
+          if [ -n "$tag" ]; then
+            version=$(node -p "require('./apps/studio/src-tauri/tauri.conf.json').version")
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::tag $tag does not match tauri.conf.json version $version"
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            bundles: msi,nsis
+            args: --config ../../packaging/tauri.windows.json
+          - name: macos
+            os: macos-latest
+            bundles: dmg
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: linux
+            os: ubuntu-latest
+            bundles: appimage,deb
+            args: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/studio/package-lock.json
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev patchelf xdg-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/studio/src-tauri
+
+      - run: npm ci --prefix apps/studio
+
+      # Optional signing. Every secret is read only by this step, which exports the variables Tauri understands
+      # when the whole set for that platform exists; otherwise the build stays unsigned.
+      - name: Configure signing (only when the secrets exist)
+        shell: bash
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          extra="${{ matrix.args }}"
+          if [ "$RUNNER_OS" = "Windows" ] && [ -n "$WINDOWS_CERTIFICATE" ] && [ -n "$WINDOWS_CERTIFICATE_PASSWORD" ]; then
+            pfx="$RUNNER_TEMP/signing.pfx"
+            printf '%s' "$WINDOWS_CERTIFICATE" | base64 --decode > "$pfx"
+            thumbprint=$(pwsh -NoProfile -Command '
+              $p = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+              (Import-PfxCertificate -FilePath $env:RUNNER_TEMP\signing.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $p).Thumbprint')
+            rm -f "$pfx"
+            sign_config="$RUNNER_TEMP/tauri.sign.json"
+            printf '{"bundle":{"windows":{"certificateThumbprint":"%s","digestAlgorithm":"sha256","timestampUrl":"%s"}}}' \
+              "$thumbprint" "${TIMESTAMP_URL:-http://timestamp.digicert.com}" > "$sign_config"
+            extra="$extra --config $(cygpath -m "$sign_config")"
+            echo "Windows signing enabled"
+          fi
+          if [ "$RUNNER_OS" = "macOS" ] && [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ] && [ -n "$APPLE_SIGNING_IDENTITY" ] \
+            && [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            {
+              echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+              echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+              echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+              echo "APPLE_ID=$APPLE_ID"
+              echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            } >> "$GITHUB_ENV"
+            echo "macOS signing and notarization enabled"
+          fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY=$TAURI_SIGNING_PRIVATE_KEY"
+              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            extra="$extra --config ../../packaging/tauri.updater.json"
+            echo "Updater artifacts enabled"
+          fi
+          echo "TAURI_ARGS=$extra" >> "$GITHUB_ENV"
+
+      # Installed builds run plugins only on the bundled Node, so both are staged and passed as resources.
+      - name: Stage the bundled Node runtime and plugins
+        shell: bash
+        run: |
+          node packaging/node/fetch-node.mjs ${{ matrix.name }} packaging/stage/node
+          npm ci --prefix packages/plugin-sdk
+          for plugin in local-files mint; do
+            npm ci --prefix "plugins/$plugin"
+            npm run build --prefix "plugins/$plugin"
+          done
+          node packaging/plugins/stage-plugins.mjs plugins packaging/stage/plugins
+
+      - name: Build installers
+        shell: bash
+        working-directory: apps/studio
+        run: npm run tauri -- build --bundles ${{ matrix.bundles }} --config ../../packaging/tauri.resources.json $TAURI_ARGS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            apps/studio/src-tauri/target/**/release/bundle/msi/*
+            apps/studio/src-tauri/target/**/release/bundle/nsis/*
+            apps/studio/src-tauri/target/**/release/bundle/dmg/*
+            apps/studio/src-tauri/target/**/release/bundle/macos/*.tar.gz*
+            apps/studio/src-tauri/target/**/release/bundle/appimage/*
+            apps/studio/src-tauri/target/**/release/bundle/deb/*
+
+  draft:
+    name: draft release
+    needs: [version, build]
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" installers/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Mint Studio $TAG" \
+            --draft \
+            --generate-notes

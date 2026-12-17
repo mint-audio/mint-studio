@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint.studio/schemas/source-plugin-rpc.schema.json",
+  "title": "Mint Studio SourcePlugin JSON-RPC exchange (apiVersion 1)",
+  "description": "One exchange per document: a method with its params and either its result or an error. Notifications have params only. Transport framing (jsonrpc, id) is defined in docs/plugin-api.md.",
+  "oneOf": [
+    { "$ref": "#/$defs/initialize" },
+    { "$ref": "#/$defs/authState" },
+    { "$ref": "#/$defs/authConfigure" },
+    { "$ref": "#/$defs/libraryList" },
+    { "$ref": "#/$defs/librarySearch" },
+    { "$ref": "#/$defs/trackGet" },
+    { "$ref": "#/$defs/trackResolve" },
+    { "$ref": "#/$defs/shutdown" },
+    { "$ref": "#/$defs/httpFetch" },
+    { "$ref": "#/$defs/authChanged" },
+    { "$ref": "#/$defs/foldersChanged" },
+    { "$ref": "#/$defs/log" },
+    { "$ref": "#/$defs/status" },
+    { "$ref": "#/$defs/libraryChanged" }
+  ],
+  "$defs": {
+    "empty": { "type": "object", "maxProperties": 0 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+    "errorCode": { "enum": ["unauthenticated", "permission_denied", "not_found", "unavailable", "rate_limited", "unsupported", "invalid_params", "internal"] },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/errorCode" },
+        "message": { "type": "string", "minLength": 1 },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "retryAfterSec": { "type": "number", "minimum": 0 } }
+        }
+      }
+    },
+    "grantedFolders": {
+      "description": "Absolute roots the host has granted this plugin read access to (auth.kind folder, permissions.folders user-selected); empty when none.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "pattern": "^(/|[A-Za-z]:[\\\\/])" }
+    },
+    "safeHeaders": {
+      "description": "Credential-bearing headers are never set by plugins; the host attaches them.",
+      "type": "object",
+      "propertyNames": { "not": { "pattern": "^([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])$" } },
+      "additionalProperties": { "type": "string" }
+    },
+    "capability": { "enum": ["browse", "search", "metadata", "resolve", "likes.read"] },
+    "accountState": {
+      "type": "object",
+      "required": ["state"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["signed-out", "signed-in", "expired"] },
+        "account": {
+          "type": "object",
+          "required": ["id", "name"],
+          "additionalProperties": false,
+          "properties": { "id": { "type": "string", "minLength": 1 }, "name": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "track": {
+      "type": "object",
+      "required": ["id", "title", "artist"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "album": { "type": "string" },
+        "durationSec": { "type": "number", "exclusiveMinimum": 0 },
+        "artwork": { "type": "string", "format": "uri", "pattern": "^https://|^http://127\\.0\\.0\\.1(:[0-9]+)?(/|$)|^file:///" },
+        "bpm": { "type": "number", "exclusiveMinimum": 0 },
+        "key": { "type": "string" },
+        "explicit": { "type": "boolean" }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "kind", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["folder", "playlist", "album", "track"] },
+        "title": { "type": "string" },
+        "track": { "$ref": "#/$defs/track" }
+      },
+      "if": { "properties": { "kind": { "const": "track" } } },
+      "then": { "type": "object", "required": ["track"], "properties": { "track": true } },
+      "else": { "not": { "type": "object", "required": ["track"], "properties": { "track": true } } }
+    },
+    "resolved": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "path"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "file" },
+            "path": { "type": "string", "minLength": 1 },
+            "format": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "url"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "url" },
+            "url": { "type": "string", "format": "uri", "pattern": "^https?://" },
+            "auth": { "enum": ["none", "host-bearer"] },
+            "headers": { "$ref": "#/$defs/safeHeaders" },
+            "expiresAt": { "type": "string", "format": "date-time" },
+            "format": { "type": "string" },
+            "sizeBytes": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "requestOutcome": {
+      "type": "object",
+      "oneOf": [{ "type": "object", "required": ["result"], "properties": { "result": true } }, { "type": "object", "required": ["error"], "properties": { "error": true } }]
+    },
+    "initialize": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "initialize" },
+        "params": {
+          "type": "object",
+          "required": ["apiVersion", "settings", "folders", "hostInfo"],
+          "additionalProperties": false,
+          "properties": {
+            "apiVersion": { "const": "1" },
+            "settings": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }] } },
+            "folders": { "$ref": "#/$defs/grantedFolders" },
+            "hostInfo": {
+              "type": "object",
+              "required": ["name", "version"],
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+            }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["capabilities"],
+          "additionalProperties": false,
+          "properties": { "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/capability" } } }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "authState": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "auth.state" },
+        "params": { "$ref": "#/$defs/empty" },
+        "result": { "$ref": "#/$defs/accountState" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "authConfigure": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "auth.configure" },
+        "params": {
+          "type": "object",
+          "required": ["settings"],
+          "additionalProperties": false,
+          "properties": { "settings": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }] } } }
+        },
+        "result": { "$ref": "#/$defs/empty" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "libraryList": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "library.list" },
+        "params": {
+          "type": "object",
+          "required": ["limit"],
+          "additionalProperties": false,
+          "properties": {
+            "node": { "$ref": "#/$defs/id" },
+            "cursor": { "type": "string", "minLength": 1 },
+            "limit": { "$ref": "#/$defs/limit" }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["nodes"],
+          "additionalProperties": false,
+          "properties": {
+            "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+            "next": { "type": "string", "minLength": 1 }
+          }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "librarySearch": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "library.search" },
+        "params": {
+          "type": "object",
+          "required": ["query", "limit"],
+          "additionalProperties": false,
+          "properties": {
+            "query": { "type": "string", "minLength": 1 },
+            "kind": { "enum": ["track"] },
+            "cursor": { "type": "string", "minLength": 1 },
+            "limit": { "$ref": "#/$defs/limit" }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["tracks"],
+          "additionalProperties": false,
+          "properties": {
+            "tracks": { "type": "array", "items": { "$ref": "#/$defs/track" } },
+            "next": { "type": "string", "minLength": 1 }
+          }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "trackGet": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "track.get" },
+        "params": {
+          "type": "object",
+          "required": ["id"],
+          "additionalProperties": false,
+          "properties": { "id": { "$ref": "#/$defs/id" } }
+        },
+        "result": { "$ref": "#/$defs/track" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "trackResolve": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "track.resolve" },
+        "params": {
+          "type": "object",
+          "required": ["id"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "quality": { "enum": ["original", "high", "low"] }
+          }
+        },
+        "result": { "$ref": "#/$defs/resolved" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "shutdown": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "shutdown" },
+        "params": { "$ref": "#/$defs/empty" },
+        "result": { "$ref": "#/$defs/empty" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "httpFetch": {
+      "description": "Plugin to host request. The host performs the HTTP request: it checks the URL against permissions.network, attaches the signed-in account's credentials when auth is host-bearer, validates TLS certificates, refuses redirects to unlisted hosts, and enforces size and time limits. Credentials never reach the plugin.",
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "http.fetch" },
+        "params": {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "format": "uri", "pattern": "^https://|^http://127\\.0\\.0\\.1(:[0-9]+)?(/|$)" },
+            "httpMethod": { "enum": ["GET", "HEAD", "POST"] },
+            "headers": { "$ref": "#/$defs/safeHeaders" },
+            "body": { "type": "string" },
+            "auth": { "enum": ["none", "host-bearer"] },
+            "maxBytes": { "type": "integer", "minimum": 1, "maximum": 33554432 },
+            "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 60000 }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["status", "headers", "body"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+            "headers": { "$ref": "#/$defs/safeHeaders" },
+            "body": { "type": "string" }
+          }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "foldersChanged": {
+      "description": "Host to plugin notification when the user adds or removes granted folders; carries the full new list.",
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "const": "folders.changed" },
+        "params": {
+          "type": "object",
+          "required": ["folders"],
+          "additionalProperties": false,
+          "properties": { "folders": { "$ref": "#/$defs/grantedFolders" } }
+        }
+      }
+    },
+    "authChanged": {
+      "description": "Host to plugin notification after sign-in, sign-out or expiry.",
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "const": "auth.changed" },
+        "params": { "$ref": "#/$defs/accountState" }
+      }
+    },
+    "log": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "const": "log" },
+        "params": {
+          "type": "object",
+          "required": ["level", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "level": { "enum": ["debug", "info", "warn", "error"] },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "const": "status" },
+        "params": {
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": { "enum": ["ready", "degraded", "failed"] },
+            "message": { "type": "string", "minLength": 1 }
+          },
+          "if": { "properties": { "state": { "enum": ["degraded", "failed"] } } },
+          "then": { "required": ["message"], "properties": { "message": true } }
+        }
+      }
+    },
+    "libraryChanged": {
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "const": "library.changed" },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "node": { "$ref": "#/$defs/id" } }
+        }
+      }
+    }
+  }
+}

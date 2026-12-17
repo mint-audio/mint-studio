@@ -1,0 +1,7 @@
+{
+  "schema_version": 1, "id": "p", "version": "1.0.0", "name": "P",
+  "license": { "spdx": "MIT", "verified": true },
+  "stems": ["voice"],
+  "pipeline": ["a", "b"],
+  "file": { "name": "m.onnx", "sha256": "0000000000000000000000000000000000000000000000000000000000000001", "size_bytes": 1 }
+}

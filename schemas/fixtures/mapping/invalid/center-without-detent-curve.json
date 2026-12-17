@@ -1,0 +1,209 @@
+{
+  "schema": 1,
+  "id": "org.mint.mapping.generic-2ch",
+  "name": "Generic 2-channel controller",
+  "version": "1.0.0",
+  "author": "Mint Studio",
+  "description": "Illustrative layout, not a real device: shows every binding feature. Not tied to hardware.",
+  "match": {
+    "midi": {
+      "in": "^Example DJ.*",
+      "out": "^Example DJ.*",
+      "usb": [
+        {
+          "vendor": "0x1234",
+          "product": "0x0001"
+        }
+      ],
+      "portIndex": 0
+    },
+    "priority": 0
+  },
+  "init": [
+    {
+      "to": "midi:sysex:F0 7D 01 F7"
+    }
+  ],
+  "reset": [
+    {
+      "to": "midi:note-on:ch1:0x0B",
+      "value": 0
+    }
+  ],
+  "inputs": [
+    {
+      "on": "midi:note:ch1:0x0B",
+      "control": "deck.1.play",
+      "button": "toggle"
+    },
+    {
+      "on": "midi:note:ch1:0x0C",
+      "control": "deck.1.cue",
+      "longPress": {
+        "ms": 600,
+        "control": "deck.1.cue.set"
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x1F",
+      "control": "deck.1.stem.drums.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ],
+        "center": 0.75
+      },
+      "takeover": "pickup"
+    },
+    {
+      "on": "midi:cc14:ch1:0x07",
+      "control": "deck.1.fader",
+      "scale": {
+        "curve": "log"
+      },
+      "takeover": "pickup",
+      "pickupThreshold": 0.03
+    },
+    {
+      "on": "midi:cc14:ch1:0x08",
+      "control": "deck.1.eq.low",
+      "scale": {
+        "curve": "detent",
+        "detent": 0.05
+      }
+    },
+    {
+      "on": "midi:cc:ch1:0x21",
+      "control": "deck.1.jog",
+      "mode": "relative-twos",
+      "sensitivity": 0.5
+    },
+    {
+      "on": "midi:note:ch1:0x36",
+      "control": "deck.1.jog.touch"
+    },
+    {
+      "on": "midi:cc:ch1:0x22",
+      "control": "deck.1.seek.beats",
+      "mode": "relative-offset"
+    },
+    {
+      "on": "midi:cc:ch1:0x23",
+      "control": "deck.1.beatgrid.shift",
+      "mode": "relative-signed"
+    },
+    {
+      "on": "midi:pitch-bend:ch1",
+      "control": "deck.1.tempo",
+      "scale": {
+        "range": [
+          0.92,
+          1.08
+        ],
+        "invert": true,
+        "deadzone": 0.01
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x40",
+      "control": "deck.1.hotcue.1.trigger"
+    },
+    {
+      "on": "midi:note:ch1:0x41",
+      "control": "deck.1.sync",
+      "value": "phase",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:any:0x30",
+      "control": "mixer.crossfader",
+      "scale": {
+        "range": [
+          -1,
+          1
+        ]
+      }
+    },
+    {
+      "on": "midi:sysex:F0 7D 02 ?? vv F7",
+      "control": "mixer.master.gain",
+      "scale": {
+        "range": [
+          0,
+          1.5
+        ]
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "shift",
+      "on": "midi:note:ch1:0x3F",
+      "mode": "hold",
+      "inputs": [
+        {
+          "on": "midi:note:ch1:0x40",
+          "control": "deck.1.hotcue.1.clear"
+        },
+        {
+          "on": "midi:cc:ch1:0x21",
+          "control": "deck.1.jog.search",
+          "mode": "relative-twos"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "state": "deck.1.play",
+      "to": "midi:note-on:ch1:0x0B",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.hotcue.1.active",
+      "to": "midi:note-on:ch1:0x40",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "deck.1.sync",
+      "to": "midi:note-on:ch1:0x41",
+      "values": {
+        "off": 0,
+        "tempo": 64,
+        "phase": 127
+      }
+    },
+    {
+      "state": "deck.1.level",
+      "to": "midi:cc:ch1:0x50",
+      "scale": {
+        "in": [
+          0,
+          1
+        ],
+        "out": [
+          0,
+          127
+        ],
+        "curve": "log"
+      },
+      "maxRateHz": 30
+    },
+    {
+      "state": "deck.1.bpm",
+      "to": "midi:sysex:F0 7D 03 tt F7",
+      "text": {
+        "format": "decimal1",
+        "width": 5
+      },
+      "maxRateHz": 10
+    }
+  ]
+}

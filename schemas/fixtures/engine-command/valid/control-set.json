@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 9, "client": "hardware", "cmd": "control.set", "path": "deck.1.stem.drums.gain", "value": 0.8 }

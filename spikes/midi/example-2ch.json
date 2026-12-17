@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "org.mint.mapping.example-2ch",
+  "name": "Example 2-channel controller",
+  "author": "spike",
+  "match": { "midi": { "name": "^Example DJ.*" }, "hid": [{ "vendor": "0x0000", "product": "0x0000" }] },
+  "inputs": [
+    { "on": "midi:note-on:ch1:0x0B", "do": "deck.play", "args": { "deck": 1 } },
+    { "on": "midi:cc:ch1:0x1F", "do": "deck.stem.gain", "args": { "deck": 1, "stem": "drums" }, "scale": { "range": [0, 1.5] } },
+    { "on": "midi:cc14:ch1:0x07", "do": "deck.volume", "args": { "deck": 1 }, "scale": { "range": [0, 1], "curve": "log" } },
+    { "on": "midi:cc:ch1:0x21", "do": "deck.jog", "args": { "deck": 1 }, "mode": "relative-twos" },
+    { "on": "midi:cc:ch1:0x22", "do": "deck.browse", "mode": "relative-binary" },
+    { "on": "midi:cc:ch1:0x23", "do": "deck.pitch.nudge", "mode": "relative-signed" },
+    { "on": "midi:pitch-bend:ch1", "do": "deck.tempo", "args": { "deck": 1 }, "scale": { "range": [-0.08, 0.08] } },
+    { "on": "midi:note-on:ch1:0x40", "do": "deck.hotcue.trigger", "args": { "deck": 1, "index": 0 }, "shift": "deck.hotcue.clear" }
+  ],
+  "outputs": [
+    { "state": "deck.1.playing", "to": "midi:note-on:ch1:0x0B", "value": { "true": 127, "false": 0 } }
+  ]
+}

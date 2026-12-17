@@ -1,0 +1,1 @@
+{"id":"org.mint.source.mint","version":"1.0.0","name":"Mint","apiVersion":"1","entry":{"transport":"stdio","command":["node","server.mjs"]},"extensionPoints":["source"]}

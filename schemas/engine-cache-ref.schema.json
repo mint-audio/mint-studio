@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json",
+  "title": "Stem cache reference",
+  "description": "Names a stem cache entry <cache>/stems/<track_hash>/<model_id>/ (docs/stems.md). Other schemas reuse the pieces by $ref: https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash and #/$defs/modelId. The patterns mirror stem-cache-meta and must change together with it.",
+  "type": "object",
+  "required": ["track_hash", "model_id"],
+  "additionalProperties": false,
+  "properties": {
+    "track_hash": { "$ref": "#/$defs/trackHash" },
+    "model_id": { "$ref": "#/$defs/modelId" }
+  },
+  "$defs": {
+    "trackHash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the decoded PCM, lowercase hex." },
+    "modelId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+._-]{0,63}$" }
+  }
+}

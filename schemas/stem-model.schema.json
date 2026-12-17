@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-model.schema.json",
+  "title": "Stem model metadata",
+  "description": "Metadata of a stem model (extension point stem-model). A model is either a single ONNX file or a pipeline of other models.",
+  "type": "object",
+  "required": ["schema_version", "id", "version", "name", "license", "stems"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "$ref": "#/$defs/modelId" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "license": {
+      "type": "object",
+      "required": ["spdx", "verified"],
+      "additionalProperties": false,
+      "properties": {
+        "spdx": { "type": "string", "minLength": 1 },
+        "verified": { "type": "boolean", "description": "True only after the license of the weights was checked; unverified models are never bundled." },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "stems": {
+      "description": "Stems this model produces itself. rest_derived adds 'rest' as input minus the others.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "enum": ["voice", "drums", "bass", "rest"] }
+    },
+    "rest_derived": { "type": "boolean", "default": false },
+    "file": {
+      "type": "object",
+      "required": ["name", "sha256", "size_bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.onnx$" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "sample_rate": { "type": "integer", "minimum": 8000 },
+    "chunk_samples": { "type": "integer", "minimum": 1, "description": "Fixed by the model; only the hop is tunable." },
+    "default_hop_percent": { "enum": [50, 75, 100] },
+    "providers": {
+      "description": "Execution providers verified to run this model. A provider not listed is never benchmarked for it.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["cuda", "directml", "coreml", "cpu"] }
+    },
+    "min_vram_mb": { "type": "integer", "minimum": 0 },
+    "min_ram_mb": { "type": "integer", "minimum": 0 },
+    "pipeline": {
+      "description": "Ordered ids of single models run in sequence; the pipeline id is the cache model-id.",
+      "type": "array",
+      "minItems": 2,
+      "items": { "$ref": "#/$defs/modelId" }
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["file", "sample_rate", "chunk_samples", "default_hop_percent", "providers", "min_vram_mb", "min_ram_mb"],
+      "properties": { "file": true, "sample_rate": true, "chunk_samples": true, "default_hop_percent": true, "providers": true, "min_vram_mb": true, "min_ram_mb": true, "pipeline": false }
+    },
+    {
+      "required": ["pipeline"],
+      "properties": { "pipeline": true, "file": false, "chunk_samples": false }
+    }
+  ],
+  "$defs": {
+    "modelId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+._-]{0,63}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

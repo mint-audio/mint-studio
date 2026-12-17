@@ -1,0 +1,1 @@
+{"method": "http.fetch", "params": {"url": "https://mint.example.com/a", "maxBytes": 999999999}, "result": {"status": 200, "headers": {}, "body": ""}}

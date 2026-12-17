@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "beat-this-small0",
+  "version": "1.0.0",
+  "name": "Beat This! small0 (beats and downbeats)",
+  "task": "beats",
+  "license": {
+    "spdx": "MIT",
+    "verified": false,
+    "url": "https://github.com/CPJKU/beat_this/blob/b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c/README.md#license"
+  },
+  "file": {
+    "name": "beat_this-small0.onnx",
+    "sha256": "073ef51faa91b501c85b4c880ef82a93a6196437348bc8bdc9ecd65d65ff1e5e",
+    "size_bytes": 10318062
+  },
+  "providers": [
+    "cpu"
+  ],
+  "upstream": "https://github.com/CPJKU/beat_this (checkpoint small0, exported to ONNX opset 17: input spect [1, frames, 128], outputs beat and downbeat [1, frames])"
+}

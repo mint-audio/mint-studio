@@ -1,0 +1,105 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use mint_studio_plugin_host::keychain::MemoryKeychain;
+use mint_studio_plugin_host::state::STATE_VERSION;
+use mint_studio_plugin_host::{HostError, PluginState, Registry};
+use serde_json::{json, Value};
+
+use crate::common::{config, plugin_dir, scratch_dir, source_manifest, wait_for_state};
+
+const ID: &str = "org.test.saved";
+
+fn open(root: &Path) -> Registry {
+    Registry::new(config(root, Arc::new(MemoryKeychain::default()))).unwrap()
+}
+
+fn manifest() -> Value {
+    source_manifest(ID, json!({
+        "settings": [{ "key": "mode", "type": "string", "label": "Mode" }, { "key": "depth", "type": "number", "label": "Depth", "default": 2 }],
+        "permissions": { "folders": ["user-selected"] },
+    }))
+}
+
+#[tokio::test]
+async fn enabled_state_settings_and_folders_survive_a_restart() {
+    let scratch = scratch_dir();
+    let plugins = scratch.path().join("plugins");
+    plugin_dir(&plugins, "saved", manifest());
+    let music = scratch.path().join("music");
+    let gone = scratch.path().join("unplugged");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::create_dir_all(&gone).unwrap();
+
+    let first = open(scratch.path());
+    assert!(first.load_dirs(std::slice::from_ref(&plugins)).await.is_empty());
+    assert_eq!(first.status(ID).unwrap().state, PluginState::Installed);
+    first.configure(ID, [("mode".to_owned(), json!("browse-only"))].into()).await.unwrap();
+    first.grant_folder(ID, &music).await.unwrap();
+    first.grant_folder(ID, &gone).await.unwrap();
+    let mut events = first.subscribe();
+    first.enable(ID).await.unwrap();
+    wait_for_state(&mut events, ID, |s, _| s == PluginState::Ready).await;
+    first.disable(ID).await.unwrap();
+    first.enable(ID).await.unwrap();
+    wait_for_state(&mut events, ID, |s, _| s == PluginState::Ready).await;
+    drop(first);
+
+    let saved: Value = serde_json::from_slice(&std::fs::read(scratch.path().join("plugins.json")).unwrap()).unwrap();
+    assert_eq!(saved["version"], STATE_VERSION);
+    assert_eq!(saved["plugins"][ID]["settings"], json!({ "mode": "browse-only" }), "defaults are not stored");
+    assert_eq!(saved["plugins"][ID]["enabled"], true);
+    std::fs::remove_dir(&gone).unwrap();
+
+    let second = open(scratch.path());
+    let mut events = second.subscribe();
+    let failures = second.load_dirs(&[plugins]).await;
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].plugin_id.as_deref() == Some(ID) && failures[0].message.contains("unplugged"), "{failures:?}");
+    wait_for_state(&mut events, ID, |s, _| s == PluginState::Ready).await;
+    assert_eq!(second.capabilities(ID).unwrap(), ["browse"], "the saved setting reached initialize");
+    assert_eq!(second.settings(ID).unwrap()["depth"], 2);
+    let folders = second.granted_folders(ID).unwrap();
+    assert_eq!(folders.len(), 1);
+    assert!(Path::new(&folders[0]).ends_with("music"));
+    assert_eq!(second.saved(ID).folders.len(), 2, "an unavailable folder keeps its grant until the user revokes it");
+
+    second.revoke_folder(ID, &gone).await.unwrap();
+    second.disable(ID).await.unwrap();
+    let saved = second.saved(ID);
+    assert!(!saved.enabled && saved.folders.len() == 1);
+}
+
+#[tokio::test]
+async fn remove_forgets_the_saved_choices() {
+    let scratch = scratch_dir();
+    let dir = plugin_dir(scratch.path(), "saved", manifest());
+    let registry = open(scratch.path());
+    registry.install(&dir, [("mode".to_owned(), json!("x"))].into()).unwrap();
+    assert_eq!(registry.saved(ID).settings["mode"], "x");
+    registry.remove(ID).await.unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(scratch.path().join("plugins.json")).unwrap()).unwrap();
+    assert_eq!(saved["plugins"], json!({}));
+}
+
+#[tokio::test]
+async fn an_unreadable_state_file_is_set_aside_and_reported() {
+    let scratch = scratch_dir();
+    let file = scratch.path().join("plugins.json");
+    std::fs::write(&file, b"{ \"org.test.saved\": { \"enabled\": true } }").unwrap();
+    let registry = open(scratch.path());
+    let failures = registry.load_dirs(&[]).await;
+    assert!(failures.len() == 1 && failures[0].path == file && failures[0].message.contains("plugins.json.unreadable-1"), "{failures:?}");
+    assert!(scratch.path().join("plugins.json.unreadable-1").is_file(), "the old file is kept");
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn a_state_file_from_a_newer_host_is_not_touched() {
+    let scratch = scratch_dir();
+    let file = scratch.path().join("plugins.json");
+    std::fs::write(&file, format!("{{\"version\": {}, \"plugins\": {{}}, \"future\": true}}", STATE_VERSION + 1)).unwrap();
+    let opened = Registry::new(config(scratch.path(), Arc::new(MemoryKeychain::default())));
+    assert!(matches!(opened, Err(HostError::State(_))));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("future"));
+}

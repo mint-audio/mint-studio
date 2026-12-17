@@ -1,0 +1,545 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/mapping.schema.json",
+  "title": "Controller mapping v1",
+  "description": "A declarative controller mapping. Control paths come from the engine control path catalog (engine-control-paths.schema.json); the patterns below are checked against that catalog by the loader's test. Rules a schema cannot express (duplicate `on` per layer, access and type compatibility, regex validity) are loader-time checks listed in docs/controller-mapping.md.",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "version",
+    "match",
+    "inputs"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/mappingId"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "version": {
+      "$ref": "#/$defs/semver"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "match": {
+      "$ref": "#/$defs/match"
+    },
+    "init": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/send"
+      },
+      "description": "Sent in order when the device connects, before any output feedback."
+    },
+    "reset": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/send"
+      },
+      "description": "Sent when the mapping is unloaded or the app quits while the device is still connected (lights off)."
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/input"
+      }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/layer"
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/output"
+      }
+    }
+  },
+  "$defs": {
+    "mappingId": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "writableControl": {
+      "type": "string",
+      "description": "A concrete wo or rw control path from the catalog.",
+      "pattern": "^(deck\\.[1-4]\\.(play|cue|cue\\.set|seek\\.beats|jog|jog\\.search|jog\\.touch|tempo|keylock|pitch|sync|beatgrid\\.(shift|tap|set_downbeat)|loop\\.(active|beats|halve|double|move)|hotcue\\.([1-9]|1[0-6])\\.(trigger|set|clear)|stem\\.(voice|drums|bass|rest)\\.(gain|kill|solo)|fx\\.[1-4]\\.(on|mix|param\\.[1-8])|eq\\.(low|mid|high)(\\.kill)?|filter|gain|fader|xfade|pfl)|mixer\\.(crossfader|crossfader\\.curve|master\\.gain|cue\\.gain|cue\\.mix)|record\\.active)$"
+    },
+    "readableControl": {
+      "type": "string",
+      "description": "A concrete ro or rw control path from the catalog.",
+      "pattern": "^(deck\\.[1-4]\\.(play|cue|tempo|keylock|pitch|sync|sync\\.locked|loaded|ready|bpm|position|beat\\.phase|level|loop\\.(active|beats)|hotcue\\.([1-9]|1[0-6])\\.active|stem\\.(voice|drums|bass|rest)\\.(gain|kill|solo|level)|fx\\.[1-4]\\.(on|mix|param\\.[1-8])|eq\\.(low|mid|high)(\\.kill)?|filter|gain|fader|xfade|pfl)|mixer\\.(crossfader|crossfader\\.curve|master\\.gain|cue\\.gain|cue\\.mix|master\\.level|cue\\.level)|record\\.active)$"
+    },
+    "message": {
+      "type": "string",
+      "description": "An inbound MIDI message: midi:<kind>:<channel>[:<number>]. Channel ch1-ch16 or any; numbers 0-127 (cc14: 0-31) decimal or 0x hex; sysex is uppercase hex bytes, ?? matches any data byte, vv captures the value byte.",
+      "pattern": "^midi:((note|note-on|note-off|cc):(ch([1-9]|1[0-6])|any):(0[xX][0-7][0-9A-Fa-f]|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])|cc14:(ch([1-9]|1[0-6])|any):(0[xX][01][0-9A-Fa-f]|[0-9]|[12][0-9]|3[01])|(pitch-bend|aftertouch):(ch([1-9]|1[0-6])|any)|program:(ch([1-9]|1[0-6])|any):(0[xX][0-7][0-9A-Fa-f]|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])|sysex:F0( ([0-7][0-9A-F]|\\?\\?|vv))+ F7)$"
+    },
+    "outMessage": {
+      "type": "string",
+      "description": "An outbound MIDI message with a concrete channel. sysex: uppercase hex bytes; vv is replaced by the 7-bit value, tt by the ASCII text bytes.",
+      "pattern": "^midi:((note-on|note-off|cc):ch([1-9]|1[0-6]):(0[xX][0-7][0-9A-Fa-f]|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])|pitch-bend:ch([1-9]|1[0-6])|sysex:F0( ([0-7][0-9A-F]|vv|tt))+ F7)$"
+    },
+    "modifierMessage": {
+      "type": "string",
+      "pattern": "^midi:note:(ch([1-9]|1[0-6])|any):(0[xX][0-7][0-9A-Fa-f]|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])$"
+    },
+    "fixedValue": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "midiByte": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "hexId": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{4}$"
+    },
+    "match": {
+      "type": "object",
+      "required": [
+        "midi"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "midi": {
+          "type": "object",
+          "required": [
+            "in"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "in": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Regular expression on the input port name."
+            },
+            "out": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Regular expression on the output port name; omit for input-only devices."
+            },
+            "usb": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "required": [
+                  "vendor",
+                  "product"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "vendor": {
+                    "$ref": "#/$defs/hexId"
+                  },
+                  "product": {
+                    "$ref": "#/$defs/hexId"
+                  }
+                }
+              },
+              "description": "Descriptive USB ids for the device picker; never used for matching in v1 (midir provides names only)."
+            },
+            "portIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Use only this name-matching port (zero-based, enumeration order); absent means one instance per matching port."
+            }
+          }
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 100,
+          "default": 0,
+          "description": "Higher wins when several mappings match one device."
+        }
+      }
+    },
+    "send": {
+      "type": "object",
+      "required": [
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/outMessage"
+        },
+        "value": {
+          "$ref": "#/$defs/midiByte"
+        }
+      }
+    },
+    "scale": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          },
+          "description": "[min, max] the 0..1 control position maps onto; defaults to the control's catalog range."
+        },
+        "curve": {
+          "enum": [
+            "linear",
+            "log",
+            "exp",
+            "detent"
+          ]
+        },
+        "invert": {
+          "type": "boolean",
+          "default": false
+        },
+        "deadzone": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.5,
+          "default": 0,
+          "description": "Fraction of travel around the centre (or the start, for unipolar ranges) that reads as the neutral value."
+        },
+        "detent": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.5,
+          "default": 0.04,
+          "description": "Half-width, in position, of the snap region around the middle of travel; only with curve detent."
+        },
+        "center": {
+          "type": "number",
+          "description": "Value the middle of travel snaps to; defaults to the target's catalog default when inside range, else the midpoint of range. Only with curve detent."
+        }
+      },
+      "if": {
+        "properties": {
+          "curve": {
+            "const": "detent"
+          }
+        },
+        "required": [
+          "curve"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "properties": {
+                "detent": true
+              },
+              "required": [
+                "detent"
+              ]
+            },
+            {
+              "properties": {
+                "center": true
+              },
+              "required": [
+                "center"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "on",
+        "control"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/message"
+        },
+        "control": {
+          "$ref": "#/$defs/writableControl"
+        },
+        "value": {
+          "$ref": "#/$defs/fixedValue",
+          "description": "Fixed value written on press; omit to write the control position (continuous) or true/false (momentary)."
+        },
+        "button": {
+          "enum": [
+            "momentary",
+            "toggle",
+            "press",
+            "release"
+          ],
+          "default": "momentary"
+        },
+        "mode": {
+          "enum": [
+            "absolute",
+            "relative-twos",
+            "relative-signed",
+            "relative-offset"
+          ],
+          "default": "absolute"
+        },
+        "scale": {
+          "$ref": "#/$defs/scale"
+        },
+        "sensitivity": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "default": 1,
+          "description": "Multiplier on relative deltas (jog, browse, nudges)."
+        },
+        "takeover": {
+          "enum": [
+            "jump",
+            "pickup"
+          ],
+          "default": "jump",
+          "description": "pickup: ignore an absolute control until it crosses the engine's current value."
+        },
+        "pickupThreshold": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.25,
+          "default": 0.02
+        },
+        "longPress": {
+          "type": "object",
+          "required": [
+            "ms",
+            "control"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "ms": {
+              "type": "integer",
+              "minimum": 150,
+              "maximum": 5000
+            },
+            "control": {
+              "$ref": "#/$defs/writableControl"
+            },
+            "value": {
+              "$ref": "#/$defs/fixedValue"
+            },
+            "button": {
+              "enum": [
+                "momentary",
+                "toggle",
+                "press",
+                "release"
+              ],
+              "default": "press"
+            }
+          }
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "required": [
+        "id",
+        "on",
+        "inputs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "maxLength": 32
+        },
+        "on": {
+          "$ref": "#/$defs/modifierMessage"
+        },
+        "mode": {
+          "enum": [
+            "hold",
+            "latch"
+          ],
+          "default": "hold"
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/input"
+          }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "state",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/readableControl"
+        },
+        "to": {
+          "$ref": "#/$defs/outMessage"
+        },
+        "values": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/midiByte"
+          },
+          "description": "bool: keys true and false; enum: one key per catalog value."
+        },
+        "scale": {
+          "type": "object",
+          "required": [
+            "in",
+            "out"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "in": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            },
+            "out": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/$defs/midiByte"
+              }
+            },
+            "curve": {
+              "enum": [
+                "linear",
+                "log",
+                "exp"
+              ],
+              "default": "linear"
+            }
+          }
+        },
+        "text": {
+          "type": "object",
+          "required": [
+            "format",
+            "width"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "enum": [
+                "decimal0",
+                "decimal1",
+                "decimal2",
+                "integer",
+                "text"
+              ]
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32,
+              "description": "Characters, right-aligned and space-padded; longer text is truncated on the left."
+            }
+          }
+        },
+        "maxRateHz": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 30
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "values": true
+          },
+          "required": [
+            "values"
+          ]
+        },
+        {
+          "properties": {
+            "scale": true
+          },
+          "required": [
+            "scale"
+          ]
+        },
+        {
+          "properties": {
+            "text": true
+          },
+          "required": [
+            "text"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,1 @@
+{"method": "auth.token", "params": {}, "result": {"accessToken": "a", "expiresAt": "2026-12-16T18:00:00Z"}}

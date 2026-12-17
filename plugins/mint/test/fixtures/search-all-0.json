@@ -1,0 +1,51 @@
+{
+  "tracks": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000001",
+      "title": "Test Tone A",
+      "artist": "Fictional Artist",
+      "album": "Spike EP",
+      "year": 2024,
+      "durationSec": 184,
+      "stage": "ready",
+      "progress": 1.0,
+      "detail": null,
+      "source": "youtube",
+      "artworkUrl": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000001",
+      "youtubeVideoId": null,
+      "updatedAt": "2026-01-02T03:04:05Z"
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "title": "Test Tone B",
+      "artist": "Fictional Artist",
+      "album": "Spike EP",
+      "year": 2024,
+      "durationSec": 201,
+      "stage": "ready",
+      "progress": 1.0,
+      "detail": null,
+      "source": "youtube",
+      "artworkUrl": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000002",
+      "youtubeVideoId": null,
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "explicit": true
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000003",
+      "title": "Quiet Signal",
+      "artist": "Imaginary Band",
+      "album": "Silence Sessions",
+      "year": 2024,
+      "durationSec": 243,
+      "stage": "ready",
+      "progress": 1.0,
+      "detail": null,
+      "source": "youtube",
+      "artworkUrl": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000003",
+      "youtubeVideoId": null,
+      "updatedAt": "2026-01-02T03:04:05Z"
+    }
+  ],
+  "nextPage": 1
+}

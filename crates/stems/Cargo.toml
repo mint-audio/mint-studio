@@ -1,0 +1,40 @@
+[package]
+name = "mint-studio-stems"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Stem splitting: model registry, ONNX Runtime provider policy, stem cache"
+
+[lib]
+name = "mint_studio_stems"
+
+[[bin]]
+name = "stems-cli"
+path = "src/bin/stems-cli.rs"
+
+[dependencies]
+ctrlc = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+clap = { version = "4", features = ["derive"] }
+flacenc = "0.4"
+hound = "3"
+libloading = "0.8"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22", "cuda", "directml", "coreml"] }
+rubato = "0.16"
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+symphonia = { version = "0.5", features = ["all"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation"] }
+
+[dev-dependencies]
+jsonschema = { version = "0.30", default-features = false }
+serde_json = "1"
+tempfile = "3"

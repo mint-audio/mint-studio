@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "seed": 1,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "tracks": [
+    {
+      "track": { "plugin_id": "local-files", "track_id": "a" },
+      "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "duration_seconds": 4,
+      "bpm": 120,
+      "beats": [0, 0.5, 1],
+      "downbeat_index": 0,
+      "beats_per_bar": 4,
+      "key": null,
+      "energy": 0.5,
+      "stems": { "state": "ready" },
+      "sections": []
+    }
+  ]
+}

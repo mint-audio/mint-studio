@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "mix-1",
+  "revision": 1,
+  "seed": 1,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "beats_per_bar": 4,
+  "tempo": [{ "beat": 0, "bpm": 120 }],
+  "total_beats": 64,
+  "songs": [],
+  "lanes": [{ "id": "l1", "song": "s1", "stem": "all" }],
+  "parts": [],
+  "transitions": [],
+  "scenes": [],
+  "excluded": [],
+  "diagnostics": []
+}

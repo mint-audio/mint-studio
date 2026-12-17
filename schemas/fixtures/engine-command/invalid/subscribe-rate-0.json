@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 1, "client": "hardware", "cmd": "state.subscribe", "paths": ["deck.1.play"], "rate_hz": 0 }

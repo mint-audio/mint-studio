@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "model_id": "htdemucs",
+  "selected": {
+    "provider": "cpu",
+    "device": "CPU (12 threads)",
+    "projected_rtf": 0.9
+  },
+  "fallback_from": {
+    "provider": "cuda",
+    "error_code": "provider_load_failed",
+    "reason": "onnxruntime_providers_cuda.dll: cudnn64_9.dll not found"
+  },
+  "results": [
+    {
+      "provider": "cpu",
+      "device": {
+        "name": "CPU (12 threads)",
+        "driver_version": "cpu"
+      },
+      "ort_version": "1.32.0",
+      "model_id": "htdemucs",
+      "model_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "status": "ok",
+      "timeout_seconds": 120,
+      "first_chunk_seconds": 9.1,
+      "steady_chunk_seconds": 8.7,
+      "projected_rtf": 0.9,
+      "blacklisted": false,
+      "measured_at": "2026-12-16T12:01:00Z"
+    }
+  ],
+  "seconds": 12.2
+}

@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 31, "client": "automix", "cmd": "deck.tempo", "at": { "deck": 1, "beat": 96 }, "deck": 2, "bpm": 124, "ramp": { "beats": 32, "curve": "smooth" } }

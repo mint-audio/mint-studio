@@ -1,0 +1,1 @@
+{ "provider": "cpu", "device": { "name": "cpu", "driver_version": "n/a" }, "ort_version": "1.32.0", "model_id": "htdemucs", "model_sha256": "0000000000000000000000000000000000000000000000000000000000000001", "timeout_seconds": 120, "measured_at": "2026-12-16T12:00:00Z", "status": "failed", "error_code": "provider_load_failed", "reason": "r", "blacklisted": true }

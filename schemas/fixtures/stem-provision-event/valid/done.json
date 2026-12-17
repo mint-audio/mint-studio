@@ -1,0 +1,9 @@
+{
+  "type": "provision.done",
+  "job_id": "p2",
+  "asset": {
+    "kind": "runtime_pack",
+    "id": "cuda-windows"
+  },
+  "already_installed": false
+}

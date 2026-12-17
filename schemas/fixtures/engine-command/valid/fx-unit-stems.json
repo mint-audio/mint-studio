@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 11, "client": "ui", "cmd": "deck.fx.unit", "deck": 2, "slot": 1, "unit": "builtin.echo", "stems": ["voice", "rest"] }

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/automix-request.schema.json",
+  "title": "Automix request",
+  "description": "The whole input of one automix run: analyzed tracks, options, a seed and optionally the arrangement to re-run (its locked items survive). Same request, same arrangement.",
+  "type": "object",
+  "required": ["schema_version", "seed", "options", "tracks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "seed": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/seed" },
+    "options": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/options" },
+    "tracks": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/track" } },
+    "base": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json", "description": "The arrangement to re-run. Its locked songs, parts and transitions are kept as they are, its excluded tracks stay out, and the new arrangement has revision base.revision + 1." }
+  },
+  "$defs": {
+    "track": {
+      "type": "object",
+      "required": ["track", "track_hash", "duration_seconds", "bpm", "beats", "downbeat_index", "beats_per_bar", "key", "energy", "stems", "sections"],
+      "additionalProperties": false,
+      "properties": {
+        "track": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/trackRef" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "track_hash": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash" },
+        "duration_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "bpm": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/bpm" },
+        "beats": { "description": "Beat times in seconds, strictly increasing (the engine's beat grid).", "type": "array", "minItems": 2, "items": { "type": "number", "minimum": 0 } },
+        "downbeat_index": { "type": "integer", "minimum": 0 },
+        "beats_per_bar": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/beatsPerBar" },
+        "key": {
+          "description": "Null when unknown; such a track is ordered by tempo and energy only and never gets a tune-over-tune transition.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["tonic", "mode"],
+              "additionalProperties": false,
+              "properties": { "tonic": { "type": "integer", "minimum": 0, "maximum": 11, "description": "Pitch class, 0 = C." }, "mode": { "enum": ["major", "minor"] } }
+            }
+          ]
+        },
+        "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+        "stems": {
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": { "enum": ["ready", "pending", "absent"], "description": "Only ready tracks are placed; others are reported as stems_missing." },
+            "model_id": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId" }
+          },
+          "if": { "properties": { "state": { "const": "ready" } } },
+          "then": { "required": ["model_id"], "properties": { "model_id": true } }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["start_beat", "end_beat", "kind", "has_voice"],
+            "additionalProperties": false,
+            "properties": {
+              "start_beat": { "type": "number", "minimum": 0 },
+              "end_beat": { "type": "number", "minimum": 0 },
+              "kind": { "enum": ["intro", "verse", "chorus", "drop", "break", "bridge", "outro", "other"] },
+              "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+              "has_voice": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

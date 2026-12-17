@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "mix-1",
+  "revision": 1,
+  "seed": 1,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "beats_per_bar": 4,
+  "tempo": [{ "beat": 0, "bpm": 120 }],
+  "total_beats": 64,
+  "songs": [],
+  "lanes": [],
+  "parts": [],
+  "transitions": [
+    { "id": "t1", "kind": "crossfade", "from_song": "s1", "to_song": "s2", "at_beat": 32, "beats": 16, "locked": false, "origin": "auto" }
+  ],
+  "scenes": [],
+  "excluded": [],
+  "diagnostics": []
+}

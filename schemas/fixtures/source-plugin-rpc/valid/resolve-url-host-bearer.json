@@ -1,0 +1,1 @@
+{"method":"track.resolve","params":{"id":"t1","quality":"original"},"result":{"kind":"url","url":"https://mint.example.com/api/v1/tracks/t1/audio","auth":"host-bearer","expiresAt":"2026-12-16T18:00:00Z","format":"mp3"}}

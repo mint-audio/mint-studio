@@ -1,0 +1,1 @@
+{"id":"com.example.pack.midnight","version":"0.2.0-beta.1","name":"Midnight pack","apiVersion":"1","extensionPoints":["mapping","theme"],"mapping":{"files":[{"path":"mappings/controller.json","device":"Example DJ-2"}]},"theme":{"file":"theme.json","mode":"dark"}}

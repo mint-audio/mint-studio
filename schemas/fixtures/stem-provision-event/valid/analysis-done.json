@@ -1,0 +1,9 @@
+{
+  "type": "provision.done",
+  "job_id": "p3",
+  "asset": {
+    "kind": "analysis_model",
+    "id": "keycnn"
+  },
+  "already_installed": true
+}

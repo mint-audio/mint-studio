@@ -1,0 +1,1 @@
+{ "schema_version": 1, "protocol_major": 1, "placeholders": { "deck": { "type": "integer", "min": 1, "max": 4 } }, "controls": [{ "path": "deck.{deck}.bpm", "type": "float", "access": "ro", "range": [20, 400], "commands": ["deck.tempo"], "description": "x" }] }

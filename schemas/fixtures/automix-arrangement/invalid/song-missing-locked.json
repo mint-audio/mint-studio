@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "mix-1",
+  "revision": 1,
+  "seed": 1,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "beats_per_bar": 4,
+  "tempo": [{ "beat": 0, "bpm": 120 }],
+  "total_beats": 64,
+  "songs": [
+    { "id": "s1", "track": { "plugin_id": "local-files", "track_id": "a" }, "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model_id": "htdemucs", "at_beat": 0, "start_beat": 0, "beats": 64, "counting": 1, "shift_semitones": 0, "origin": "auto" }
+  ],
+  "lanes": [],
+  "parts": [],
+  "transitions": [],
+  "scenes": [],
+  "excluded": [],
+  "diagnostics": []
+}

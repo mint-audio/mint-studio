@@ -1,0 +1,1 @@
+{ "provider": "directml", "device": { "name": "X", "driver_version": "1" }, "ort_version": "1.32.0", "model_id": "htdemucs", "model_sha256": "0000000000000000000000000000000000000000000000000000000000000001", "timeout_seconds": 120, "measured_at": "2026-12-16T12:00:00Z", "status": "timeout", "error_code": "provider_timeout", "reason": "no result in 120 s", "blacklisted": false }

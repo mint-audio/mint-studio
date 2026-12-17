@@ -1,0 +1,35 @@
+{
+  "tracks": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000004",
+      "title": "No Cover Song",
+      "artist": "Imaginary Band",
+      "album": null,
+      "year": 2024,
+      "durationSec": 0,
+      "stage": "ready",
+      "progress": 1.0,
+      "detail": null,
+      "source": "youtube",
+      "artworkUrl": "",
+      "youtubeVideoId": null,
+      "updatedAt": "2026-01-02T03:04:05Z"
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000005",
+      "title": "Last Light",
+      "artist": "Made-up Duo",
+      "album": "Nowhere",
+      "year": 2024,
+      "durationSec": 177,
+      "stage": "ready",
+      "progress": 1.0,
+      "detail": null,
+      "source": "youtube",
+      "artworkUrl": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000005",
+      "youtubeVideoId": null,
+      "updatedAt": "2026-01-02T03:04:05Z"
+    }
+  ],
+  "nextPage": null
+}

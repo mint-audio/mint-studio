@@ -1,0 +1,58 @@
+{
+  "items": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000001",
+      "type": "track",
+      "title": "Test Tone A",
+      "artist": "Fictional Artist",
+      "album": "Spike EP",
+      "thumb": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000001",
+      "artistId": "ar_RmljdGlvbmFs",
+      "albumId": "al_WyJGIiwiQSJd",
+      "duration": 184
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "type": "track",
+      "title": "Test Tone B",
+      "artist": "Fictional Artist",
+      "album": "Spike EP",
+      "thumb": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000002",
+      "artistId": "ar_RmljdGlvbmFs",
+      "albumId": "al_WyJGIiwiQSJd",
+      "duration": 201,
+      "explicit": true
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000003",
+      "type": "track",
+      "title": "Quiet Signal",
+      "artist": "Imaginary Band",
+      "album": "Silence Sessions",
+      "thumb": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000003",
+      "artistId": "ar_RmljdGlvbmFs",
+      "albumId": "al_WyJGIiwiQSJd",
+      "duration": 243
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000004",
+      "type": "track",
+      "title": "No Cover Song",
+      "artist": "Imaginary Band",
+      "artistId": "ar_RmljdGlvbmFs",
+      "albumId": "al_WyJGIiwiQSJd",
+      "duration": 0
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000005",
+      "type": "track",
+      "title": "Last Light",
+      "artist": "Made-up Duo",
+      "album": "Nowhere",
+      "thumb": "/api/artwork/aaaaaaaa-0000-4000-8000-000000000005",
+      "artistId": "ar_RmljdGlvbmFs",
+      "albumId": "al_WyJGIiwiQSJd",
+      "duration": 177
+    }
+  ]
+}

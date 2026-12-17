@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "mix-2",
+  "revision": 2,
+  "parent_revision": 1,
+  "seed": 5,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "beats_per_bar": 4,
+  "tempo": [{ "beat": 0, "bpm": 120 }],
+  "total_beats": 64,
+  "songs": [
+    { "id": "s1", "track": { "plugin_id": "local-files", "track_id": "a" }, "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model_id": "htdemucs", "at_beat": 0, "start_beat": 0, "beats": 64, "counting": 1, "shift_semitones": 0, "locked": true, "origin": "user" }
+  ],
+  "lanes": [{ "id": "l1", "song": "s9", "stem": "drums" }],
+  "parts": [],
+  "transitions": [],
+  "scenes": [{ "at_beat": 0, "title": "Song A", "song": "s1" }],
+  "excluded": [],
+  "diagnostics": [
+    { "code": "invalid_arrangement", "severity": "error", "message": "Lane l1 names song s9, which does not exist.", "ref": "l1" }
+  ]
+}

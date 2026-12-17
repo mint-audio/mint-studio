@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-error-code.schema.json",
+  "title": "Stem error code",
+  "description": "Stable machine-readable error code of the stems domain (docs/stems.md, Errors).",
+  "type": "string",
+  "enum": [
+    "provider_load_failed",
+    "provider_timeout",
+    "provider_crashed",
+    "out_of_memory",
+    "model_missing",
+    "model_verification_failed",
+    "model_incompatible",
+    "decode_failed",
+    "gpu_busy",
+    "cache_io_failed",
+    "cancelled"
+  ]
+}

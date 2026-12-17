@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 5, "event": "error", "seq": null, "client": null, "code": "bad_message", "message": "not valid JSON" }

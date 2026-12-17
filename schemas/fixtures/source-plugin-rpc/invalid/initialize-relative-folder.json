@@ -1,0 +1,1 @@
+{"method": "initialize", "params": {"apiVersion": "1", "settings": {"serverUrl": "https://mint.example.com"}, "hostInfo": {"name": "Mint Studio", "version": "0.1.0"}, "folders": ["music/relative"]}, "result": {"capabilities": ["browse", "search", "metadata"]}}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "seed": 7,
+  "options": { "vibe": "smooth", "bold": "club", "stay": "medium", "lead": false, "max_decks": 2 },
+  "tracks": [
+    {
+      "track": { "plugin_id": "local-files", "track_id": "a" },
+      "title": "Song A",
+      "artist": "Fictional Artist",
+      "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "duration_seconds": 8,
+      "bpm": 120,
+      "beats": [0.25, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25, 4.75, 5.25, 5.75, 6.25, 6.75, 7.25, 7.75],
+      "downbeat_index": 0,
+      "beats_per_bar": 4,
+      "key": { "tonic": 9, "mode": "minor" },
+      "energy": 0.6,
+      "stems": { "state": "ready", "model_id": "htdemucs" },
+      "sections": [
+        { "start_beat": 0, "end_beat": 8, "kind": "intro", "energy": 0.3, "has_voice": false },
+        { "start_beat": 8, "end_beat": 16, "kind": "verse", "has_voice": true }
+      ]
+    },
+    {
+      "track": { "plugin_id": "local-files", "track_id": "c" },
+      "track_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "duration_seconds": 8,
+      "bpm": 90,
+      "beats": [0, 0.667, 1.333, 2],
+      "downbeat_index": 1,
+      "beats_per_bar": 4,
+      "key": null,
+      "energy": 0.2,
+      "stems": { "state": "absent" },
+      "sections": []
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "htdemucs",
+  "version": "1.0.0",
+  "name": "HT-Demucs (fp16)",
+  "license": { "spdx": "MIT", "verified": false },
+  "stems": ["voice", "drums", "bass"],
+  "rest_derived": true,
+  "file": { "name": "htdemucs.onnx", "sha256": "0000000000000000000000000000000000000000000000000000000000000001", "size_bytes": 166000000 },
+  "sample_rate": 44100,
+  "chunk_samples": 343980,
+  "default_hop_percent": 75,
+  "providers": ["cuda", "cpu"],
+  "min_vram_mb": 7500,
+  "min_ram_mb": 7000
+}

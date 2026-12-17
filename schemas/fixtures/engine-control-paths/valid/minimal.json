@@ -1,0 +1,1 @@
+{ "schema_version": 1, "protocol_major": 1, "placeholders": { "deck": { "type": "integer", "min": 1, "max": 4 } }, "controls": [{ "path": "mixer.crossfader", "type": "float", "access": "rw", "range": [-1, 1], "default": 0, "commands": ["mixer.crossfader"], "description": "x" }] }

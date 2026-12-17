@@ -1,0 +1,1 @@
+{"method":"auth.state","params":{},"result":{"state":"signed-out"},"error":{"code":"internal","message":"x"}}

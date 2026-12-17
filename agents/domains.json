@@ -1,0 +1,439 @@
+{
+  "$comment": "Source of truth for agent domain routing. Edit, then run `npm run agents:sync`. See agents/orchestration.md. `paths` must match files; `planned` paths are claimed before their code exists and move to `paths` when it lands. `dependsOn` lists domains whose contracts this domain consumes.",
+  "alwaysRead": [
+    "agents/engineering.md",
+    "docs/glossary.md"
+  ],
+  "singleWriter": [
+    "agents/domains.json",
+    "Cargo.toml",
+    "Cargo.lock",
+    "package-lock.json",
+    "schemas/** (shared schema files; only the owning domain's contract owner edits its schema)",
+    "generated maps (agents/domains/*.md generated blocks, AGENTS.md routing table): run `npm run agents:sync`"
+  ],
+  "budgets": {
+    "cardBytes": 6000,
+    "domainFiles": 150
+  },
+  "ignore": [
+    "package-lock.json",
+    "Cargo.lock"
+  ],
+  "domains": [
+    {
+      "id": "engine",
+      "title": "Audio engine",
+      "summary": "Rust audio engine: output, decks, clock, time-stretch, mixing and the engine command and event protocol. Reuses Mint's mix-rs",
+      "keywords": [
+        "audio",
+        "output",
+        "latency",
+        "cpal",
+        "deck",
+        "clock",
+        "stretch",
+        "time-stretch",
+        "mixer",
+        "mixing",
+        "crossfader",
+        "cue",
+        "effects",
+        "loop",
+        "sync",
+        "recording",
+        "wasapi",
+        "asio",
+        "coreaudio",
+        "jack",
+        "alsa"
+      ],
+      "guides": [
+        "docs/engine-protocol.md",
+        "docs/architecture.md"
+      ],
+      "paths": [
+        "docs/engine-protocol.md",
+        "spikes/audio/**",
+        "schemas/engine-*.schema.json",
+        "schemas/fixtures/engine-*/**",
+        "crates/engine/**",
+        "crates/mix/**"
+      ],
+      "planned": [
+        "crates/analysis/**"
+      ],
+      "dependsOn": [
+        "stems"
+      ],
+      "contracts": [
+        {
+          "name": "Engine command and event protocol",
+          "doc": "docs/engine-protocol.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-engine -p mint-studio-mix -p mint-studio-analysis"
+      ]
+    },
+    {
+      "id": "stems",
+      "title": "Stem splitting",
+      "summary": "GPU/CPU stem splitting, model management and the per-track stem cache",
+      "keywords": [
+        "stem",
+        "stems",
+        "demucs",
+        "roformer",
+        "onnx",
+        "directml",
+        "cuda",
+        "coreml",
+        "gpu",
+        "separation",
+        "model",
+        "benchmark",
+        "cache"
+      ],
+      "guides": [
+        "docs/stems.md",
+        "docs/architecture.md"
+      ],
+      "paths": [
+        "docs/stems.md",
+        "spikes/stems/**",
+        "schemas/stem-*.schema.json",
+        "schemas/fixtures/stem-*/**",
+        "crates/stems/**"
+      ],
+      "planned": [],
+      "dependsOn": [],
+      "contracts": [
+        {
+          "name": "Stem cache layout and splitter interface",
+          "doc": "docs/stems.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-stems"
+      ]
+    },
+    {
+      "id": "hardware",
+      "title": "DJ hardware",
+      "summary": "MIDI/HID input, the controller mapping format, learn mode, hot-plug, sync devices and shipped mappings",
+      "keywords": [
+        "midi",
+        "hid",
+        "controller",
+        "mapping",
+        "learn",
+        "midir",
+        "jog",
+        "pad",
+        "hot-plug",
+        "link",
+        "midi clock",
+        "pioneer",
+        "numark",
+        "traktor"
+      ],
+      "guides": [
+        "docs/controller-mapping.md",
+        "docs/engine-protocol.md"
+      ],
+      "paths": [
+        "docs/controller-mapping.md",
+        "spikes/midi/**",
+        "schemas/mapping.schema.json",
+        "schemas/fixtures/mapping/**",
+        "scripts/validate-mappings.mjs",
+        "crates/hardware/**",
+        "mappings/**"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "engine"
+      ],
+      "contracts": [
+        {
+          "name": "Controller mapping format",
+          "doc": "docs/controller-mapping.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-hardware",
+        "node scripts/validate-mappings.mjs"
+      ]
+    },
+    {
+      "id": "plugin-host",
+      "title": "Plugin host",
+      "summary": "Plugin runtime, manifests, permissions, lifecycle and the SourcePlugin contract",
+      "keywords": [
+        "plugin",
+        "plugins",
+        "manifest",
+        "permission",
+        "permissions",
+        "lifecycle",
+        "sandbox",
+        "out of process",
+        "sourceplugin",
+        "extension",
+        "wasm",
+        "clap",
+        "vst3"
+      ],
+      "guides": [
+        "docs/plugin-api.md",
+        "docs/architecture.md"
+      ],
+      "paths": [
+        "docs/plugin-api.md",
+        "schemas/plugin-*.schema.json",
+        "schemas/source-plugin*.schema.json",
+        "schemas/fixtures/plugin-*/**",
+        "schemas/fixtures/source-plugin*/**",
+        "crates/plugin-host/**",
+        "packages/plugin-sdk/**"
+      ],
+      "planned": [],
+      "dependsOn": [],
+      "contracts": [
+        {
+          "name": "Plugin manifest and SourcePlugin API",
+          "doc": "docs/plugin-api.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-plugin-host",
+        "npm --prefix packages/plugin-sdk test"
+      ]
+    },
+    {
+      "id": "sources",
+      "title": "Source plugins",
+      "summary": "The Mint and Local-files source plugins: sign-in, library browsing, search, metadata and audio resolution",
+      "keywords": [
+        "source",
+        "sources",
+        "mint server",
+        "local files",
+        "oidc",
+        "pkce",
+        "sign in",
+        "library",
+        "browse",
+        "search",
+        "token",
+        "folder",
+        "oauth"
+      ],
+      "guides": [
+        "docs/plugin-api.md"
+      ],
+      "paths": [
+        "spikes/oidc/**",
+        "plugins/**"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "plugin-host"
+      ],
+      "contracts": [],
+      "validate": [
+        "npm --prefix plugins/mint test",
+        "npm --prefix plugins/local-files test"
+      ]
+    },
+    {
+      "id": "ui",
+      "title": "App shell and UI",
+      "summary": "Tauri shell, React UI, docking workspace, settings and themes (Mint's look)",
+      "keywords": [
+        "ui",
+        "tauri",
+        "react",
+        "layout",
+        "docking",
+        "workspace",
+        "theme",
+        "themes",
+        "design",
+        "tokens",
+        "settings",
+        "waveform",
+        "browser panel",
+        "panel",
+        "keymap",
+        "profile"
+      ],
+      "guides": [
+        "DESIGN.md",
+        "docs/architecture.md"
+      ],
+      "paths": [
+        "DESIGN.md",
+        "schemas/theme-*.schema.json",
+        "schemas/fixtures/theme-*/**",
+        "apps/studio/**",
+        "packages/theme/**",
+        "packages/ui/**"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "engine",
+        "plugin-host",
+        "hardware",
+        "stems",
+        "automix",
+        "sources"
+      ],
+      "contracts": [
+        {
+          "name": "Theme tokens and UI design contract",
+          "doc": "DESIGN.md"
+        }
+      ],
+      "validate": [
+        "npm --prefix apps/studio run typecheck",
+        "npm --prefix apps/studio test",
+        "cargo test --manifest-path apps/studio/src-tauri/Cargo.toml"
+      ]
+    },
+    {
+      "id": "automix",
+      "title": "Automix",
+      "summary": "Ordering and arrangement of songs, from Mint's order.rs and arrange.rs, with manual editing",
+      "keywords": [
+        "automix",
+        "order",
+        "ordering",
+        "arrange",
+        "arrangement",
+        "setlist",
+        "transition",
+        "mash",
+        "harmonic",
+        "bpm"
+      ],
+      "guides": [
+        "docs/automix.md"
+      ],
+      "paths": [
+        "docs/automix.md",
+        "schemas/automix-*.schema.json",
+        "schemas/fixtures/automix-*/**",
+        "crates/automix/**"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "engine"
+      ],
+      "contracts": [
+        {
+          "name": "Automix plan format",
+          "doc": "docs/automix.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-automix"
+      ]
+    },
+    {
+      "id": "release",
+      "title": "Release and CI",
+      "summary": "Packaging, signing, updates and CI for Windows, macOS and Linux",
+      "keywords": [
+        "release",
+        "package",
+        "packaging",
+        "installer",
+        "signing",
+        "notarize",
+        "updater",
+        "update",
+        "ci",
+        "msi",
+        "dmg",
+        "appimage",
+        "deb",
+        "workflow"
+      ],
+      "guides": [
+        "docs/architecture.md"
+      ],
+      "paths": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "packaging/**",
+        "docs/release.md"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "ui"
+      ],
+      "contracts": [],
+      "validate": [
+        "npm run agents:check"
+      ]
+    },
+    {
+      "id": "agent-tooling",
+      "title": "Agent tooling and project docs",
+      "summary": "Manifest, cards, CLI, orchestration docs, skills, the contract-adjacent project documents (architecture, glossary, ADRs) and the repository root",
+      "keywords": [
+        "agent",
+        "agents",
+        "manifest",
+        "card",
+        "cards",
+        "orchestrate",
+        "orchestration",
+        "skill",
+        "adr",
+        "glossary",
+        "architecture",
+        "triage",
+        "domain",
+        "readme"
+      ],
+      "guides": [
+        "agents/orchestration.md",
+        "docs/glossary.md"
+      ],
+      "paths": [
+        "AGENTS.md",
+        "README.md",
+        ".gitignore",
+        "package.json",
+        "agents/**",
+        "scripts/agents/**",
+        ".github/skills/**",
+        ".github/workflows/agents.yml",
+        "docs/architecture.md",
+        "docs/glossary.md",
+        "docs/adr/**",
+        "docs/milestones.md",
+        "scripts/contracts/**",
+        "Cargo.toml",
+        "docs/mint-core-requirements.md"
+      ],
+      "planned": [
+        "Cargo.lock"
+      ],
+      "dependsOn": [],
+      "contracts": [
+        {
+          "name": "Shared glossary",
+          "doc": "docs/glossary.md"
+        }
+      ],
+      "validate": [
+        "npm run agents:check",
+        "npm run test:agents"
+      ]
+    }
+  ]
+}

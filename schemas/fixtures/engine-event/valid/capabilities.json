@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 0, "event": "capabilities", "devices": [{ "device_id": "wasapi:hda-spdif", "name": "HD Audio S/PDIF", "host": "wasapi", "modes": ["exclusive", "shared"], "min_frames": 128, "default_frames": 480, "supported_rates": [44100, 48000], "exclusive_formats": ["i16", "i24"], "channels": 2, "is_default": true }] }

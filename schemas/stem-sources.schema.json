@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-sources.schema.json",
+  "title": "Stem provisioning sources",
+  "description": "Where the provisioner gets model weights and ONNX Runtime packs. Integrity comes from the pinned sha256 (model metadata for weights, pack.json for pack files), not from the location.",
+  "type": "object",
+  "required": [
+    "schema_version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "models": {
+      "description": "Per single-model id; overrides the model's own file.url.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "description": "https:// URL, http:// URL on loopback (localhost, 127.0.0.1, [::1]), file:// URL or absolute path."
+          }
+        }
+      }
+    },
+    "runtime_packs": {
+      "description": "Per pack id: the pack's pack.json (stem-runtime-pack) and its sha256; the pack files sit beside it.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/packId"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "manifest",
+          "sha256"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "manifest": {
+            "type": "string",
+            "minLength": 1,
+            "description": "https:// URL, http:// URL on loopback (localhost, 127.0.0.1, [::1]), file:// URL or absolute path."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "analysis_models": {
+      "description": "Per analysis model id; overrides the model's own file.url.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "description": "https:// URL, http:// URL on loopback (localhost, 127.0.0.1, [::1]), file:// URL or absolute path."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "packId": {
+      "type": "string",
+      "pattern": "^(cuda|directml|coreml|cpu)-(windows|linux|macos)$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

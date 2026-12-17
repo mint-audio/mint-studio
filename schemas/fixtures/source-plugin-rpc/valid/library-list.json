@@ -1,0 +1,1 @@
+{"method":"library.list","params":{"limit":50},"result":{"nodes":[{"id":"p1","kind":"playlist","title":"Warmup"},{"id":"t1","kind":"track","title":"Tone","track":{"id":"t1","title":"Tone","artist":"Generator","durationSec":12.5,"bpm":120}}],"next":"c2"}}

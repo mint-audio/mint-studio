@@ -1,0 +1,1 @@
+{"method": "http.fetch", "params": {"url": "https://other.example.org/x"}, "error": {"code": "permission_denied", "message": "Host not in permissions.network"}}

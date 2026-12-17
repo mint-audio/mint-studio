@@ -1,0 +1,1 @@
+{"method": "http.fetch", "params": {"url": "http://mint.example.com/api/v1/me/playlists"}, "result": {"status": 200, "headers": {}, "body": ""}}

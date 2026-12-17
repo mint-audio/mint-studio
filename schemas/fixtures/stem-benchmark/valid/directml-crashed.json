@@ -1,0 +1,13 @@
+{
+  "provider": "directml",
+  "device": { "index": 1, "name": "AMD Radeon 760M", "driver_version": "32.0.1", "integrated": true },
+  "ort_version": "1.31.1",
+  "model_id": "roformer",
+  "model_sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+  "status": "crashed",
+  "error_code": "provider_crashed",
+  "reason": "device removed (887A0007)",
+  "blacklisted": true,
+  "timeout_seconds": 120,
+  "measured_at": "2026-12-16T12:00:00Z"
+}

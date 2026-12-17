@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "os": "windows",
+  "models": [
+    {
+      "model_id": "htdemucs",
+      "name": "HT-Demucs (fp16 weights)",
+      "license": {
+        "spdx": "MIT",
+        "verified": false,
+        "url": "https://huggingface.co/StemSplitio/htdemucs-onnx/blob/d54ed9eb60e258ea82131c6ee14578628816456a/README.md"
+      },
+      "state": "downloading",
+      "size_bytes": 165612636,
+      "downloaded_bytes": 52428800,
+      "source_configured": true
+    },
+    {
+      "model_id": "roformer+htdemucs",
+      "name": "RoFormer voice, then HT-Demucs",
+      "license": {
+        "spdx": "MIT",
+        "verified": false
+      },
+      "state": "missing",
+      "size_bytes": 629662733,
+      "downloaded_bytes": 52428800,
+      "source_configured": true,
+      "pipeline": [
+        "roformer",
+        "htdemucs"
+      ]
+    }
+  ],
+  "analysis_models": [],
+  "runtime_packs": [
+    {
+      "pack_id": "cuda-windows",
+      "provider": "cuda",
+      "state": "installed",
+      "ort_version": "1.32.0",
+      "source_configured": true,
+      "devices": [
+        "NVIDIA GeForce RTX 3060"
+      ]
+    },
+    {
+      "pack_id": "directml-windows",
+      "provider": "directml",
+      "state": "missing",
+      "source_configured": false,
+      "devices": [
+        "NVIDIA GeForce RTX 3060"
+      ]
+    },
+    {
+      "pack_id": "cpu-windows",
+      "provider": "cpu",
+      "state": "missing",
+      "source_configured": false,
+      "devices": [
+        "CPU (12 threads)"
+      ]
+    }
+  ]
+}

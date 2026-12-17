@@ -1,0 +1,49 @@
+{
+  "collections": [
+    {
+      "id": "bbbbbbbb-0000-4000-8000-000000000001",
+      "ownerId": "dddddddd-0000-4000-8000-000000000001",
+      "title": "Warm-up set",
+      "description": "",
+      "artworkUrl": null,
+      "artworkUrls": [],
+      "rules": null,
+      "revision": 3,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-02T00:00:00Z",
+      "role": "owner",
+      "pinned": false,
+      "folderId": null
+    },
+    {
+      "id": "bbbbbbbb-0000-4000-8000-000000000002",
+      "ownerId": "dddddddd-0000-4000-8000-000000000001",
+      "title": "Peak hour",
+      "description": "",
+      "artworkUrl": null,
+      "artworkUrls": [],
+      "rules": null,
+      "revision": 1,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-02T00:00:00Z",
+      "role": "owner",
+      "pinned": false,
+      "folderId": "cccccccc-0000-4000-8000-000000000001"
+    }
+  ],
+  "folders": [
+    {
+      "id": "cccccccc-0000-4000-8000-000000000001",
+      "userId": "dddddddd-0000-4000-8000-000000000001",
+      "title": "Sets"
+    }
+  ],
+  "invitations": [
+    {
+      "id": "eeeeeeee-0000-4000-8000-000000000001",
+      "title": "Shared mix",
+      "owner": "Another Member"
+    }
+  ],
+  "pins": []
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@mint-studio/source-mint",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mint Studio source plugin: browse and search your Mint server library through its /api/v1.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.mjs",
+    "test": "npm run typecheck && npm run build && node --import tsx --test \"test/*.test.ts\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@mint-studio/plugin-sdk": "file:../../packages/plugin-sdk"
+  },
+  "devDependencies": {
+    "@mint-studio/plugin-test-host": "file:../test-host",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.20.0"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-first-run.schema.json",
+  "title": "Stem first-run benchmark",
+  "description": "Result of the first-run benchmark: the provider and device a split of the model would use, why a GPU was passed over, and every measurement (also stored in <cache>/bench.json).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "model_id",
+    "selected",
+    "results",
+    "seconds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "model_id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+    },
+    "selected": {
+      "type": "object",
+      "required": [
+        "provider",
+        "device"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "cuda",
+            "directml",
+            "coreml",
+            "cpu"
+          ]
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projected_rtf": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "fallback_from": {
+      "$ref": "https://mint-studio.dev/schemas/stem-event.schema.json#/oneOf/0/properties/fallback_from"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "https://mint-studio.dev/schemas/stem-benchmark.schema.json"
+      }
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

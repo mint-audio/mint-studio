@@ -1,0 +1,40 @@
+[package]
+name = "mint-studio-app"
+version = "0.1.0"
+description = "Mint Studio desktop app"
+edition = "2021"
+publish = false
+license = "UNLICENSED"
+
+# Standalone until the lead adds this crate to the root workspace members.
+[workspace]
+
+[lib]
+name = "mint_studio_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mint-studio-engine = { path = "../../../crates/engine" }
+mint-studio-stems = { path = "../../../crates/stems" }
+mint-studio-plugin-host = { path = "../../../crates/plugin-host" }
+mint-studio-hardware = { path = "../../../crates/hardware" }
+mint-studio-automix = { path = "../../../crates/automix" }
+mint-studio-mix = { path = "../../../crates/mix" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5", default-features = false, features = ["flac", "wav", "pcm"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+
+[dev-dependencies]
+jsonschema = "0.30"
+hound = "3"
+
+# The root workspace tunes dev builds for real-time audio; this standalone workspace repeats it.
+[profile.dev]
+opt-level = 2

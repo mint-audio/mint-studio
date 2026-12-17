@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-cache-meta.schema.json",
+  "title": "Stem cache meta.json",
+  "description": "meta.json in <cache>/stems/<track-hash>/<model-id>/. Written before the done marker; readers trust it only when done exists.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "track_hash",
+    "model_id",
+    "model_sha256",
+    "layout",
+    "format",
+    "files",
+    "decode_sample_rate",
+    "sample_rate",
+    "duration_seconds",
+    "provider",
+    "device",
+    "ort_version",
+    "hop_percent",
+    "split_seconds",
+    "rtf",
+    "created_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "track_hash": {
+      "$ref": "#/$defs/trackHash"
+    },
+    "model_id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+    },
+    "model_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "model_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Hash of the model file, or of the concatenated stage hashes for a pipeline."
+    },
+    "layout": {
+      "enum": [
+        "stereo-per-stem",
+        "eight-channel"
+      ]
+    },
+    "format": {
+      "enum": [
+        "flac",
+        "wav"
+      ]
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]+\\.(flac|wav)$"
+      },
+      "description": "stereo-per-stem: voice, drums, bass, rest in that order. eight-channel: one file, channel pairs in that order."
+    },
+    "decode_sample_rate": {
+      "type": "integer",
+      "minimum": 8000,
+      "description": "Sample rate of the decoded PCM that track_hash covers."
+    },
+    "sample_rate": {
+      "type": "integer",
+      "minimum": 8000,
+      "description": "Sample rate of the stem files."
+    },
+    "duration_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "provider": {
+      "enum": [
+        "cuda",
+        "directml",
+        "coreml",
+        "cpu"
+      ]
+    },
+    "device": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ort_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "hop_percent": {
+      "enum": [
+        50,
+        75,
+        100
+      ]
+    },
+    "split_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "rtf": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "duration_seconds / split_seconds."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "layout": {
+            "const": "eight-channel"
+          }
+        },
+        "required": [
+          "layout"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "type": "array",
+            "maxItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layout": {
+            "const": "stereo-per-stem"
+          }
+        },
+        "required": [
+          "layout"
+        ]
+      },
+      "then": {
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 4
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "trackHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the decoded PCM (interleaved little-endian f32) at decode_sample_rate, not of the source file."
+    }
+  }
+}

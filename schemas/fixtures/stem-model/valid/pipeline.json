@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "roformer+htdemucs",
+  "version": "1.0.0",
+  "name": "RoFormer voice, then HT-Demucs",
+  "license": { "spdx": "MIT", "verified": false },
+  "stems": ["voice", "drums", "bass"],
+  "rest_derived": true,
+  "pipeline": ["roformer", "htdemucs"]
+}

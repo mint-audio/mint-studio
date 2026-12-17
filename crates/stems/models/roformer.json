@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "roformer",
+  "version": "1.0.0",
+  "name": "Mel-Band RoFormer (voice, fp16)",
+  "license": { "spdx": "MIT", "verified": false, "url": "https://huggingface.co/audiojs/mel-roformer/blob/c1aba02c00a0bee852d6754fe6ede8164f90a4b3/LICENSE" },
+  "stems": ["voice"],
+  "rest_derived": true,
+  "file": { "name": "mel-roformer.fp16.onnx", "sha256": "adcbbb826f12453fbb86652b503242d565a9c81cdef1bca2fe0e54752eba91ef", "size_bytes": 464050097, "url": "https://huggingface.co/audiojs/mel-roformer/resolve/c1aba02c00a0bee852d6754fe6ede8164f90a4b3/mel-roformer.fp16.onnx" },
+  "sample_rate": 44100,
+  "chunk_samples": 352800,
+  "default_hop_percent": 75,
+  "providers": ["cuda", "directml", "cpu"],
+  "min_vram_mb": 5500,
+  "min_ram_mb": 2000
+}
