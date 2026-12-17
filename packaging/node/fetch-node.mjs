@@ -17,6 +17,13 @@ async function httpDownload(url) {
   return Buffer.from(await response.arrayBuffer());
 }
 
+/**
+ * Windows' own tar (bsdtar) reads zip archives; a GNU tar earlier on PATH (Git Bash, MSYS) does not, so on Windows the system one is named.
+ */
+function tarCommand() {
+  return process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+}
+
 export async function fetchNode({ target, outDir, download = httpDownload, spec = JSON.parse(readFileSync(specPath, "utf8")) }) {
   const archives = spec.targets[target];
   if (!archives) throw new Error(`unknown target "${target}"; known: ${Object.keys(spec.targets).join(", ")}`);
@@ -35,7 +42,7 @@ export async function fetchNode({ target, outDir, download = httpDownload, spec 
       const extracted = join(work, `x${index}`);
       writeFileSync(archive, bytes);
       mkdirSync(extracted);
-      execFileSync("tar", ["-xf", archive, "-C", extracted, "--strip-components=1"], { stdio: "inherit" });
+      execFileSync(tarCommand(), ["-xf", archive, "-C", extracted, "--strip-components=1"], { stdio: "inherit" });
       binaries.push(join(extracted, entry.binary));
       license ??= join(extracted, "LICENSE");
     }

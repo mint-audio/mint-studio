@@ -26,7 +26,7 @@
 - **Depended on by:** none
 - **Read before editing:** [docs/architecture.md](../../docs/architecture.md)
 
-### Owned files (20)
+### Owned files (14)
 
 - `.github/workflows/` `ci.yml`, `release.yml`
 - `docs/` `release.md`
@@ -34,9 +34,6 @@
 - `packaging/node/` `fetch-node.mjs`, `fetch-node.test.mjs`, `node-runtime.json`
 - `packaging/plugins/` `stage-plugins.mjs`, `stage-plugins.test.mjs`
 - `packaging/runtime-packs/` `build-pack.mjs`, `build-pack.test.mjs`, `packs.json`
-- `packaging/stage/node/` `LICENSE`, `node`
-- `packaging/stage/plugins/local-files/` `README.md`, `manifest.json`
-- `packaging/stage/plugins/mint/` `README.md`, `manifest.json`
 
 ### Validate
 
