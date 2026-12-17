@@ -307,15 +307,19 @@ impl VramWatch {
     }
 }
 
-/// Body of the `bench-child` worker: loads the model and times two chunks. Runs in the child process only.
-pub fn run_child(registry: &Registry, runtime_library: &Path, device: &Device, model_id: &str, fault: Option<Fault>) -> ChildReport {
+/// Makes the `bench-child` worker crash or hang, for the watchdog tests. Runs before anything else in the child, so the
+/// outcome does not depend on the machine having the device.
+pub fn inject(fault: Fault) -> ! {
     match fault {
-        Some(Fault::Crash) => std::process::abort(),
-        Some(Fault::Hang) => loop {
+        Fault::Crash => std::process::abort(),
+        Fault::Hang => loop {
             std::thread::sleep(Duration::from_secs(3600));
         },
-        None => {}
     }
+}
+
+/// Body of the `bench-child` worker: loads the model and times two chunks. Runs in the child process only.
+pub fn run_child(registry: &Registry, runtime_library: &Path, device: &Device, model_id: &str) -> ChildReport {
     let measure = || -> Result<(f64, f64), SplitError> {
         let meta = registry.get(model_id)?;
         let mut model = Model::load(runtime_library, device, meta, &registry.weights_path(meta)?)?;

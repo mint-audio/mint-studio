@@ -40,12 +40,14 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
             let library = PathBuf::from(option("--runtime")?);
             let models_dir = PathBuf::from(option("--models-dir")?);
             let model = option("--model")?.into_string().ok()?;
-            let fault = option("--fault").and_then(|f| f.to_str()?.parse::<Fault>().ok());
+            if let Some(fault) = option("--fault").and_then(|f| f.to_str()?.parse::<Fault>().ok()) {
+                bench::inject(fault);
+            }
             let report = match Registry::open(&models_dir) {
                 Ok(registry) => {
                     let device = device::list(provider).into_iter().find(|d| d.index == index);
                     match device {
-                        Some(device) => bench::run_child(&registry, &library, &device, &model, fault),
+                        Some(device) => bench::run_child(&registry, &library, &device, &model),
                         None => ChildReport::Error { error_code: ErrorCode::ProviderLoadFailed, reason: format!("{provider} device {index} not found") },
                     }
                 }
