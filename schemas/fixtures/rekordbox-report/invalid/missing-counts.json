@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "direction": "import",
+  "file": "/home/dj/Exports/rekordbox.xml",
+  "product": "rekordbox 6.8.5",
+  "started_at": "2026-12-17T10:00:00Z",
+  "finished_at": "2026-12-17T10:00:02Z",
+  "lost": [
+    {
+      "what": "fade_marks",
+      "count": 1
+    }
+  ],
+  "warnings": [
+    {
+      "code": "file_missing",
+      "message": "File not found: /Users/dj/Music/Café Lumière & Co.mp3",
+      "xml_track_id": "2",
+      "track": "01JF8Z3K7Q0000000000000003"
+    },
+    {
+      "code": "file_missing",
+      "message": "File not found: C:/Music/Example Artist - Night Signal.mp3",
+      "xml_track_id": "3",
+      "track": "01JF8Z3K7Q0000000000000004"
+    }
+  ],
+  "into_folder": "01JF8Z3K7Q0000000000000200"
+}

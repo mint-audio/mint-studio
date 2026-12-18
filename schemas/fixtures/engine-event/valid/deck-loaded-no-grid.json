@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 1000, "event": "deck.loaded", "seq": 12, "deck": 3, "track_hash": "0000000000000000000000000000000000000000000000000000000000000000", "model_id": null, "duration_frames": 288000, "sample_rate": 48000, "bpm": null, "beats_per_bar": null, "epoch": 1, "load_ms": 90.5, "gain_db": 0 }

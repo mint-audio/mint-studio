@@ -24,7 +24,7 @@ interface Fixture {
 const dir = new URL("fixtures/source-plugin-rpc/valid/", root);
 const fixtures = readdirSync(dir).map((name) => ({ name, ...(JSON.parse(readFileSync(new URL(name, dir), "utf8")) as Fixture) }));
 
-const requests = ["initialize", "auth.state", "auth.configure", "library.list", "library.search", "track.get", "track.resolve", "shutdown"];
+const requests = ["initialize", "auth.state", "auth.configure", "library.list", "library.search", "track.get", "track.resolve", "track.artwork", "track.locate", "library.scan", "shutdown"];
 const toPluginError = (e: NonNullable<Fixture["error"]>) => new PluginError(e.code, e.message, { retryAfterSec: e.data?.retryAfterSec });
 
 for (const { name, method, params, result, error } of fixtures) {
@@ -34,8 +34,9 @@ for (const { name, method, params, result, error } of fixtures) {
         if (error) throw toPluginError(error);
         return result;
       };
-      const h = harness({ initialize: handler, [method]: handler } as unknown as Handlers, { check });
+      const h = harness({ initialize: method === "initialize" ? handler : () => ({ capabilities: [] }), [method]: handler } as unknown as Handlers, { check });
       try {
+        if (method !== "initialize") await h.initialize();
         const call = h.call(method as "initialize", params as never);
         if (error) await assert.rejects(call, (e: PluginError) => e.code === error.code && e.message === error.message && e.retryAfterSec === error.data?.retryAfterSec);
         else assert.deepEqual(await call, result);
@@ -73,17 +74,19 @@ for (const { name, method, params, result, error } of fixtures) {
     test(`${name}: the plugin sends this notification`, async () => {
       const h = harness(
         (host) => ({
-          initialize: () => {
+          initialize: () => ({ capabilities: [] }),
+          "track.get": ({ id }) => {
             if (method === "log") host.log(params as never);
             else if (method === "status") host.status(params as never);
-            else host.libraryChanged(params.node as string | undefined);
-            return { capabilities: [] };
+            else host.libraryChanged(params);
+            return { id, title: "t", artist: "a" };
           },
         }),
         { check },
       );
       try {
-        await h.call("initialize", { apiVersion: "1", settings: {}, folders: [], hostInfo: { name: "t", version: "0" } });
+        await h.initialize();
+        await h.call("track.get", { id: "1" });
         assert.deepEqual(h.notifications, [{ method, params }]);
       } finally {
         await h.close();

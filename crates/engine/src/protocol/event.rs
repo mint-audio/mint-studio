@@ -1,4 +1,5 @@
 //! Events from the engine to its clients (schema `engine-event`).
+use super::command::ClipRef;
 use super::types::*;
 use serde::de::Error as _;
 use serde::ser::Error as _;
@@ -102,11 +103,170 @@ pub enum RecordState {
     Failed,
 }
 
+/// `hello.grid`: the pad grid's size, with feature `pad_grid`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridSize {
+    pub rows: GridSide,
+    pub columns: GridSide,
+}
+
+/// `deck.state.slip` (1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlipState {
+    pub on: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub shadow_beat: Option<NonNegative>,
+}
+
+/// `deck.state.edit` (1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditState {
+    pub region: u64,
+    pub timeline_beat: NonNegative,
+    pub timeline_beats: Positive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowMeter {
+    pub row: Row,
+    pub peak: Peak,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PadState {
+    Empty,
+    Loaded,
+    Queued,
+    Playing,
+    Stopping,
+}
+
+/// A source span a clip capture copied: whole beats from any grid beat.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSpan {
+    pub source_beat: u64,
+    pub beats: Positive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridReason {
+    Shift,
+    SetBpm,
+    SetDownbeat,
+    Tap,
+    Scale,
+    Reset,
+}
+
+/// A whole beat grid as `deck.beatgrid.changed` reports it: the `deck.load` shape with `beats_per_bar`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FullBeatGrid {
+    pub beats: Vec<NonNegative>,
+    pub bpm: Bpm,
+    pub downbeat_index: u32,
+    pub beats_per_bar: BeatsPerBar,
+}
+
+/// A source position as beats (null on a gridless deck) and milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    #[serde(deserialize_with = "nullable")]
+    pub beat: Option<NonNegative>,
+    pub ms: NonNegative,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HotCueMark {
+    pub index: CueIndex,
+    #[serde(deserialize_with = "nullable")]
+    pub beat: Option<NonNegative>,
+    pub ms: NonNegative,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedLoopMark {
+    pub index: SavedIndex,
+    pub start_beat: NonNegative,
+    pub start_ms: NonNegative,
+    pub beats: LoopBeats,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ParamUnit {
+    #[serde(rename = "")]
+    None,
+    #[serde(rename = "beats")]
+    Beats,
+    #[serde(rename = "ms")]
+    Ms,
+    #[serde(rename = "hz")]
+    Hz,
+    #[serde(rename = "db")]
+    Db,
+    #[serde(rename = "bits")]
+    Bits,
+    #[serde(rename = "x")]
+    Times,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParamScale {
+    Linear,
+    Log,
+    Steps,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxParamInfo {
+    pub index: FxParam,
+    pub name: NonEmpty,
+    pub unit: ParamUnit,
+    pub min: f64,
+    pub max: f64,
+    pub default: Unit,
+    pub scale: ParamScale,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<f64>>,
+    pub beat_synced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxUnitInfo {
+    pub id: FxUnitId,
+    pub name: NonEmpty,
+    pub release: bool,
+    pub params: Vec<FxParamInfo>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", deny_unknown_fields)]
 pub enum EventBody {
     #[serde(rename = "hello")]
-    Hello { engine_version: NonEmpty, protocol: Protocol, sample_rate: u32 },
+    Hello {
+        engine_version: NonEmpty,
+        protocol: Protocol,
+        sample_rate: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        features: Option<Vec<Feature>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decks: Option<DeckCount>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grid: Option<GridSize>,
+    },
     #[serde(rename = "ack")]
     Ack {
         seq: u64,
@@ -127,14 +287,20 @@ pub enum EventBody {
         deck: Option<Deck>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         export_id: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<Row>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<Column>,
     },
     #[serde(rename = "capabilities")]
     Capabilities { devices: Vec<DeviceCaps> },
     #[serde(rename = "output.state")]
     OutputState {
-        host: Host,
-        mode: Mode,
-        master: ActiveRoute,
+        #[serde(deserialize_with = "nullable")]
+        host: Option<Host>,
+        mode: OutputMode,
+        #[serde(deserialize_with = "nullable")]
+        master: Option<ActiveRoute>,
         #[serde(deserialize_with = "nullable")]
         cue: Option<ActiveRoute>,
         sample_rate: u32,
@@ -165,13 +331,18 @@ pub enum EventBody {
         seq: u64,
         deck: Deck,
         track_hash: TrackHash,
-        model_id: ModelId,
+        #[serde(deserialize_with = "nullable")]
+        model_id: Option<ModelId>,
         duration_frames: Positive,
         sample_rate: u32,
-        bpm: Bpm,
-        beats_per_bar: BeatsPerBar,
+        #[serde(deserialize_with = "nullable")]
+        bpm: Option<Bpm>,
+        #[serde(deserialize_with = "nullable")]
+        beats_per_bar: Option<BeatsPerBar>,
         epoch: u64,
         load_ms: NonNegative,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gain_db: Option<TrimDb>,
     },
     #[serde(rename = "deck.ready")]
     DeckReady { seq: u64, deck: Deck, epoch: u64, start_frame: u64, ahead_frames: u64, prime_ms: NonNegative },
@@ -182,10 +353,14 @@ pub enum EventBody {
         loaded: bool,
         playing: bool,
         position_frame: u64,
-        beat: NonNegative,
-        bar: u64,
-        step: Step,
-        bpm: Bpm,
+        #[serde(deserialize_with = "nullable")]
+        beat: Option<NonNegative>,
+        #[serde(deserialize_with = "nullable")]
+        bar: Option<u64>,
+        #[serde(deserialize_with = "nullable")]
+        step: Option<Step>,
+        #[serde(deserialize_with = "nullable")]
+        bpm: Option<Bpm>,
         tempo_ratio: TempoRatio,
         pitch_semitones: Semitones,
         keylock: bool,
@@ -193,9 +368,28 @@ pub enum EventBody {
         sync_locked: bool,
         #[serde(rename = "loop", deserialize_with = "nullable")]
         looping: Option<LoopState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        master: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quantize: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverse: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trim_db: Option<TrimDb>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slip: Option<SlipState>,
+        /// Absent from a 1.1 engine; `Some(None)` is the 1.2 `null` of a deck without an edit list.
+        #[serde(default, deserialize_with = "some_nullable", skip_serializing_if = "Option::is_none")]
+        edit: Option<Option<EditState>>,
     },
     #[serde(rename = "meter")]
-    Meter { master: Peak, cue: Peak, decks: Vec<DeckMeter> },
+    Meter {
+        master: Peak,
+        cue: Peak,
+        decks: Vec<DeckMeter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<Vec<RowMeter>>,
+    },
     #[serde(rename = "control.changed")]
     ControlChanged { subscription: Id, snapshot: bool, changes: Vec<Change> },
     #[serde(rename = "render.ahead")]
@@ -216,10 +410,98 @@ pub enum EventBody {
     },
     #[serde(rename = "calibration.result")]
     CalibrationResult { round_trip_ms: NonNegative, round_trip_frames: u64 },
+    #[serde(rename = "clock.state")]
+    ClockState {
+        bpm: Bpm,
+        beat: NonNegative,
+        bar: u64,
+        bar_beat: NonNegative,
+        beats_per_bar: BeatsPerBar,
+        source: ClockSource,
+        #[serde(deserialize_with = "nullable")]
+        master_deck: Option<Deck>,
+        pinned: bool,
+        epoch: u64,
+    },
+    #[serde(rename = "clip.state")]
+    ClipState {
+        row: Row,
+        column: Column,
+        state: PadState,
+        #[serde(deserialize_with = "nullable")]
+        mode: Option<LaunchMode>,
+        #[serde(deserialize_with = "nullable")]
+        beats: Option<NonNegative>,
+        #[serde(deserialize_with = "nullable")]
+        follow_tempo: Option<bool>,
+        #[serde(deserialize_with = "nullable")]
+        at_beat: Option<NonNegative>,
+        #[serde(deserialize_with = "nullable")]
+        position_beats: Option<NonNegative>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+    },
+    #[serde(rename = "clip.captured")]
+    ClipCaptured {
+        seq: u64,
+        client: Client,
+        deck: Deck,
+        row: Row,
+        column: Column,
+        stems: Vec<Stem>,
+        clip: ClipRef,
+        source_regions: Vec<SourceSpan>,
+        frames: Positive,
+    },
+    #[serde(rename = "deck.beatgrid.changed")]
+    DeckBeatgridChanged {
+        deck: Deck,
+        reason: GridReason,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        renumbered: Option<bool>,
+        #[serde(deserialize_with = "nullable")]
+        beat_grid: Option<FullBeatGrid>,
+    },
+    #[serde(rename = "deck.cues.changed")]
+    DeckCuesChanged { deck: Deck, cue_point: Mark, hot_cues: Vec<HotCueMark>, saved_loops: Vec<SavedLoopMark> },
+    #[serde(rename = "fx.catalog")]
+    FxCatalog { units: Vec<FxUnitInfo> },
 }
 
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     super::types::nullable(deserializer)
+}
+
+fn some_nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// Whether a value comes twice.
+fn repeats<T: PartialEq>(items: &[T]) -> bool {
+    (1..items.len()).any(|i| items[..i].contains(&items[i]))
+}
+
+impl EventBody {
+    /// The rules between fields, which the types alone do not state.
+    fn check(&self) -> Result<(), &'static str> {
+        match self {
+            EventBody::ControlChanged { changes, .. } if changes.is_empty() => Err("`changes` has at least one change"),
+            EventBody::Meter { decks, .. } if decks.len() > 4 => Err("`decks` has at most four decks"),
+            EventBody::Meter { rows: Some(rows), .. } if rows.len() > 8 => Err("`rows` has at most eight rows"),
+            EventBody::Hello { features: Some(features), .. } if repeats(features) => Err("`features` lists each feature once"),
+            EventBody::OutputState { mode: OutputMode::None, host, master, cue, .. } if host.is_some() || master.is_some() || cue.is_some() => Err("with mode none, host, master and cue are null"),
+            EventBody::OutputState { mode, host, master, .. } if *mode != OutputMode::None && (host.is_none() || master.is_none()) => Err("a device mode has a host and a master"),
+            EventBody::OutputState { fallback_from: Some(_), mode: OutputMode::None, .. } => Err("the null backend falls back from nothing"),
+            EventBody::ClipState { state: PadState::Empty, mode, beats, follow_tempo, .. } if mode.is_some() || beats.is_some() || follow_tempo.is_some() => Err("an empty pad has no mode, beats or follow_tempo"),
+            EventBody::ClipState { state, mode, beats, follow_tempo, .. } if *state != PadState::Empty && (mode.is_none() || follow_tempo.is_none() || beats.is_none_or(|beats| beats.get() < 0.25)) => Err("a pad with a clip has its mode, beats and follow_tempo"),
+            EventBody::ClockState { bar_beat, .. } if bar_beat.get() >= 12.0 => Err("`bar_beat` is below 12"),
+            EventBody::ClipCaptured { stems, source_regions, .. } if stems.len() > 4 || repeats(stems) || source_regions.is_empty() => Err("a capture names its stems once each (none for a mix-only deck) and at least one source span"),
+            EventBody::DeckBeatgridChanged { beat_grid: Some(grid), .. } if grid.beats.len() < 2 => Err("a beat grid has at least two beats"),
+            EventBody::DeckCuesChanged { hot_cues, saved_loops, .. } if hot_cues.len() > 16 || saved_loops.len() > 8 => Err("at most 16 hot cues and 8 saved loops"),
+            EventBody::FxCatalog { units } if units.iter().any(|unit| unit.params.len() > 8 || unit.params.iter().any(|param| (param.scale == ParamScale::Steps) != param.steps.as_ref().is_some_and(|steps| steps.len() >= 2))) => Err("a unit has at most 8 params, and exactly the steps params have two or more steps"),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// One message from the engine, stamped with the engine frame it was produced at.
@@ -262,11 +544,7 @@ impl<'de> Deserialize<'de> for Event {
         }
         let frame = fields.remove("frame").and_then(|f| f.as_u64()).ok_or_else(|| D::Error::custom("`frame` must be a non-negative integer"))?;
         let body: EventBody = serde_json::from_value(Value::Object(fields)).map_err(D::Error::custom)?;
-        match &body {
-            EventBody::ControlChanged { changes, .. } if changes.is_empty() => return Err(D::Error::custom("`changes` has at least one change")),
-            EventBody::Meter { decks, .. } if decks.len() > 4 => return Err(D::Error::custom("`decks` has at most four decks")),
-            _ => {}
-        }
+        body.check().map_err(D::Error::custom)?;
         Ok(Event { frame, body })
     }
 }

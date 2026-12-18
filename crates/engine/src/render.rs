@@ -3,6 +3,10 @@
 //! The worker renders in blocks of 64 frames. Everything that changes what a deck plays (tempo, ramps, loops, jumps)
 //! is an [`Event`] keyed by a block of the deck's own frame counter, so the audio does not depend on how far ahead the
 //! worker happens to be. A deck frame is a frame the callback has consumed since the deck's last load or seek.
+//!
+//! The worker also keeps slip's shadow playhead: while slip is on and something holds the playhead (a loop, a roll, a
+//! held hot cue, reverse or censor), the shadow runs on as if nothing had happened, and playback returns to it when the
+//! last of them lets go.
 use crate::cache::Stems;
 use crate::protocol::RampCurve;
 use mint_studio_mix::stretch::Stretcher;
@@ -24,17 +28,28 @@ pub const FRAME_FLOATS: usize = 8;
 /// Frames of the crossfade over a jump or a loop wrap.
 const FADE: f64 = 32.0;
 const NO_CUT: u16 = BLOCK as u16;
+/// A jog bend changes the speed by at most this fraction (docs/engine-protocol.md, Jog).
+const MAX_BEND: f64 = 0.1;
 
 #[derive(Clone, Copy)]
 pub struct Header {
     pub epoch: u64,
     /// Where in the source the block starts, in source frames.
     pub src_start: f64,
-    /// How many source frames the block consumes.
+    /// How many source frames the block moves; negative while playing backwards.
     pub advance: f64,
     /// The frame at which the playhead jumps (a loop wrap), or `NO_CUT`, and where it lands.
     cut: u16,
     after: f64,
+    /// Where slip's shadow playhead is at the block's start; NaN while nothing holds the playhead.
+    shadow: f64,
+}
+
+/// Where a hot cue press lands: a source frame, or (quantized) where beat `to` is at the phase of beat `from`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landing {
+    Frame(f64),
+    Beats { from: f64, to: f64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,15 +65,25 @@ pub enum Event {
     LoopRoll { beats: f64, on: bool },
     LoopClear,
     Jump(f64),
+    /// A quantized seek: the playhead (and slip's shadow) move by `to - from` beats, keeping the beat phase.
+    BeatJump { from: f64, to: f64 },
+    /// A hot cue press while playing; with `hold`, slip returns from it when it is released.
+    HotCue { landing: Landing, hold: bool },
+    HotRelease,
+    Slip(bool),
+    Reverse(bool),
+    Censor(bool),
 }
 
 /// What the control side, the worker and the callback tell each other without locks.
 pub struct DeckShared {
-    /// The tempo ratio of the block the callback is playing.
-    ratio: AtomicU64,
+    /// Source frames per output frame of the block the callback is playing; negative while playing backwards.
+    velocity: AtomicU64,
     /// Frames ready for the callback, and the source position it is at; written by the callback.
     pub ahead: AtomicU64,
     position: AtomicU64,
+    /// Slip's shadow at the callback's position, NaN when there is none.
+    shadow: AtomicU64,
     pub position_epoch: AtomicU64,
     loop_active: AtomicBool,
     loop_present: AtomicBool,
@@ -69,9 +94,10 @@ pub struct DeckShared {
 impl DeckShared {
     fn new() -> Self {
         Self {
-            ratio: AtomicU64::new(1f64.to_bits()),
+            velocity: AtomicU64::new(1f64.to_bits()),
             ahead: AtomicU64::new(0),
             position: AtomicU64::new(0),
+            shadow: AtomicU64::new(f64::NAN.to_bits()),
             position_epoch: AtomicU64::new(0),
             loop_active: AtomicBool::new(false),
             loop_present: AtomicBool::new(false),
@@ -80,12 +106,18 @@ impl DeckShared {
         }
     }
 
-    pub fn ratio(&self) -> f64 {
-        f64::from_bits(self.ratio.load(Relaxed))
+    /// Source frames per output frame, negative while playing backwards.
+    pub fn velocity(&self) -> f64 {
+        f64::from_bits(self.velocity.load(Relaxed))
     }
 
     pub fn position(&self) -> f64 {
         f64::from_bits(self.position.load(Relaxed))
+    }
+
+    /// Where slip's shadow playhead is, as the callback has published it.
+    pub fn shadow(&self) -> Option<f64> {
+        Some(f64::from_bits(self.shadow.load(Relaxed))).filter(|shadow| !shadow.is_nan())
     }
 
     /// The loop the worker holds, as source frames: `(start, end, active)`.
@@ -93,19 +125,38 @@ impl DeckShared {
         self.loop_present.load(Relaxed).then(|| (f64::from_bits(self.loop_start.load(Relaxed)), f64::from_bits(self.loop_end.load(Relaxed)), self.loop_active.load(Relaxed)))
     }
 
-    fn publish(&self, position: f64, epoch: u64) {
+    fn publish(&self, position: f64, shadow: f64, epoch: u64) {
         self.position.store(position.to_bits(), Relaxed);
+        self.shadow.store(shadow.to_bits(), Relaxed);
         self.position_epoch.store(epoch, Relaxed);
     }
 }
 
+/// Moves a deck's playhead and starts a new epoch, from the frame the callback has reached.
+#[derive(Clone, Copy, Debug)]
+pub struct Reposition {
+    pub epoch: u64,
+    /// The source frame the new epoch starts at.
+    pub frame: f64,
+    /// `None` for a seek, which drops the pending events, the loop and the ramp. `Some(blocks)` keeps them: the
+    /// callback had played that many blocks of the old numbering, which the pending events are moved back by.
+    pub keep: Option<u64>,
+    /// Slip's shadow at the callback's position, which the new epoch carries on from.
+    pub shadow: Option<f64>,
+    /// An event to apply on the first block of the new epoch.
+    pub then: Option<Event>,
+}
+
 enum WorkerMsg {
-    /// Renders from this source frame on, in this epoch; deck frame 0 is the first frame rendered.
-    Seek { epoch: u64, frame: f64 },
+    Reposition(Reposition),
     /// `token` names the command the event belongs to, for `Cancel`.
     At { block: u64, token: u64, event: Event },
     /// Drops the events of this command that have not been rendered yet.
     Cancel(u64),
+    /// A jog bend: source frames to move the playhead by, spread over the following blocks.
+    Bend(f64),
+    /// A new beat grid (or none): loops, rolls and beat jumps use it from the next block.
+    Grid(Option<Arc<BeatMap>>),
     Stop,
 }
 
@@ -118,9 +169,9 @@ pub struct DeckWorker {
 }
 
 impl DeckWorker {
-    pub fn seek(&self, epoch: u64, frame: f64) {
+    pub fn reposition(&self, reposition: Reposition) {
         // A worker that has stopped is being torn down, so there is nobody left to tell.
-        self.tx.send(WorkerMsg::Seek { epoch, frame }).ok();
+        self.tx.send(WorkerMsg::Reposition(reposition)).ok();
     }
 
     /// Applies `event` at the first block that starts at or after deck frame `deck_frame`.
@@ -131,6 +182,14 @@ impl DeckWorker {
     /// Withdraws the command's events that are not rendered yet; the worker names the token on `withdrawn` if any were.
     pub fn cancel(&self, token: u64) {
         self.tx.send(WorkerMsg::Cancel(token)).ok();
+    }
+
+    pub fn bend(&self, frames: f64) {
+        self.tx.send(WorkerMsg::Bend(frames)).ok();
+    }
+
+    pub fn set_grid(&self, grid: Option<Arc<BeatMap>>) {
+        self.tx.send(WorkerMsg::Grid(grid)).ok();
     }
 }
 
@@ -204,19 +263,30 @@ impl DeckRing {
         self.used += 1;
     }
 
-    /// The tempo ratio of the block being played.
+    /// The tempo ratio of the block being played, whatever the direction.
     pub fn ratio(&self) -> f64 {
+        self.velocity().abs()
+    }
+
+    /// Source frames per output frame of the block being played; negative while playing backwards.
+    pub fn velocity(&self) -> f64 {
         self.header.advance / BLOCK as f64
     }
 
     /// The source frame the next frame comes from.
     pub fn position(&self) -> f64 {
-        let ratio = self.ratio();
-        if self.used >= self.header.cut as usize {
-            self.header.after + (self.used - self.header.cut as usize) as f64 * ratio
+        let velocity = self.velocity();
+        // At the end of a block without a cut, `used` equals `NO_CUT`, and the block's own start still counts.
+        if self.header.cut != NO_CUT && self.used >= self.header.cut as usize {
+            self.header.after + (self.used - self.header.cut as usize) as f64 * velocity
         } else {
-            self.header.src_start + self.used as f64 * ratio
+            self.header.src_start + self.used as f64 * velocity
         }
+    }
+
+    /// Slip's shadow at the next frame; NaN when there is none.
+    fn shadow(&self) -> f64 {
+        self.header.shadow + self.used as f64 * self.ratio()
     }
 
     pub fn publish(&mut self) {
@@ -224,23 +294,24 @@ impl DeckRing {
         let ahead = waiting + BLOCK.saturating_sub(self.used);
         self.shared.ahead.store(ahead as u64, Relaxed);
         if self.header.epoch == self.epoch {
-            self.shared.ratio.store(self.ratio().to_bits(), Relaxed);
+            self.shared.velocity.store(self.velocity().to_bits(), Relaxed);
         }
         if self.used < BLOCK {
-            self.shared.publish(self.position(), self.epoch);
+            self.shared.publish(self.position(), self.shadow(), self.epoch);
         } else if let Ok(header) = self.headers.peek() {
             if header.epoch == self.epoch {
-                self.shared.publish(header.src_start, self.epoch);
+                self.shared.publish(header.src_start, header.shadow, self.epoch);
             }
         } else if self.header.epoch == self.epoch {
             // The next block is not rendered yet; the playhead is at the end of the one just played.
-            let end = if self.header.cut == NO_CUT { self.header.src_start } else { self.header.after - self.header.cut as f64 * self.ratio() };
-            self.shared.publish(end + BLOCK as f64 * self.ratio(), self.epoch);
+            let velocity = self.velocity();
+            let end = if self.header.cut == NO_CUT { self.header.src_start } else { self.header.after - self.header.cut as f64 * velocity };
+            self.shared.publish(end + BLOCK as f64 * velocity, self.header.shadow + BLOCK as f64 * self.ratio(), self.epoch);
         }
     }
 }
 
-pub fn spawn(stems: Arc<Stems>, grid: Arc<BeatMap>, out_rate: u32, epoch: u64, frame: f64, inline: bool, withdrawn: Sender<u64>) -> (DeckWorker, DeckRing) {
+pub fn spawn(stems: Arc<Stems>, grid: Option<Arc<BeatMap>>, out_rate: u32, epoch: u64, frame: f64, inline: bool, withdrawn: Sender<u64>) -> (DeckWorker, DeckRing) {
     let (data_in, data_out) = RingBuffer::new(RING_BLOCKS * BLOCK * FRAME_FLOATS);
     let (header_in, header_out) = RingBuffer::new(RING_BLOCKS);
     let (tx, rx) = channel();
@@ -250,7 +321,7 @@ pub fn spawn(stems: Arc<Stems>, grid: Arc<BeatMap>, out_rate: u32, epoch: u64, f
         data: data_out,
         headers: header_out,
         block: vec![0.0; BLOCK * FRAME_FLOATS].into(),
-        header: Header { epoch, src_start: frame, advance: BLOCK as f64, cut: NO_CUT, after: 0.0 },
+        header: Header { epoch, src_start: frame, advance: BLOCK as f64, cut: NO_CUT, after: 0.0, shadow: f64::NAN },
         used: BLOCK,
         epoch,
         shared: shared.clone(),
@@ -285,9 +356,11 @@ struct Ramp {
     to: f64,
     frames: f64,
     curve: RampCurve,
-    start_block: u64,
+    /// The block the ramp starts on; before the first block of the epoch after a reposition that kept it.
+    start_block: i64,
 }
 
+#[derive(Clone, Copy)]
 struct Loop {
     start: f64,
     end: f64,
@@ -295,18 +368,25 @@ struct Loop {
     active: bool,
 }
 
+/// A loop roll, and the loop it took the place of.
+struct Roll {
+    before: Option<Loop>,
+}
+
 struct Scratch {
     input: [Vec<f32>; 2],
     output: [Vec<f32>; 2],
 }
 
-/// Four stretchers following one position.
+/// One stretcher per stem that has audio, following one position in one direction.
 struct Voice {
     rate: f64,
-    stretchers: [Stretcher; 4],
+    stretchers: [Option<Stretcher>; 4],
+    /// The next source frame the stretchers read; it moves down while playing backwards.
     read: i64,
     lead: i64,
     factor: f64,
+    backwards: bool,
 }
 
 struct Plumbing {
@@ -319,7 +399,7 @@ struct Plumbing {
 
 pub struct Worker {
     stems: Arc<Stems>,
-    grid: Arc<BeatMap>,
+    grid: Option<Arc<BeatMap>>,
     out_rate: f64,
     shared: Arc<DeckShared>,
     data: Producer<f32>,
@@ -337,8 +417,16 @@ pub struct Worker {
     keylock: bool,
     pitch: f64,
     looping: Option<Loop>,
-    /// Where the playhead would be without the loop roll.
+    roll: Option<Roll>,
+    slip: bool,
+    reverse: bool,
+    censor: bool,
+    /// A hot cue is held while slip is on.
+    hot_hold: bool,
+    /// Where the playhead would be had nothing held it.
     shadow: Option<f64>,
+    /// Source frames a jog bend still has to move the playhead by.
+    bend: f64,
     jump: Option<f64>,
     voice: Option<Voice>,
     /// A voice that is fading out, how far its fade starts from the next block's start, and where it is.
@@ -349,35 +437,44 @@ pub struct Worker {
 }
 
 impl Voice {
-    fn new(stems: &Stems, rate: f64, position: f64, speed: f64, factor: f64, input: &mut [Vec<f32>; 2]) -> Self {
+    fn new(stems: &Stems, rate: f64, position: f64, speed: f64, factor: f64, backwards: bool, input: &mut [Vec<f32>; 2]) -> Self {
         let tonality = (8000.0 / rate) as f32;
-        let mut stretchers = [(); 4].map(|_| Stretcher::new(rate as f32));
-        for stretcher in &mut stretchers {
+        let mut stretchers = std::array::from_fn(|stem| (!stems.pcm[stem][0].is_empty()).then(|| Stretcher::new(rate as f32)));
+        let mut lead = 1;
+        for stretcher in stretchers.iter_mut().flatten() {
             stretcher.set_transpose(factor as f32, tonality);
+            lead = stretcher.lead(speed as f32) as i64;
         }
-        let lead = stretchers[0].lead(speed as f32) as i64;
         let read = position.round() as i64;
         for (stem, stretcher) in stretchers.iter_mut().enumerate() {
-            slice(&stems.pcm[stem], read, lead as usize, input);
-            stretcher.start([&input[0], &input[1]]);
+            if let Some(stretcher) = stretcher {
+                slice(&stems.pcm[stem], read, lead as usize, backwards, input);
+                stretcher.start([&input[0], &input[1]]);
+            }
         }
-        Self { rate, stretchers, read: read + lead, lead, factor }
+        Self { rate, stretchers, read: if backwards { read - lead } else { read + lead }, lead, factor, backwards }
     }
 
-    /// Renders one block that starts at `position` and moves `advance` source frames.
-    fn render(&mut self, stems: &Stems, position: f64, advance: f64, factor: f64, scratch: &mut Scratch, block: &mut [f32]) {
+    /// Renders one block that starts at `position` and moves `distance` source frames in the voice's direction.
+    fn render(&mut self, stems: &Stems, position: f64, distance: f64, factor: f64, scratch: &mut Scratch, block: &mut [f32]) {
         if factor != self.factor {
             let tonality = (8000.0 / self.rate) as f32;
-            for stretcher in &mut self.stretchers {
+            for stretcher in self.stretchers.iter_mut().flatten() {
                 stretcher.set_transpose(factor as f32, tonality);
             }
             self.factor = factor;
         }
         let Scratch { input, output } = scratch;
-        let until = ((position + advance).round() as i64 + self.lead).max(self.read);
-        let count = (until - self.read) as usize;
+        let (until, count) = if self.backwards {
+            let until = ((position - distance).round() as i64 - self.lead).min(self.read);
+            (until, (self.read - until) as usize)
+        } else {
+            let until = ((position + distance).round() as i64 + self.lead).max(self.read);
+            (until, (until - self.read) as usize)
+        };
         for (stem, stretcher) in self.stretchers.iter_mut().enumerate() {
-            slice(&stems.pcm[stem], self.read, count, input);
+            let Some(stretcher) = stretcher else { continue };
+            slice(&stems.pcm[stem], self.read, count, self.backwards, input);
             let [left, right] = &mut *output;
             stretcher.run([&input[0], &input[1]], [left, right]);
             for i in 0..BLOCK {
@@ -390,7 +487,7 @@ impl Voice {
 }
 
 impl Worker {
-    fn new(stems: Arc<Stems>, grid: Arc<BeatMap>, out_rate: u32, plumbing: Plumbing, epoch: u64, position: f64) -> Self {
+    fn new(stems: Arc<Stems>, grid: Option<Arc<BeatMap>>, out_rate: u32, plumbing: Plumbing, epoch: u64, position: f64) -> Self {
         let Plumbing { shared, data, headers, rx, withdrawn } = plumbing;
         Self {
             stems,
@@ -410,7 +507,13 @@ impl Worker {
             keylock: true,
             pitch: 0.0,
             looping: None,
+            roll: None,
+            slip: false,
+            reverse: false,
+            censor: false,
+            hot_hold: false,
             shadow: None,
+            bend: 0.0,
             jump: None,
             voice: None,
             old: None,
@@ -445,19 +548,7 @@ impl Worker {
 
     fn handle(&mut self, msg: WorkerMsg) -> bool {
         match msg {
-            WorkerMsg::Seek { epoch, frame } => {
-                self.epoch = epoch;
-                self.position = frame;
-                self.block = 0;
-                self.timeline.clear();
-                self.voice = None;
-                self.old = None;
-                self.jump = None;
-                self.shadow = None;
-                self.ramp = None;
-                self.looping = None;
-                self.publish_loop();
-            }
+            WorkerMsg::Reposition(to) => self.reposition(to),
             WorkerMsg::At { block, token, event } => {
                 let at = self.timeline.partition_point(|(b, _, _)| *b <= block);
                 self.timeline.insert(at, (block, token, event));
@@ -470,9 +561,45 @@ impl Worker {
                     self.withdrawn.send(token).ok();
                 }
             }
+            WorkerMsg::Bend(frames) => self.bend += frames,
+            WorkerMsg::Grid(grid) => self.grid = grid,
             WorkerMsg::Stop => return false,
         }
         true
+    }
+
+    fn reposition(&mut self, to: Reposition) {
+        self.epoch = to.epoch;
+        self.position = to.frame;
+        self.voice = None;
+        self.old = None;
+        self.jump = None;
+        self.bend = 0.0;
+        match to.keep {
+            Some(played) => {
+                // The callback is `played` blocks into the old numbering, which is where the new epoch's block 0 is.
+                for (block, _, _) in &mut self.timeline {
+                    *block = block.saturating_sub(played);
+                }
+                if let Some(ramp) = &mut self.ramp {
+                    ramp.start_block -= played as i64;
+                }
+                self.shadow = to.shadow.or(self.shadow.map(|_| to.frame));
+            }
+            None => {
+                self.timeline.clear();
+                self.ramp = None;
+                self.looping = None;
+                self.roll = None;
+                self.hot_hold = false;
+                self.shadow = to.shadow.filter(|_| self.holding() && self.slipping());
+            }
+        }
+        self.block = 0;
+        if let Some(event) = to.then {
+            self.timeline.insert(0, (0, 0, event));
+        }
+        self.publish_loop();
     }
 
     /// Renders one block for the inline mode.
@@ -495,70 +622,126 @@ impl Worker {
         }
     }
 
+    /// The frame `beats` beats after `start`; without a grid nothing moves.
     fn beats_to_end(&self, start: f64, beats: f64) -> f64 {
-        self.grid.at(self.grid.beat(start) + beats)
+        self.grid.as_ref().map_or(start, |grid| grid.at(grid.beat(start) + beats))
+    }
+
+    /// Whether something holds the playhead away from where the track would be.
+    fn holding(&self) -> bool {
+        self.looping.is_some_and(|l| l.active) || self.reverse || self.censor || self.hot_hold
+    }
+
+    /// Whether slip is on, by `deck.slip` or forced by a roll or censor.
+    fn slipping(&self) -> bool {
+        self.slip || self.censor || self.roll.is_some()
+    }
+
+    /// Starts the shadow when a hold begins under slip, and returns to it when the last hold ends.
+    fn settle_slip(&mut self) {
+        match self.shadow {
+            Some(shadow) if !self.holding() => {
+                self.jump = Some(shadow);
+                self.shadow = None;
+            }
+            Some(_) if !self.slipping() => self.shadow = None,
+            None if self.holding() && self.slipping() => self.shadow = Some(self.position),
+            _ => {}
+        }
     }
 
     fn apply_events(&mut self) {
+        let mut any = false;
         while self.timeline.first().is_some_and(|(block, _, _)| *block <= self.block) {
             let (_, _, event) = self.timeline.remove(0);
-            match event {
-                Event::Tempo(ratio) => {
-                    self.ratio = ratio;
-                    self.ramp = None;
-                }
-                Event::Ramp { to, frames, curve } => self.ramp = Some(Ramp { from: self.ratio, to, frames: frames as f64, curve, start_block: self.block }),
-                Event::Keylock(on) => self.keylock = on,
-                Event::Pitch(semitones) => self.pitch = semitones,
-                Event::LoopSet { beats, start, enable } => {
-                    let start = start.unwrap_or(self.position);
-                    self.looping = Some(Loop { start, end: self.beats_to_end(start, beats), beats, active: enable });
-                }
-                Event::LoopActive(on) => {
-                    if let Some(l) = &mut self.looping {
-                        l.active = on;
-                    }
-                }
-                Event::LoopResize(factor) => {
-                    if let Some(l) = &self.looping {
-                        let (start, beats) = (l.start, (l.beats * factor).clamp(0.0625, 64.0));
-                        let end = self.beats_to_end(start, beats);
-                        self.looping = self.looping.take().map(|l| Loop { end, beats, ..l });
-                    }
-                }
-                Event::LoopMove(beats) => {
-                    if let Some(l) = &self.looping {
-                        let (start, end) = (self.beats_to_end(l.start, beats), self.beats_to_end(l.end, beats));
-                        self.looping = self.looping.take().map(|l| Loop { start, end, ..l });
-                    }
-                }
-                Event::LoopRoll { beats, on: true } => {
-                    self.shadow = Some(self.position);
-                    let start = self.position;
-                    self.looping = Some(Loop { start, end: self.beats_to_end(start, beats), beats, active: true });
-                }
-                Event::LoopRoll { on: false, .. } => {
-                    self.looping = None;
-                    if let Some(shadow) = self.shadow.take() {
-                        self.jump = Some(shadow);
-                    }
-                }
-                Event::LoopClear => self.looping = None,
-                Event::Jump(frame) => self.jump = Some(frame),
-            }
+            self.apply(event);
+            any = true;
+        }
+        if any {
+            self.settle_slip();
             self.publish_loop();
+        }
+    }
+
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Tempo(ratio) => {
+                self.ratio = ratio;
+                self.ramp = None;
+            }
+            Event::Ramp { to, frames, curve } => self.ramp = Some(Ramp { from: self.ratio, to, frames: frames as f64, curve, start_block: self.block as i64 }),
+            Event::Keylock(on) => self.keylock = on,
+            Event::Pitch(semitones) => self.pitch = semitones,
+            Event::LoopSet { beats, start, enable } => {
+                let start = start.unwrap_or(self.position);
+                self.looping = Some(Loop { start, end: self.beats_to_end(start, beats), beats, active: enable });
+            }
+            Event::LoopActive(on) => {
+                if let Some(l) = &mut self.looping {
+                    l.active = on;
+                }
+            }
+            Event::LoopResize(factor) => {
+                if let Some(l) = self.looping {
+                    let beats = (l.beats * factor).clamp(0.0625, 64.0);
+                    self.looping = Some(Loop { end: self.beats_to_end(l.start, beats), beats, ..l });
+                }
+            }
+            Event::LoopMove(beats) => {
+                if let Some(l) = self.looping {
+                    self.looping = Some(Loop { start: self.beats_to_end(l.start, beats), end: self.beats_to_end(l.end, beats), ..l });
+                }
+            }
+            Event::LoopRoll { beats, on: true } => {
+                let Some(grid) = self.grid.clone() else { return };
+                // The roll starts on the last multiple of its size at or before where the track is.
+                let anchor = grid.beat(self.shadow.unwrap_or(self.position));
+                let first = (anchor / beats).floor() * beats;
+                if self.roll.is_none() {
+                    self.roll = Some(Roll { before: self.looping.take() });
+                }
+                self.looping = Some(Loop { start: grid.at(first), end: grid.at(first + beats), beats, active: true });
+            }
+            Event::LoopRoll { on: false, .. } => {
+                if let Some(roll) = self.roll.take() {
+                    self.looping = roll.before.map(|l| Loop { active: false, ..l });
+                }
+            }
+            Event::LoopClear => self.looping = None,
+            Event::Jump(frame) => self.jump = Some(frame),
+            Event::BeatJump { from, to } => {
+                let Some(grid) = self.grid.clone() else { return };
+                let moved = to - from;
+                self.jump = Some(grid.at(to + grid.beat(self.position) - from));
+                self.shadow = self.shadow.map(|shadow| grid.at(grid.beat(shadow) + moved));
+            }
+            Event::HotCue { landing, hold } => {
+                if hold && self.slipping() && self.shadow.is_none() {
+                    self.shadow = Some(self.position);
+                }
+                self.hot_hold |= hold;
+                self.jump = match (landing, self.grid.as_ref()) {
+                    (Landing::Frame(frame), _) => Some(frame),
+                    (Landing::Beats { from, to }, Some(grid)) => Some(grid.at(to + grid.beat(self.position) - from)),
+                    (Landing::Beats { .. }, None) => None,
+                };
+            }
+            Event::HotRelease => self.hot_hold = false,
+            Event::Slip(on) => self.slip = on,
+            Event::Reverse(on) => self.reverse = on,
+            Event::Censor(on) => self.censor = on,
         }
     }
 
     /// The ratio of the block about to render. A ramp moves in steps of one block, each at the ratio of its middle.
     fn step_ratio(&mut self) -> f64 {
         if let Some(ramp) = &self.ramp {
-            let elapsed = (self.block - ramp.start_block) as f64 * BLOCK as f64;
+            let elapsed = (self.block as i64 - ramp.start_block) as f64 * BLOCK as f64;
             if elapsed >= ramp.frames {
                 self.ratio = ramp.to;
                 self.ramp = None;
             } else {
-                let t = ((elapsed + BLOCK as f64 / 2.0) / ramp.frames).min(1.0);
+                let t = ((elapsed + BLOCK as f64 / 2.0) / ramp.frames).clamp(0.0, 1.0);
                 let shaped = match ramp.curve {
                     RampCurve::Linear => t,
                     RampCurve::Smooth => t * t * (3.0 - 2.0 * t),
@@ -569,28 +752,44 @@ impl Worker {
         self.ratio
     }
 
+    /// Where an active loop wraps within the block, for a block moving `velocity` source frames per frame.
+    fn wrap(&self, velocity: f64) -> Option<(usize, f64)> {
+        let l = self.looping.as_ref().filter(|l| l.active && l.end > l.start)?;
+        let length = l.end - l.start;
+        let speed = velocity.abs();
+        if velocity >= 0.0 {
+            let k = ((l.end - self.position) / speed).ceil().max(0.0);
+            (k < BLOCK as f64).then(|| (k as usize, l.start + (self.position + k * velocity - l.end).rem_euclid(length)))
+        } else {
+            // Backwards, a loop wraps at its start, back to its end.
+            let k = ((self.position - l.start) / speed).ceil().max(0.0);
+            (k < BLOCK as f64).then(|| (k as usize, l.end - (l.start - (self.position + k * velocity)).rem_euclid(length)))
+        }
+    }
+
     fn render_block(&mut self) {
         self.apply_events();
         let speed = self.step_ratio();
-        let advance = BLOCK as f64 * speed;
+        let backwards = self.reverse || self.censor;
+        let base = BLOCK as f64 * speed;
+        let limit = base * MAX_BEND;
+        let bend = self.bend.clamp(-limit, limit);
+        self.bend -= bend;
+        let advance = if backwards { bend - base } else { base + bend };
+        let velocity = advance / BLOCK as f64;
         let factor = (if self.keylock { 1.0 } else { speed }) * 2f64.powf(self.pitch / 12.0);
         // Where the playhead jumps within this block, and to which source frame.
-        let mut landing = self.jump.take().map(|frame| (0usize, frame));
-        if landing.is_none() {
-            if let Some(l) = self.looping.as_ref().filter(|l| l.active && l.end > l.start) {
-                let crossing = ((l.end - self.position) / speed).ceil().max(0.0);
-                if crossing < BLOCK as f64 {
-                    let k = crossing as usize;
-                    let over = (self.position + k as f64 * speed - l.end).rem_euclid(l.end - l.start);
-                    landing = Some((k, l.start + over));
-                }
-            }
+        let mut landing = self.jump.take().map(|frame| (0usize, frame)).or_else(|| self.wrap(velocity));
+        if landing.is_none() && self.voice.as_ref().is_some_and(|voice| voice.backwards != backwards) {
+            // A change of direction starts a new voice where the playhead is.
+            landing = Some((0, self.position));
         }
         let start_of_block = self.position;
-        let (mut voice_position, mut header) = (start_of_block, Header { epoch: self.epoch, src_start: start_of_block, advance, cut: NO_CUT, after: 0.0 });
+        let mut voice_position = start_of_block;
+        let mut header = Header { epoch: self.epoch, src_start: start_of_block, advance, cut: NO_CUT, after: 0.0, shadow: self.shadow.unwrap_or(f64::NAN) };
         if let Some((k, frame)) = landing {
-            voice_position = frame - k as f64 * speed;
-            let fresh = Voice::new(&self.stems, self.out_rate, voice_position, speed, factor, &mut self.scratch.input);
+            voice_position = frame - k as f64 * velocity;
+            let fresh = Voice::new(&self.stems, self.out_rate, voice_position, speed, factor, backwards, &mut self.scratch.input);
             if let Some(previous) = self.voice.replace(fresh) {
                 self.old = Some((previous, k as f64, start_of_block));
             }
@@ -601,10 +800,11 @@ impl Worker {
                 header.after = frame;
             }
         }
-        let scratch_voice = self.voice.get_or_insert_with(|| Voice::new(&self.stems, self.out_rate, start_of_block, speed, factor, &mut self.scratch.input));
-        scratch_voice.render(&self.stems, voice_position, advance, factor, &mut self.scratch, &mut self.block_buf);
+        let distance = advance.abs();
+        let voice = self.voice.get_or_insert_with(|| Voice::new(&self.stems, self.out_rate, start_of_block, speed, factor, backwards, &mut self.scratch.input));
+        voice.render(&self.stems, voice_position, distance, factor, &mut self.scratch, &mut self.block_buf);
         if let Some((old, fade_at, old_position)) = &mut self.old {
-            old.render(&self.stems, *old_position, advance, factor, &mut self.scratch, &mut self.old_buf);
+            old.render(&self.stems, *old_position, distance, factor, &mut self.scratch, &mut self.old_buf);
             for i in 0..BLOCK {
                 let weight = (1.0 - (i as f64 - *fade_at) / FADE).clamp(0.0, 1.0) as f32;
                 for j in 0..FRAME_FLOATS {
@@ -613,17 +813,17 @@ impl Worker {
                 }
             }
             *fade_at -= BLOCK as f64;
-            *old_position += advance;
+            *old_position += if old.backwards { -distance } else { distance };
             if *fade_at + FADE <= 0.0 {
                 self.old = None;
             }
         }
         self.position = match landing {
-            Some((k, frame)) => frame + (BLOCK - k) as f64 * speed,
+            Some((k, frame)) => frame + (BLOCK - k) as f64 * velocity,
             None => start_of_block + advance,
         };
         if let Some(shadow) = &mut self.shadow {
-            *shadow += advance;
+            *shadow += base;
         }
         self.block += 1;
         // The rings have room because the worker only renders while fewer than `TARGET_AHEAD` frames wait.
@@ -632,10 +832,11 @@ impl Worker {
     }
 }
 
-/// Copies `count` frames of a stem from `start`, with silence outside the stem.
-fn slice(pair: &[Vec<f32>; 2], start: i64, count: usize, into: &mut [Vec<f32>; 2]) {
+/// Copies `count` frames of a stem from `start` on, forwards or (backwards) down from it, with silence outside the stem.
+fn slice(pair: &[Vec<f32>; 2], start: i64, count: usize, backwards: bool, into: &mut [Vec<f32>; 2]) {
+    let step = if backwards { -1 } else { 1 };
     for (source, target) in pair.iter().zip(into.iter_mut()) {
         target.clear();
-        target.extend((0..count as i64).map(|i| usize::try_from(start + i).ok().and_then(|at| source.get(at)).copied().unwrap_or(0.0)));
+        target.extend((0..count as i64).map(|i| usize::try_from(start + i * step).ok().and_then(|at| source.get(at)).copied().unwrap_or(0.0)));
     }
 }

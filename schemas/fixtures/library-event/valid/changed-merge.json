@@ -1,0 +1,24 @@
+{
+  "type": "library.changed",
+  "revision": 4212,
+  "external": false,
+  "tracks": {
+    "added": [],
+    "updated": [
+      "01JF8Z3K7Q0000000000000001"
+    ],
+    "removed": [
+      "01JF8Z3K7Q0000000000000002"
+    ]
+  },
+  "merged": [
+    {
+      "from": "01JF8Z3K7Q0000000000000002",
+      "into": "01JF8Z3K7Q0000000000000001"
+    }
+  ],
+  "areas": [
+    "crates",
+    "history"
+  ]
+}

@@ -12,6 +12,10 @@ pub enum Error {
     NoUsableTrack,
     /// A locked song whose stems are not ready, or whose track is missing from the request.
     LockedStemsNotReady(String),
+    /// `request.preview` breaks its rules: the wrong tracks, stems not ready, an unreliable grid, or no room for the change.
+    Preview(String),
+    /// `CompileOptions` break their rules: an empty or repeated deck list, a deck outside 1–4, `cue_only` with export.
+    Options(String),
     /// `compile` refuses an arrangement that carries error diagnostics, or that cannot be scheduled.
     Unplayable(Vec<Diagnostic>),
 }
@@ -23,6 +27,8 @@ impl fmt::Display for Error {
             Error::Base(message) => write!(f, "invalid base arrangement: {message}"),
             Error::NoUsableTrack => write!(f, "no track with ready stems to place"),
             Error::LockedStemsNotReady(song) => write!(f, "locked song {song} has no ready stems in the request"),
+            Error::Preview(message) => write!(f, "invalid transition preview: {message}"),
+            Error::Options(message) => write!(f, "invalid compile options: {message}"),
             Error::Unplayable(diagnostics) => {
                 write!(f, "arrangement is not playable:")?;
                 for d in diagnostics {

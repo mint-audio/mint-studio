@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "error", "seq": 5, "client": "hardware", "code": "pad_empty", "message": "pad 2/3 has no clip", "row": 2, "column": 3 }

@@ -226,7 +226,7 @@ impl Engine {
                 ExportMessage::Failed(id, reason) => {
                     self.finish_export(&id);
                     self.errors += 1;
-                    self.emit(EventBody::Error { seq: None, client: None, code: ErrorCode::ExportFailed, message: text(&reason), deck: None, export_id: Id::try_from(id).ok() });
+                    self.emit(EventBody::Error { seq: None, client: None, code: ErrorCode::ExportFailed, message: text(&reason), deck: None, export_id: Id::try_from(id).ok(), row: None, column: None });
                 }
             }
         }
@@ -260,7 +260,7 @@ impl Engine {
         }
         if let Some(reason) = failed {
             self.errors += 1;
-            self.emit(EventBody::Error { seq: None, client: None, code: ErrorCode::RecordFailed, message: text(&reason), deck: None, export_id: None });
+            self.emit(EventBody::Error { seq: None, client: None, code: ErrorCode::RecordFailed, message: text(&reason), deck: None, export_id: None, row: None, column: None });
             self.raw(None, Op::Record(None));
         }
         self.emit(EventBody::RecordProgress { state, path, frames, bytes });
@@ -270,7 +270,7 @@ impl Engine {
 /// Renders the script on an offline engine of its own, so a live set and an export of the same script sound alike.
 fn render_export(cache: PathBuf, registry: Arc<Mutex<Registry>>, spec: &ExportSpec, messages: &Sender<ExportMessage>, cancel: &AtomicBool) -> Result<u64, String> {
     let request = StreamRequest { sample_rate: spec.rate, ..StreamRequest::default() };
-    let mut engine = Engine::open_shared(EngineConfig { cache, request }, Offline, registry).map_err(|e| e.message)?;
+    let mut engine = Engine::open_shared(EngineConfig { cache, request }, Box::new(Offline), registry).map_err(|e| e.message)?;
     engine.cue_tap = None;
     engine.raw(None, Op::CueSink(None));
     let mut writer = WavWriter::create(&spec.path, wav_spec(spec.rate, spec.bits)).map_err(|e| format!("cannot write {}: {e}", spec.path.display()))?;

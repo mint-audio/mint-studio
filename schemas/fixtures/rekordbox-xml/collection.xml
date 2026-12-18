@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fictional tracks. Imported into an empty library on a machine where only track 1's file exists, this file must produce the report
+     schemas/fixtures/rekordbox-report/valid/import-from-file.json (docs/library.md, rekordbox XML). -->
+<DJ_PLAYLISTS Version="1.0.0">
+  <PRODUCT Name="rekordbox" Version="6.8.5" Company="AlphaTheta"/>
+  <COLLECTION Entries="3">
+    <TRACK TrackID="1" Name="Glass Harbour" Artist="Nova Field" Composer="" Album="Tidal Lines" Grouping="" Genre="Deep House" Kind="FLAC File" Size="31457280" TotalTime="372" DiscNumber="0" TrackNumber="3" Year="2024" AverageBpm="122.00" DateAdded="2026-11-01" BitRate="1411" SampleRate="44100" Comments="Warm-up opener" PlayCount="7" Rating="204" Location="file://localhost/home/dj/Music/Nova%20Field%20-%20Glass%20Harbour.flac" Remixer="Example Remixer" Tonality="Am" Label="Fictional Records" Mix="" Colour="0x25FDE9">
+      <TEMPO Inizio="0.513" Bpm="122.00" Metro="4/4" Battito="1"/>
+      <TEMPO Inizio="189.209" Bpm="124.00" Metro="4/4" Battito="1"/>
+      <POSITION_MARK Name="Intro" Type="0" Start="0.513" Num="0" Red="40" Green="226" Blue="20"/>
+      <POSITION_MARK Name="Break loop" Type="4" Start="94.898" End="102.767" Num="1" Red="255" Green="140" Blue="0"/>
+      <POSITION_MARK Name="" Type="3" Start="0.513" Num="-1"/>
+      <POSITION_MARK Name="" Type="0" Start="0.513" Num="-1"/>
+      <POSITION_MARK Name="" Type="0" Start="63.426" Num="-1"/>
+      <POSITION_MARK Name="" Type="2" Start="360.000" Num="-1"/>
+    </TRACK>
+    <TRACK TrackID="2" Name="Café Lumière" Artist="Example Artist" Album="" Genre="Nu Disco" Kind="MP3 File" Size="9437184" TotalTime="236" Year="2025" AverageBpm="118.00" DateAdded="2026-10-20" BitRate="320" SampleRate="44100" Comments="" PlayCount="0" Rating="0" Location="file://localhost/Users/dj/Music/Caf%C3%A9%20Lumi%C3%A8re%20%26%20Co.mp3" Tonality="Db" Label="" Colour="0xFF007F">
+      <TEMPO Inizio="0.120" Bpm="118.00" Metro="4/4" Battito="1"/>
+      <POSITION_MARK Name="Drop" Type="0" Start="31.0" Num="2" Red="230" Green="40" Blue="40"/>
+    </TRACK>
+    <TRACK TrackID="3" Name="Night Signal" Artist="Example Artist" Kind="MP3 File" TotalTime="301" AverageBpm="0.00" DateAdded="2026-09-02" Rating="102" Location="file://localhost/C:/Music/Example%20Artist%20-%20Night%20Signal.mp3" Tonality="" Colour="">
+      <POSITION_MARK Name="Vocal in" Type="0" Start="45.250" Num="0" Red="40" Green="226" Blue="20"/>
+    </TRACK>
+  </COLLECTION>
+  <PLAYLISTS>
+    <NODE Type="0" Name="ROOT" Count="1">
+      <NODE Type="0" Name="Gigs" Count="2">
+        <NODE Type="1" Name="Harbour Club" KeyType="0" Entries="3">
+          <TRACK Key="1"/>
+          <TRACK Key="2"/>
+          <TRACK Key="3"/>
+        </NODE>
+        <NODE Type="1" Name="Openers" KeyType="1" Entries="1">
+          <TRACK Key="file://localhost/home/dj/Music/Nova%20Field%20-%20Glass%20Harbour.flac"/>
+        </NODE>
+      </NODE>
+    </NODE>
+  </PLAYLISTS>
+</DJ_PLAYLISTS>

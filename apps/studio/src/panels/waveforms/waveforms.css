@@ -1,0 +1,112 @@
+/* Waveforms (DESIGN.md, Waveforms). Studio: 32 px targets; Booth: 44 px targets and taller strips. */
+.waveforms { display: flex; flex-direction: column; padding: var(--studio-space-1); background: var(--studio-bg); }
+.waveforms > [data-state] { flex: 1; }
+
+.wave-body {
+  --wave-rail: 3rem;
+  --wave-overview: 26px;
+  --wave-target: 2rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--studio-space-1); flex: 1; min-height: 0;
+}
+.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-overview: 30px; --wave-target: var(--studio-target-booth); }
+
+.wave-lanes { display: grid; grid-template-columns: var(--wave-rail) minmax(0, 1fr); column-gap: 3px; row-gap: 3px; min-height: 0; min-width: 0; }
+.wave-lane { display: contents; }
+
+/* The rail: the lane menu button, deck letter over the mode's name. */
+.wave-rail { grid-column: 1; display: flex; min-height: 0; }
+.wave-menu { position: relative; display: flex; flex: 1; min-height: 0; }
+.wave-rail-button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; flex: 1; min-width: var(--wave-target); min-height: min(100%, var(--wave-target));
+  padding: 2px 0; color: var(--studio-muted); background: var(--studio-surface); border: 1px solid transparent; border-radius: var(--studio-radius-control);
+  cursor: pointer; font: inherit;
+}
+.wave-rail-button:hover { color: var(--studio-text); background: var(--studio-hover); }
+.wave-rail-button[aria-expanded="true"] { border-color: var(--studio-line); background: var(--studio-elevated); }
+.wave-rail-button:focus-visible { outline: var(--studio-focus-ring); outline-offset: -2px; }
+.wave-rail-button .deck-chip { width: 1.375rem; height: 1.375rem; font-size: var(--studio-text-xs); }
+.wave-rail-mode { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.01em; white-space: nowrap; }
+.wave-body[data-workspace="booth"] .wave-rail-button .deck-chip { width: 1.625rem; height: 1.625rem; font-size: var(--studio-text-sm); }
+/* Four parallel lanes leave the rail too short for the mode's name: the legend inside the lane names it instead. */
+.wave-body[data-lanes="4"][data-layout="parallel"] .wave-rail-mode { display: none; }
+.wave-body[data-lanes="4"] { --wave-overview: 24px; }
+.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: 26px; }
+
+.wave-menu-popover {
+  position: absolute; z-index: 20; top: 0; left: calc(100% + var(--studio-space-1)); min-width: 13rem; padding: var(--studio-space-1);
+  background: var(--studio-elevated); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-control); box-shadow: var(--studio-elevation-1);
+}
+.wave-menu-item {
+  display: grid; grid-template-columns: 1rem auto 1fr; align-items: center; gap: var(--studio-space-2); min-height: var(--wave-target);
+  padding: 0 var(--studio-space-2); font: 600 var(--studio-text-sm)/1.2 var(--studio-font); color: var(--studio-text); border-radius: calc(var(--studio-radius-control) * 0.75); cursor: pointer;
+}
+.wave-menu-item:hover, .wave-menu-item:focus-visible { background: var(--studio-hover); }
+.wave-menu-item:focus-visible { outline: var(--studio-focus-ring); outline-offset: -2px; }
+.wave-menu-item[aria-disabled="true"] { color: var(--studio-muted); cursor: not-allowed; }
+.wave-menu-check { color: var(--studio-accent); font-size: var(--studio-text-xs); }
+.wave-menu-why { justify-self: end; font-weight: 400; font-size: var(--studio-text-xs); color: var(--studio-muted); }
+
+/* The detail view: canvas, the focusable surface over it, the legend and the status. */
+.wave-detail { grid-column: 2; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--studio-surface); border-radius: var(--studio-radius-control); }
+.wave-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.wave-surface { position: absolute; inset: 0; cursor: grab; touch-action: none; border-radius: inherit; }
+.wave-surface:active { cursor: grabbing; }
+.wave-surface[aria-disabled="true"] { cursor: default; }
+.wave-surface:focus-visible { outline: var(--studio-focus-ring); outline-offset: -2px; }
+.wave-legend {
+  display: none; position: absolute; right: var(--studio-space-1); bottom: 2px; padding: 0 var(--studio-space-1); pointer-events: none;
+  font: 600 var(--studio-text-xs)/1.4 var(--studio-font); color: var(--studio-muted); background: color-mix(in srgb, var(--studio-surface) 82%, transparent); border-radius: calc(var(--studio-radius-control) * 0.5);
+}
+
+.wave-body[data-lanes="4"][data-layout="parallel"] .wave-legend { display: block; }
+.wave-badge {
+  position: absolute; top: 2px; right: var(--studio-space-1); padding: 0 var(--studio-space-1); pointer-events: none;
+  font: 700 var(--studio-text-xs)/1.4 var(--studio-font); color: var(--studio-text); border: 1px solid var(--studio-line); background: var(--studio-surface);
+  border-radius: calc(var(--studio-radius-control) * 0.5);
+}
+
+.wave-tag { grid-column: 1; justify-self: center; align-self: center; }
+
+.wave-overview { grid-column: 2; display: block; width: 100%; height: 100%; min-width: 0; background: color-mix(in srgb, var(--studio-surface) 60%, var(--studio-bg)); border-radius: calc(var(--studio-radius-control) * 0.5); }
+.wave-overview[data-seekable="true"] { cursor: pointer; }
+
+/* Lane status: one line, the four states distinct by icon, words and colour. */
+.wave-status {
+  position: absolute; inset: 0; display: flex; align-items: center; gap: var(--studio-space-2); padding: 0 var(--studio-space-3); pointer-events: none;
+  font-size: var(--studio-text-sm); color: var(--studio-muted);
+}
+.wave-status > * { min-width: 0; }
+.wave-status-icon { display: grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: var(--studio-text-sm); line-height: 1; }
+.wave-status-text { display: flex; align-items: baseline; gap: var(--studio-space-2); overflow: hidden; white-space: nowrap; }
+.wave-status-title { font-weight: 600; color: var(--studio-text); overflow: hidden; text-overflow: ellipsis; }
+.wave-status-detail { overflow: hidden; text-overflow: ellipsis; }
+.wave-status-bar { flex: 0 1 10rem; height: 0.375rem; margin: 0; }
+.wave-status-progress { display: block; background: var(--studio-elevated); border-radius: var(--studio-radius-pill); overflow: hidden; }
+.wave-status-progress > span { display: block; height: 100%; background: var(--studio-accent); }
+.wave-status-action { flex: none; pointer-events: auto; min-height: var(--wave-target); }
+.wave-status[data-state="empty"] .wave-status-icon { border: 1px dashed var(--studio-line); }
+.wave-status[data-state="empty"] .wave-status-title { color: var(--studio-muted); }
+.wave-status[data-state="pending"] .wave-status-icon { color: var(--studio-accent); background: var(--studio-elevated); }
+.wave-status[data-state="unavailable"] { border: 1px dashed var(--studio-line); border-radius: inherit; }
+.wave-status[data-state="unavailable"] .wave-status-icon { background: var(--studio-elevated); }
+.wave-status[data-state="failed"] { color: var(--studio-text); background: color-mix(in srgb, var(--studio-danger) 9%, transparent); box-shadow: inset 3px 0 0 var(--studio-danger); }
+.wave-status[data-state="failed"] .wave-status-icon { color: var(--studio-ink); background: var(--studio-danger); }
+.wave-status[data-state="failed"] .wave-status-title { color: var(--studio-danger); }
+/* A failed waveform keeps the grid visible: the status shrinks to a band along the bottom. */
+.wave-status[data-corner="true"] { inset: auto 0 0 0; height: calc(var(--wave-target) + 4px); background: color-mix(in srgb, var(--studio-bg) 88%, var(--studio-danger)); }
+.wave-body[data-workspace="booth"] .wave-status[data-state="failed"] .wave-status-title { color: var(--studio-ink); background: var(--studio-danger); padding: 0 var(--studio-space-1); border-radius: calc(var(--studio-radius-control) * 0.5); }
+
+/* View controls: a column at the right edge. */
+.wave-controls { display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-1); width: var(--wave-target); }
+.wave-control { width: var(--wave-target); height: var(--wave-target); min-height: var(--wave-target); padding: 0; justify-content: center; }
+.wave-zoom {
+  display: block; width: 100%; padding: 2px 0; text-align: center; white-space: pre-line; color: var(--studio-text);
+  font: 600 var(--studio-text-xs)/1.15 var(--studio-font); font-variant-numeric: tabular-nums;
+}
+.wave-layout { margin-top: auto; }
+.wave-body[data-workspace="booth"] .wave-zoom { font-size: var(--studio-text-sm); }
+
+@media (forced-colors: active) {
+  .wave-detail, .wave-overview { border: 1px solid CanvasText; }
+  .wave-status[data-state="failed"] { border: 2px solid CanvasText; }
+}

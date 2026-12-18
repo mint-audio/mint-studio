@@ -1,0 +1,9 @@
+{
+  "type": "library.job",
+  "job": "01JF8Z3K7Q0000000000000902",
+  "kind": "rekordbox_import",
+  "state": "done",
+  "done": 3,
+  "total": 3,
+  "report": "/home/dj/.local/share/app.mint.studio/library/reports/rekordbox-import-20261217T100000Z.json"
+}

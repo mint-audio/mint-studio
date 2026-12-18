@@ -1,0 +1,36 @@
+{
+  "categories": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000100",
+      "name": "Genre",
+      "position": 0,
+      "tags": [
+        {
+          "uid": "01JF8Z3K7Q0000000000000101",
+          "name": "Deep",
+          "position": 0,
+          "count": 12
+        }
+      ]
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000110",
+      "name": "Components",
+      "position": 1,
+      "tags": [
+        {
+          "uid": "01JF8Z3K7Q0000000000000102",
+          "name": "Vocal",
+          "position": 0,
+          "count": 30
+        }
+      ]
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000120",
+      "name": "Situation",
+      "position": 2,
+      "tags": []
+    }
+  ]
+}

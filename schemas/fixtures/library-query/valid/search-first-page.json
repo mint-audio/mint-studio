@@ -1,0 +1,68 @@
+{
+  "text": "glass harb",
+  "filter": {
+    "match": "all",
+    "rules": [
+      {
+        "field": "bpm",
+        "op": "between",
+        "value": [
+          120,
+          126
+        ]
+      },
+      {
+        "field": "key",
+        "op": "compatible_with",
+        "value": {
+          "tonic": 9,
+          "mode": "minor"
+        }
+      },
+      {
+        "match": "any",
+        "rules": [
+          {
+            "field": "tag",
+            "op": "has_any",
+            "value": [
+              "01JF8Z3K7Q0000000000000101"
+            ]
+          },
+          {
+            "field": "rating",
+            "op": "gte",
+            "value": 4
+          }
+        ]
+      },
+      {
+        "field": "date_added",
+        "op": "in_last_days",
+        "value": 90
+      },
+      {
+        "field": "has_stems",
+        "op": "is",
+        "value": true
+      },
+      {
+        "field": "genre",
+        "op": "contains",
+        "value": "house"
+      }
+    ]
+  },
+  "sort": [
+    {
+      "field": "relevance",
+      "dir": "desc"
+    }
+  ],
+  "limit": 100,
+  "facets": [
+    "genre",
+    "key",
+    "bpm"
+  ]
+}

@@ -28,17 +28,17 @@
 - **Read before editing:** [docs/controller-mapping.md](../../docs/controller-mapping.md), [docs/engine-protocol.md](../../docs/engine-protocol.md)
 - **Contracts owned:** Controller mapping format ([docs/controller-mapping.md](../../docs/controller-mapping.md))
 
-### Owned files (60)
+### Owned files (93)
 
 - `crates/hardware/` `Cargo.toml`
-- `crates/hardware/src/` `catalog.rs`, `curve.rs`, `dispatch.rs`, `engine_link.rs`, `feedback.rs`, `learn.rs`, `lib.rs`, `mapping.rs`, `message.rs`, `mux.rs`, `ports.rs`, `registry.rs`, `runtime.rs`, `sink.rs`, `value.rs`
+- `crates/hardware/src/` `catalog.rs`, `commands.rs`, `curve.rs`, `dispatch.rs`, `engine_link.rs`, `feedback.rs`, `learn.rs`, `lib.rs`, `mapping.rs`, `message.rs`, `mux.rs`, `ports.rs`, `registry.rs`, `runtime.rs`, `sink.rs`, `state.rs`, `value.rs`
 - `crates/hardware/src/bin/` `harness.rs`
 - `crates/hardware/tests/` `engine.rs`, `hotplug.rs`, `loader.rs`, `traces.rs`
 - `docs/` `controller-mapping.md`
 - `mappings/` `generic-2ch.json`, `virtual-controller.json`
 - `schemas/` `mapping.schema.json`
-- `schemas/fixtures/mapping/invalid/` `cc-decimal-out-of-range.json`, `cc14-number-out-of-range.json`, `center-without-detent-curve.json`, `channel-out-of-range.json`, `control-typo.json`, `detent-without-detent-curve.json`, `duplicate-input.json`, `duplicate-layer.json`, `hid-match.json`, `id-too-long.json`, `input-to-read-only-path.json`, `layer-modifier-not-note.json`, `long-press-too-short.json`, `missing-match.json`, `note-out-of-range.json`, `output-from-write-only-path.json`, `output-value-out-of-range.json`, `output-with-two-encodings.json`, `output-without-encoding.json`, `sysex-data-byte-out-of-range.json`, `unknown-control-path.json`, `unknown-curve.json`, `unknown-relative-mode.json`, `usb-id-not-hex.json`, `wrong-schema-version.json`
-- `schemas/fixtures/mapping/valid/` `generic-2ch.json`, `virtual-controller.json`
+- `schemas/fixtures/mapping/invalid/` `blink-max-too-high.json`, `cc-decimal-out-of-range.json`, `cc14-number-out-of-range.json`, `center-without-detent-curve.json`, `channel-out-of-range.json`, `clip-view-out-of-range.json`, `color-blink-unknown.json`, `command-not-allowed.json`, `command-unknown-namespace.json`, `command-with-button.json`, `command-with-control.json`, `command-with-deck-key.json`, `control-typo.json`, `delta-without-relative-mode.json`, `detent-without-detent-curve.json`, `duplicate-input.json`, `duplicate-layer.json`, `focus-single-deck.json`, `grid-view-too-large.json`, `hid-match.json`, `id-too-long.json`, `input-to-read-only-mapping-state.json`, `input-to-read-only-path.json`, `layer-modifier-not-note.json`, `long-press-too-short.json`, `missing-match.json`, `native-blink-on-rgb-palette.json`, `note-out-of-range.json`, `otherwise-without-values.json`, `output-color-and-values.json`, `output-from-write-only-mapping-state.json`, `output-from-write-only-path.json`, `output-value-out-of-range.json`, `output-with-two-encodings.json`, `output-without-encoding.json`, `palette-without-off.json`, `param-from-unknown.json`, `params-on-control.json`, `relative-command-without-delta.json`, `release-value-without-value.json`, `rgb-component-out-of-range.json`, `sysex-data-byte-out-of-range.json`, `sysex-unknown-token.json`, `unknown-control-path.json`, `unknown-curve.json`, `unknown-pad-mode.json`, `unknown-relative-mode.json`, `usb-id-not-hex.json`, `v11-input-key-in-v10-file.json`, `v11-key-in-v10-file.json`, `v11-output-key-in-v10-file.json`, `velocity-on-cc.json`, `when-without-pad-mode.json`, `wrong-schema-version.json`
+- `schemas/fixtures/mapping/valid/` `example-pads-1-1.json`, `generic-2ch.json`, `launchpad-mini-mk3.json`, `virtual-controller.json`
 - `scripts/` `validate-mappings.mjs`
 - `spikes/midi/` `Cargo.lock`, `Cargo.toml`, `REPORT.md`, `example-2ch.json`
 - `spikes/midi/src/` `lib.rs`, `main.rs`

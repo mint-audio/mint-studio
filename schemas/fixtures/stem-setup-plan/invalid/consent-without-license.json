@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "os": "linux",
+  "model_id": "roformer",
+  "reason": "Voice quality option.",
+  "expected": { "provider": "cuda", "device": "NVIDIA GeForce RTX 3060" },
+  "steps": [{ "asset": { "kind": "model", "id": "roformer" }, "state": "needs_consent", "remaining_bytes": 464050097 }],
+  "download_bytes": 464050097,
+  "benchmark_needed": true
+}

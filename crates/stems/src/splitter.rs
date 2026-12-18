@@ -1,14 +1,15 @@
 //! The splitter interface of `docs/stems.md` and its ONNX Runtime implementation.
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::audio::{resample, PcmBuffer, Stereo};
 use crate::error::SplitError;
-use crate::infer::{Model, Separated};
+use crate::infer::{Model, Overlap};
 use crate::policy::{Candidate, Policy};
 use crate::registry::Registry;
-use crate::types::{ErrorCode, FallbackFrom, Provider, Stage};
+use crate::types::{ErrorCode, FallbackFrom, ModelMeta, Provider, Stage};
 
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
@@ -57,6 +58,59 @@ pub struct Stems {
     pub info: RunInfo,
 }
 
+/// A loaded model session that separates one fixed-size chunk at a time.
+pub trait Chunker: Send {
+    fn chunk_samples(&self) -> usize;
+    /// Edge fade of the overlap-add, in samples.
+    fn fade_samples(&self) -> usize;
+    /// Stems of one chunk in the model's own order: HT-Demucs `[drums, bass, other, voice]`, RoFormer `[voice]`.
+    fn run_chunk(&mut self, piece: &Stereo) -> Result<Vec<Stereo>, SplitError>;
+}
+
+/// Loads model sessions; the ONNX Runtime one is [`OrtLoader`].
+pub trait Loader: Send + Sync {
+    fn load(&self, candidate: &Candidate, meta: &ModelMeta, weights: &Path) -> Result<Box<dyn Chunker>, SplitError>;
+}
+
+/// Sessions on the candidate's runtime pack and device.
+pub struct OrtLoader;
+
+impl Loader for OrtLoader {
+    fn load(&self, candidate: &Candidate, meta: &ModelMeta, weights: &Path) -> Result<Box<dyn Chunker>, SplitError> {
+        Ok(Box::new(Model::load(&candidate.library, &candidate.device, meta, weights)?))
+    }
+}
+
+/// Where a split gets its sessions and where it may pause: before each stage loads and after every chunk.
+pub(crate) trait Host {
+    /// A session for the stage and the seconds spent loading it (0 when reused).
+    fn acquire(&mut self, candidate: &Candidate, meta: &ModelMeta, weights: &Path) -> Result<(Box<dyn Chunker>, f64), SplitError>;
+    fn release(&mut self, candidate: &Candidate, meta: &ModelMeta, session: Box<dyn Chunker>);
+    /// May take the session away (`None` afterwards means it is loaded again before the next chunk).
+    fn boundary(&mut self, candidate: &Candidate, meta: &ModelMeta, session: &mut Option<Box<dyn Chunker>>) -> Result<(), SplitError>;
+}
+
+/// Loads every session afresh and never pauses: a single job outside a queue.
+pub(crate) struct Fresh<'a> {
+    pub loader: &'a dyn Loader,
+}
+
+impl Host for Fresh<'_> {
+    fn acquire(&mut self, candidate: &Candidate, meta: &ModelMeta, weights: &Path) -> Result<(Box<dyn Chunker>, f64), SplitError> {
+        let started = Instant::now();
+        let session = self.loader.load(candidate, meta, weights)?;
+        Ok((session, started.elapsed().as_secs_f64()))
+    }
+
+    fn release(&mut self, _: &Candidate, _: &ModelMeta, session: Box<dyn Chunker>) {
+        drop(session);
+    }
+
+    fn boundary(&mut self, _: &Candidate, _: &ModelMeta, _: &mut Option<Box<dyn Chunker>>) -> Result<(), SplitError> {
+        Ok(())
+    }
+}
+
 pub trait Splitter {
     /// Cache model-id: `htdemucs`, `roformer+htdemucs`.
     fn id(&self) -> &str;
@@ -66,13 +120,14 @@ pub trait Splitter {
 pub struct OrtSplitter {
     registry: Arc<Registry>,
     policy: Arc<Policy>,
+    loader: Arc<dyn Loader>,
     model_id: String,
 }
 
 impl OrtSplitter {
-    pub fn new(registry: Arc<Registry>, policy: Arc<Policy>, model_id: &str) -> Result<Self, SplitError> {
+    pub fn new(registry: Arc<Registry>, policy: Arc<Policy>, loader: Arc<dyn Loader>, model_id: &str) -> Result<Self, SplitError> {
         registry.get(model_id)?;
-        Ok(Self { registry, policy, model_id: model_id.to_owned() })
+        Ok(Self { registry, policy, loader, model_id: model_id.to_owned() })
     }
 
     pub fn sample_rate(&self) -> Result<u32, SplitError> {
@@ -85,30 +140,63 @@ impl OrtSplitter {
     }
 
     /// Runs the model (all pipeline stages) on one candidate provider; the caller decides what a failure means.
-    pub fn run_candidate(&self, candidate: &Candidate, input: &PcmBuffer, hop_percent: u8, ctl: &SplitControl<'_>) -> Result<Stems, SplitError> {
+    pub(crate) fn run_candidate(&self, candidate: &Candidate, input: &PcmBuffer, hop_percent: u8, ctl: &SplitControl<'_>, host: &mut dyn Host) -> Result<Stems, SplitError> {
         let stages = self.registry.stages(&self.model_id)?;
         let rate = self.sample_rate()?;
-        let input = if input.sample_rate == rate { input.clone() } else { resample(input, rate)? };
+        let resampled;
+        let input = if input.sample_rate == rate {
+            input
+        } else {
+            resampled = resample(input, rate)?;
+            &resampled
+        };
         let started = Instant::now();
         let count = stages.len();
         let mut voice: Option<Stereo> = None;
         let (mut drums, mut bass): (Option<Stereo>, Option<Stereo>) = (None, None);
         let mut remainder = input.channels.clone();
         let mut load_seconds = 0.0;
+        // Time spent paused for deck loads is neither split nor load time.
+        let mut paused_seconds = 0.0;
+        let mut pause = |host: &mut dyn Host, meta: &ModelMeta, session: &mut Option<Box<dyn Chunker>>| {
+            let at = Instant::now();
+            let result = host.boundary(candidate, meta, session);
+            paused_seconds += at.elapsed().as_secs_f64();
+            result
+        };
         (ctl.progress)(Stage::Load, 0.0);
         for (index, meta) in stages.iter().enumerate() {
             let weights = self.registry.weights_path(meta)?;
-            let loading = Instant::now();
-            let mut model = Model::load(&candidate.library, &candidate.device, meta, &weights)?;
-            load_seconds += loading.elapsed().as_secs_f64();
+            let mut session = None;
+            pause(host, meta, &mut session)?;
+            let (first, load) = host.acquire(candidate, meta, &weights)?;
+            load_seconds += load;
             (ctl.progress)(Stage::Load, 1.0);
-            let step = (model.chunk_samples() * usize::from(hop_percent) / 100).max(1);
-            let found: Separated = model.separate(&remainder, step, &mut |done, total| {
+            let step = (first.chunk_samples() * usize::from(hop_percent) / 100).max(1);
+            let mut overlap = Overlap::new(first.chunk_samples(), first.fade_samples(), remainder[0].len(), step);
+            session = Some(first);
+            while !overlap.finished() {
+                let current = match session.as_mut() {
+                    Some(current) => current,
+                    None => {
+                        let (reloaded, load) = host.acquire(candidate, meta, &weights)?;
+                        load_seconds += load;
+                        session.insert(reloaded)
+                    }
+                };
+                let found = current.run_chunk(&overlap.piece(&remainder))?;
+                overlap.add(&found)?;
+                let (done, total) = overlap.progress();
                 (ctl.progress)(Stage::Split, ((index as f32) + done as f32 / total as f32) / count as f32);
-                !ctl.cancel.is_cancelled()
-            })?;
-            drop(model);
-            let mut found = found.into_iter();
+                if ctl.cancel.is_cancelled() {
+                    return Err(SplitError::cancelled());
+                }
+                pause(host, meta, &mut session)?;
+            }
+            if let Some(session) = session {
+                host.release(candidate, meta, session);
+            }
+            let mut found = overlap.finish().into_iter();
             match found.len() {
                 4 => {
                     let (d, b, _other, v) = (found.next(), found.next(), found.next(), found.next());
@@ -130,7 +218,7 @@ impl OrtSplitter {
             device: candidate.device.name.clone(),
             ort_version: candidate.ort_version.clone(),
             fallback_from: None,
-            split_seconds: started.elapsed().as_secs_f64() - load_seconds,
+            split_seconds: started.elapsed().as_secs_f64() - load_seconds - paused_seconds,
             load_seconds,
         };
         Ok(Stems { sample_rate: rate, voice, drums, bass, rest, info })
@@ -161,7 +249,7 @@ impl Splitter for OrtSplitter {
         let mut fallback = plan.first_failure();
         let mut last_error = None;
         for candidate in &plan.candidates {
-            match self.run_candidate(candidate, input, opts.hop_percent, ctl) {
+            match self.run_candidate(candidate, input, opts.hop_percent, ctl, &mut Fresh { loader: self.loader.as_ref() }) {
                 Ok(mut stems) => {
                     stems.info.fallback_from = fallback;
                     return Ok(stems);

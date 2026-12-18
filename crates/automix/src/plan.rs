@@ -15,7 +15,7 @@ use crate::types::*;
 use crate::validate::validate;
 
 /// Further apart than this, a pair is worth a warning.
-const FAR: f64 = 0.75;
+pub(crate) const FAR: f64 = 0.75;
 const TITLE_CHARS: usize = 120;
 /// The rate the planner checks its own output at; the tempo map does not depend on it beyond block rounding.
 const PLAN_RATE: u32 = 48_000;
@@ -52,6 +52,9 @@ fn check_request(request: &Request) -> Result<(), Error> {
 
 fn check_base(base: &Arrangement) -> Result<(), Error> {
     let bad = |message: String| Err(Error::Base(message));
+    if base.preview {
+        return bad("a transition preview is never a base".into());
+    }
     let mut by_start: Vec<&Song> = base.songs.iter().collect();
     by_start.sort_by(|a, b| a.at_beat.total_cmp(&b.at_beat));
     let locked = |id: &str| base.songs.iter().any(|s| s.id == id && s.locked);
@@ -70,8 +73,8 @@ fn check_base(base: &Arrangement) -> Result<(), Error> {
     Ok(())
 }
 
-fn subject<'a>(t: &'a Track, length: f64) -> Subject<'a> {
-    Subject { bpm: t.bpm, key: t.key, energy: t.energy, sung: sung(t, length), artist: t.artist.as_deref().unwrap_or("") }
+pub(crate) fn subject<'a>(t: &'a Track, length: f64) -> Subject<'a> {
+    Subject { bpm: t.bpm, key: t.key, energy: t.energy, sung: sung(&t.sections, length), artist: t.artist.as_deref().unwrap_or("") }
 }
 
 fn title(t: &Track) -> String {
@@ -103,6 +106,12 @@ struct Anchor {
 /// Plans an arrangement for the request. The same request always gives the same arrangement.
 pub fn plan(request: &Request) -> Result<Arrangement, Error> {
     check_request(request)?;
+    if let Some(preview) = &request.preview {
+        if request.base.is_some() {
+            return Err(Error::Request("a preview request cannot carry a base".into()));
+        }
+        return crate::preview::plan_preview(request, preview);
+    }
     if let Some(base) = &request.base {
         check_base(base)?;
     }
@@ -145,7 +154,7 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
             shift: i64::from(song.shift_semitones),
             key: track.and_then(|t| t.key),
             energy: track.map_or(0.5, |t| t.energy),
-            sung: track.map_or(0.5, |t| sung(t, length)),
+            sung: track.map_or(0.5, |t| sung(&t.sections, length)),
             bpb: base.map_or(4, |b| b.beats_per_bar),
         }
     });
@@ -186,6 +195,7 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
         scenes: Vec::new(),
         excluded,
         diagnostics: Vec::new(),
+        preview: false,
     };
     if let Some(base) = base {
         let kept = |id: &str| locked.iter().any(|s| s.id == id);
@@ -256,13 +266,12 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
             mix_bpm,
             shift,
             counting,
-            bpb,
             role_in: role,
             role_out: Role::Ending,
             lin,
             lout: 0.0,
-            landing,
-            bars: landing.wanted,
+            landing: landing.beat,
+            body: (landing.wanted * bpb) as f64 / cv,
             at: 0.0,
             t0: 0.0,
         });
@@ -276,9 +285,30 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
     }
     layout(&mut items, start);
 
-    // Tempo: each change glides to the next song's tempo while the next song comes in.
-    let mut tempo = arrangement.tempo.clone();
-    let mut now = anchor.as_ref().map(|a| a.mix_bpm);
+    arrangement.tempo = glide(arrangement.tempo.clone(), &items, anchor.as_ref().map(|a| a.mix_bpm));
+    if let Some(last) = items.last() {
+        arrangement.total_beats = last.at + last.beats();
+    }
+
+    let mut taken: Vec<String> = base.map_or_else(Vec::new, |b| b.songs.iter().map(|s| s.id.clone()).collect());
+    emit(&mut arrangement, &items, &request.tracks, start, last_locked.map(|s| s.id.clone()), &mut taken);
+    arrangement.songs.sort_by(|a, b| a.at_beat.total_cmp(&b.at_beat));
+
+    finish(&mut arrangement, request, diagnostics);
+    Ok(arrangement)
+}
+
+/// Checks the planned arrangement as `compile` will, under the request's load lead, and stores every diagnostic.
+pub(crate) fn finish(arrangement: &mut Arrangement, request: &Request, mut diagnostics: Vec<Diagnostic>) {
+    let mut options = CompileOptions::new(PLAN_RATE, Playback::Live);
+    options.load_lead_ms = request.options.load_lead_ms.unwrap_or(CompileOptions::DEFAULT_LOAD_LEAD_MS);
+    diagnostics.extend(validate(arrangement, &request.tracks, &options));
+    arrangement.diagnostics = diagnostics;
+}
+
+/// The tempo map after `tempo`: each change glides to the next song's tempo while the next song comes in. `now` is the
+/// tempo already playing when the first item starts.
+pub(crate) fn glide(mut tempo: Vec<TempoPoint>, items: &[Item], mut now: Option<f64>) -> Vec<TempoPoint> {
     for (i, item) in items.iter().enumerate() {
         match now {
             None => tempo.push(TempoPoint { beat: 0.0, bpm: item.mix_bpm, ramp_beats: None }),
@@ -291,18 +321,16 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
         }
         now = Some(item.mix_bpm);
     }
-    arrangement.tempo = tempo;
-    if let Some(last) = items.last() {
-        arrangement.total_beats = last.at + last.beats();
-    }
+    tempo
+}
 
-    // Songs, lanes, parts, transitions and scenes.
-    let mut taken: Vec<String> = base.map_or_else(Vec::new, |b| b.songs.iter().map(|s| s.id.clone()).collect());
+/// Adds the songs, lanes, parts, transitions and scenes of the placed items. `start` is where the first item comes in and
+/// `previous_id` the song it comes in from; `taken` holds the song ids already in use.
+pub(crate) fn emit(arrangement: &mut Arrangement, items: &[Item], tracks: &[Track], start: f64, mut previous_id: Option<String>, taken: &mut Vec<String>) {
     let mut counter = 0;
-    let mut previous_id: Option<String> = last_locked.map(|s| s.id.clone());
     for (i, item) in items.iter().enumerate() {
-        let t = &request.tracks[item.track];
-        let id = next_id(&mut taken, &mut counter);
+        let t = &tracks[item.track];
+        let id = next_id(taken, &mut counter);
         arrangement.songs.push(Song {
             id: id.clone(),
             track: t.track.clone(),
@@ -351,13 +379,4 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
         }
         previous_id = Some(id);
     }
-    arrangement.songs.sort_by(|a, b| a.at_beat.total_cmp(&b.at_beat));
-
-    let options = CompileOptions {
-        load_lead_ms: request.options.load_lead_ms.unwrap_or(CompileOptions::DEFAULT_LOAD_LEAD_MS),
-        ..CompileOptions::new(PLAN_RATE, Playback::Live)
-    };
-    diagnostics.extend(validate(&arrangement, &request.tracks, &options));
-    arrangement.diagnostics = diagnostics;
-    Ok(arrangement)
 }

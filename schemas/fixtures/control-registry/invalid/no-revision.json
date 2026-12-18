@@ -1,0 +1,1 @@
+{"schema_version":1,"commands":[{"id":"app.version","label":"Versions","scope":"app","effect":"read","undoable":false,"headless":true,"heavy":false,"stops_music":false,"workspaces":["studio"],"params":{"type":"object","additionalProperties":false},"calls":["control:version"],"since":1}]}

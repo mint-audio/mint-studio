@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-set.schema.json",
+  "title": "Library set",
+  "description": "A saved automix arrangement with a name (docs/library.md, Sets). The arrangement is stored verbatim; its tracks are (plugin_id, track_id) refs that the library resolves through locations.",
+  "type": "object",
+  "required": ["uid", "name", "arrangement", "created_at", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "uid": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "arrangement": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  }
+}

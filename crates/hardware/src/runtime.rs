@@ -1,19 +1,20 @@
 //! Owns connected devices: hot-plug, dispatch, feedback and learn, on one input thread.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::dispatch::Dispatcher;
+use crate::dispatch::{CommandFire, Dispatcher};
 use crate::feedback::OutputEngine;
 use crate::learn::{Captured, Learner};
-use crate::mapping::{Mapping, MidiSend};
+use crate::mapping::{LoadError, Mapping, MidiSend};
 use crate::mux::{Multiplexer, Wants};
 use crate::ports::{port_ids, MidiBackend, MidiOut, PortEvent, PortId, PortWatcher};
 use crate::registry::{LoadedMapping, Registry};
 use crate::sink::{ControlSink, Rejection, StateChange, StateSource};
+use crate::state::{Axis, GridSize, MappingState};
 
 pub type DeviceId = u64;
 
@@ -27,6 +28,16 @@ pub enum Notice {
     OpenFailed { port: String, error: String },
     OutputError { device: DeviceId, error: String },
     Learned { device: DeviceId, captured: Captured },
+    /// A binding fired a registry command: the host runs `fire.command` with `fire.params` through the
+    /// control executor as client kind `hardware` named `fire.mapping`, and reports a refusal back with
+    /// [`Command::CommandFailed`].
+    Command { device: DeviceId, fire: CommandFire },
+    /// A bound command failed; sent once per binding and error code.
+    CommandFailed { device: DeviceId, mapping: String, binding: String, command: String, code: String },
+    /// Focus, pad modes and grid offsets of a 1.1 instance changed (or it connected), for an on-screen echo.
+    InstanceState { device: DeviceId, focus: Option<u8>, pad_modes: Vec<(u8, String)>, row_offset: u8, column_offset: u8 },
+    /// The mapping loaded with a binding that will not act (once per mapping and run).
+    MappingWarning { mapping: String, warning: LoadError },
 }
 
 pub enum Command {
@@ -40,6 +51,10 @@ pub enum Command {
     CancelLearn { device: DeviceId },
     /// Raw bytes to a device's output, for probing which message lights a control.
     SendRaw { device: DeviceId, bytes: Vec<u8> },
+    /// The workspace changed; while Booth is active, commands the registry does not offer in Booth do nothing.
+    Workspace { booth: bool },
+    /// The control executor answered a [`Notice::Command`] with an error `code` (`invalid_params`, `failed`, `refused_*`).
+    CommandFailed { device: DeviceId, binding: String, command: String, code: String },
     Shutdown,
 }
 
@@ -49,11 +64,14 @@ pub struct Settings {
     pub poll_interval: Duration,
     /// Port name -> mapping id; overrides matching.
     pub pins: HashMap<String, String>,
+    /// The engine's pad grid from `hello.grid`; `None` when the engine does not list `pad_grid`, which
+    /// leaves every grid view cell inert.
+    pub engine_grid: Option<GridSize>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { max_subscriptions: 12, poll_interval: Duration::from_millis(250), pins: HashMap::new() }
+        Self { max_subscriptions: 12, poll_interval: Duration::from_millis(250), pins: HashMap::new(), engine_grid: None }
     }
 }
 
@@ -91,6 +109,11 @@ pub struct Runtime {
     devices: Vec<Device>,
     next_id: DeviceId,
     next_poll: Instant,
+    /// Instance state by mapping id and device index, kept across reconnects for the life of the app.
+    kept: HashMap<(String, usize), MappingState>,
+    booth: bool,
+    warned: HashSet<String>,
+    failures: HashSet<(String, String, String)>,
 }
 
 impl Runtime {
@@ -105,7 +128,24 @@ impl Runtime {
         commands: Sender<Command>,
     ) -> Self {
         let mux = Multiplexer::new(settings.max_subscriptions);
-        Self { backend, sink, source, notices, commands, registry, settings, watcher: PortWatcher::new(), mux, devices: Vec::new(), next_id: 1, next_poll: Instant::now() }
+        Self {
+            backend,
+            sink,
+            source,
+            notices,
+            commands,
+            registry,
+            settings,
+            watcher: PortWatcher::new(),
+            mux,
+            devices: Vec::new(),
+            next_id: 1,
+            next_poll: Instant::now(),
+            kept: HashMap::new(),
+            booth: false,
+            warned: HashSet::new(),
+            failures: HashSet::new(),
+        }
     }
 
     pub fn device_count(&self) -> usize {
@@ -157,18 +197,29 @@ impl Runtime {
         }
         let index = (0..).find(|i| !self.devices.iter().any(|d| d.mapping.mapping.id == mapping.id && d.index == *i)).unwrap_or(0);
         self.notify(Notice::DeviceConnected { device: id, port: port.name.clone(), mapping: mapping.id.clone(), device_index: index, has_output: output.is_some() });
-        self.devices.push(Device {
-            id,
-            port: port.clone(),
-            mapping: loaded,
-            index,
-            dispatcher: Dispatcher::new(Arc::clone(&mapping)),
-            outputs: OutputEngine::new(mapping),
-            input: Some(input),
-            output,
-            learner: None,
-            output_failed: false,
-        });
+        if self.warned.insert(mapping.id.clone()) {
+            for warning in &mapping.warnings {
+                self.notify(Notice::MappingWarning { mapping: mapping.id.clone(), warning: warning.clone() });
+            }
+        }
+        let mut instance = MappingState::new(&mapping.state, self.settings.engine_grid);
+        if let Some(previous) = self.kept.get(&(mapping.id.clone(), index)) {
+            instance.restore(previous);
+        }
+        let mut dispatcher = Dispatcher::with_state(Arc::clone(&mapping), instance);
+        dispatcher.set_booth(self.booth);
+        let outputs = OutputEngine::new(Arc::clone(&mapping), dispatcher.instance());
+        self.devices.push(Device { id, port: port.clone(), mapping: loaded, index, dispatcher, outputs, input: Some(input), output, learner: None, output_failed: false });
+        if let Some(d) = self.devices.last_mut() {
+            let mut out = Vec::new();
+            d.outputs.refresh(Instant::now(), d.dispatcher.instance(), &mut out);
+            for bytes in out {
+                send_bytes(d, &bytes, &self.notices);
+            }
+            if mapping.v1_1 {
+                let _ = self.notices.send(instance_notice(d));
+            }
+        }
         self.replan();
     }
 
@@ -193,6 +244,10 @@ impl Runtime {
         device.input = None;
         device.output = None;
         device.dispatcher.release_all(self.sink.as_mut());
+        for fire in device.dispatcher.take_fired() {
+            self.notify(Notice::Command { device: device.id, fire });
+        }
+        self.kept.insert((device.mapping.mapping.id.clone(), device.index), device.dispatcher.instance().clone());
         self.notify(Notice::DeviceDisconnected { device: device.id, port: port.name.clone(), mapping: device.mapping.mapping.id.clone() });
         self.replan();
     }
@@ -214,8 +269,24 @@ impl Runtime {
                 if let Some(d) = self.devices.iter_mut().find(|d| d.id == device) {
                     match d.learner.as_mut() {
                         Some(learner) => learner.feed(at, &bytes),
-                        None => d.dispatcher.handle(at, &bytes, sink),
+                        None => {
+                            d.dispatcher.handle(at, &bytes, sink);
+                            after_dispatch(d, now, &self.notices);
+                        }
                     }
+                }
+            }
+            Command::Workspace { booth } => {
+                self.booth = booth;
+                for d in &mut self.devices {
+                    d.dispatcher.set_booth(booth);
+                }
+            }
+            Command::CommandFailed { device, binding, command, code } => {
+                let Some(d) = self.devices.iter().find(|d| d.id == device) else { return true };
+                let mapping = d.mapping.mapping.id.clone();
+                if self.failures.insert((mapping.clone(), binding.clone(), code.clone())) {
+                    self.notify(Notice::CommandFailed { device, mapping, binding, command, code });
                 }
             }
             Command::State(change) => self.on_state(now, &change),
@@ -249,7 +320,7 @@ impl Runtime {
                 d.dispatcher.on_state(now, path, value);
             }
             let mut out = Vec::new();
-            d.outputs.apply(now, &changes, change.snapshot, &mut out);
+            d.outputs.apply(now, &changes, change.snapshot, d.dispatcher.instance(), &mut out);
             for bytes in out {
                 send_bytes(d, &bytes, &self.notices);
             }
@@ -283,6 +354,7 @@ impl Runtime {
         let sink = self.sink.as_mut();
         for d in &mut self.devices {
             d.dispatcher.tick(now, sink);
+            after_dispatch(d, now, &self.notices);
             let mut out = Vec::new();
             d.outputs.flush(now, &mut out);
             for bytes in out {
@@ -307,6 +379,9 @@ impl Runtime {
     fn shutdown(&mut self) {
         for mut d in self.devices.drain(..) {
             d.dispatcher.release_all(self.sink.as_mut());
+            for fire in d.dispatcher.take_fired() {
+                let _ = self.notices.send(Notice::Command { device: d.id, fire });
+            }
             for send in &d.mapping.mapping.reset {
                 send_one(d.output.as_mut(), send);
             }
@@ -335,6 +410,33 @@ impl Runtime {
             }
             self.tick(Instant::now());
         }
+    }
+}
+
+/// Forwards fired commands and, after a focus, pad mode or offset change, re-sends the outputs it
+/// switched and echoes the state.
+fn after_dispatch(d: &mut Device, now: Instant, notices: &Sender<Notice>) {
+    for fire in d.dispatcher.take_fired() {
+        let _ = notices.send(Notice::Command { device: d.id, fire });
+    }
+    if d.dispatcher.take_instance_changed() {
+        let mut out = Vec::new();
+        d.outputs.refresh(now, d.dispatcher.instance(), &mut out);
+        for bytes in out {
+            send_bytes(d, &bytes, notices);
+        }
+        let _ = notices.send(instance_notice(d));
+    }
+}
+
+fn instance_notice(d: &Device) -> Notice {
+    let s = d.dispatcher.instance();
+    Notice::InstanceState {
+        device: d.id,
+        focus: s.focus(),
+        pad_modes: s.pad_modes().into_iter().map(|(deck, mode)| (deck, mode.to_string())).collect(),
+        row_offset: s.offset(Axis::Row),
+        column_offset: s.offset(Axis::Column),
     }
 }
 

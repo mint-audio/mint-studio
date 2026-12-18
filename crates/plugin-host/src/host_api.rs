@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use url::Url;
 
 use crate::fetch::{is_forbidden_header, FetchError, FetchRequest, FetchResponse, Method, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT, MAX_BYTES, MAX_TIMEOUT};
-use crate::rpc::{ErrorCode, RpcError};
+use crate::rpc::{ErrorCode, ErrorData, RpcError};
+use crate::source::{self, Artwork, MAX_ARTWORK_BYTES};
 use crate::supervisor::Runtime;
 
 #[derive(Deserialize)]
@@ -102,4 +103,55 @@ pub(crate) async fn http_fetch(runtime: &Runtime, params: Value) -> Result<Value
 fn to_result(response: FetchResponse) -> Result<Value, RpcError> {
     let body = String::from_utf8(response.body).map_err(|_| RpcError::from(FetchError::Transport("the response body is not UTF-8 text".into())))?;
     Ok(json!({ "status": response.status, "headers": response.headers, "body": body }))
+}
+
+/// Fetches the cover a Track's `artwork` names. A `file:` URI must be a file inside a folder granted to the plugin. An
+/// `https` (or loopback `http`) URL is fetched like `http.fetch`: only from the plugin's network hosts, with the
+/// signed-in account's access token when the URL is on the plugin's sign-in server (refreshed once on a `401`), and
+/// anonymously otherwise. The image must be JPEG, PNG or WebP of at most 4 MiB; anything else is `unavailable`.
+pub(crate) async fn fetch_artwork(runtime: &Runtime, uri: &str) -> Result<Artwork, RpcError> {
+    let url = Url::parse(uri).map_err(|e| RpcError::new(ErrorCode::Unavailable, format!("the artwork URI is not valid: {e}")))?;
+    let bytes = if url.scheme() == "file" {
+        let path = url.to_file_path().map_err(|()| RpcError::new(ErrorCode::PermissionDenied, format!("{uri} is not a local file path")))?;
+        if !path.is_file() {
+            return Err(RpcError::new(ErrorCode::NotFound, format!("the artwork file {} does not exist", path.display())));
+        }
+        let path = runtime.permissions.check_path(&path).map_err(|e| RpcError::new(ErrorCode::PermissionDenied, e.to_string()))?;
+        let size = std::fs::metadata(&path).map_err(|e| RpcError::new(ErrorCode::Unavailable, format!("cannot read {}: {e}", path.display())))?.len();
+        if size > MAX_ARTWORK_BYTES as u64 {
+            return Err(FetchError::TooLarge(MAX_ARTWORK_BYTES as u64).into());
+        }
+        std::fs::read(&path).map_err(|e| RpcError::new(ErrorCode::Unavailable, format!("cannot read {}: {e}", path.display())))?
+    } else {
+        download_artwork(runtime, url).await?
+    };
+    source::fetched_artwork(bytes).map_err(|reason| RpcError::new(ErrorCode::Unavailable, reason))
+}
+
+async fn download_artwork(runtime: &Runtime, url: Url) -> Result<Vec<u8>, RpcError> {
+    let mut request = FetchRequest::get(url);
+    request.max_bytes = MAX_ARTWORK_BYTES as u64;
+    let auth = runtime.auth.as_ref().filter(|auth| auth.server_url().origin() == request.url.origin());
+    // Signed out (or the token cannot be had) means an anonymous fetch; the server's `401` then says so.
+    request.bearer = match auth {
+        Some(auth) => auth.access_token(false).await.ok(),
+        None => None,
+    };
+    let mut response = runtime.broker.fetch(request.clone()).await?;
+    if let (401, Some(auth), Some(_)) = (response.status, auth, &request.bearer) {
+        request.bearer = Some(auth.access_token(true).await?);
+        response = runtime.broker.fetch(request).await?;
+    }
+    match response.status {
+        200..=299 => Ok(response.body),
+        401 => Err(RpcError::new(ErrorCode::Unauthenticated, "the artwork server asks for a sign-in")),
+        403 | 410 => Err(RpcError::new(ErrorCode::PermissionDenied, format!("the artwork server refused the request (HTTP {})", response.status))),
+        404 => Err(RpcError::new(ErrorCode::NotFound, "the artwork server does not have this image (HTTP 404)")),
+        429 => {
+            let mut error = RpcError::new(ErrorCode::RateLimited, "the artwork server asks to slow down (HTTP 429)");
+            error.data = response.headers.get("retry-after").and_then(|v| v.trim().parse().ok()).map(|retry_after_sec| ErrorData { retry_after_sec });
+            Err(error)
+        }
+        status => Err(RpcError::new(ErrorCode::Unavailable, format!("the artwork server answered HTTP {status}"))),
+    }
 }

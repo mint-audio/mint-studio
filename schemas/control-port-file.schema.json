@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-port-file.schema.json",
+  "title": "Control channel port file",
+  "description": "<data dir>/control/port.json, written by a running app (docs/control.md, Attaching). Readable by the user only.",
+  "type": "object",
+  "required": ["schema_version", "pid", "port", "token", "app_version", "channel", "started_at"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "pid": { "type": "integer", "minimum": 1 },
+    "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "TCP port on 127.0.0.1." },
+    "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "32 random bytes, base64url without padding; new on every app start." },
+    "app_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "channel": { "$ref": "#/$defs/version" },
+    "started_at": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "version": {
+      "type": "object",
+      "required": ["major", "minor"],
+      "additionalProperties": false,
+      "properties": { "major": { "type": "integer", "minimum": 1 }, "minor": { "type": "integer", "minimum": 0 } }
+    }
+  }
+}

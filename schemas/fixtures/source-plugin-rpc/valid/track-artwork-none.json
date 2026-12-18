@@ -1,0 +1,1 @@
+{"method":"track.artwork","params":{"id":"t1"},"error":{"code":"not_found","message":"Track has no embedded artwork."}}

@@ -9,6 +9,7 @@ Per [ADR 0005](../../docs/adr/0005-mint-code-reuse.md). Source: `~/mint/services
 | `src/pick.rs` | `arrange.rs` (`pick`, `Picks`) | windows scored from sections (voice, energy, chorus/drop, intro/outro) instead of stem loudness and notes |
 | `src/arrange.rs` | `arrange.rs` (`Into`, `Change`, the scoring of swap, tease, drop and fade, `Stay`, `Bold`), `mash.rs` (shape of each change) | each change is expressed as per-stem rise/fall of one part per stem (the playhead of a deck cannot be moved by a part); landing search over bar-aligned windows |
 | `src/facts.rs` | `song.rs` (bars, voice coverage), `grid.rs` (grid sanity) | sections instead of audio analysis; `grid_reliable` checks the beat interval against the tempo |
+| `src/suggest.rs`, `src/preview.rs` | `order.rs` (`gap`), `arrange.rs` (the scoring of the next change, through `arrange::scores` without luck) | Studio's own ranking (score parts, Camelot relation, readable reason) and transition preview; they reuse the ported gap and change scoring so a suggestion and its preview agree |
 | `src/rng.rs`, `src/clock.rs`, `src/plan.rs`, `src/validate.rs`, `src/compile.rs`, `src/types.rs` | none | Studio's own (SplitMix64, tempo-map clock, timeline and locks, validation, engine commands, serde types) |
 
 ## Not ported

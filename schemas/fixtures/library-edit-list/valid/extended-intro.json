@@ -1,0 +1,27 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000401",
+  "track": "01JF8Z3K7Q0000000000000001",
+  "name": "Extended intro",
+  "position": 0,
+  "beats_per_bar": 4,
+  "regions": [
+    {
+      "source_beat": 0,
+      "beats": 32
+    },
+    {
+      "source_beat": 0,
+      "beats": 32
+    },
+    {
+      "source_beat": 32,
+      "beats": 192
+    },
+    {
+      "source_beat": 288,
+      "beats": 64
+    }
+  ],
+  "created_at": "2026-12-17T10:00:00Z",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

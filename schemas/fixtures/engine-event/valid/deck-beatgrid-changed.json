@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "deck.beatgrid.changed", "deck": 2, "reason": "shift", "beat_grid": { "beats": [0.51, 1.01, 1.51, 2.01], "bpm": 120, "downbeat_index": 0, "beats_per_bar": 4 } }

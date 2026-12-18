@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "licenses": [
+    {
+      "asset": { "kind": "model", "id": "htdemucs" },
+      "spdx": "MIT",
+      "url": "https://huggingface.co/StemSplitio/htdemucs-onnx/blob/d54ed9eb60e258ea82131c6ee14578628816456a/README.md",
+      "sha256": "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a",
+      "accepted_at": "2026-12-17T10:00:00Z"
+    }
+  ],
+  "local_packs": [
+    { "pack_id": "cuda-windows", "manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000003", "accepted_at": "2026-12-17T10:02:00Z" }
+  ]
+}

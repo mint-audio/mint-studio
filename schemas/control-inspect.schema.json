@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-inspect.schema.json",
+  "title": "Control inspect snapshot",
+  "description": "Result of app.inspect and the MCP inspect tool (docs/control.md, Inspect): the state an assistant or script needs, as JSON. Live parts are null when headless.",
+  "type": "object",
+  "required": ["schema_version", "ran"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "ran": { "enum": ["headless", "attached"] },
+    "workspace": { "oneOf": [{ "enum": ["studio", "booth"] }, { "type": "null" }] },
+    "library": {
+      "type": "object",
+      "required": ["revision", "tracks", "analyzed", "with_stems", "crates", "smart_crates", "sets", "clips"],
+      "additionalProperties": false,
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 },
+        "tracks": { "type": "integer", "minimum": 0 },
+        "analyzed": { "type": "integer", "minimum": 0 },
+        "with_stems": { "type": "integer", "minimum": 0 },
+        "missing": { "type": "integer", "minimum": 0 },
+        "crates": { "type": "integer", "minimum": 0 },
+        "smart_crates": { "type": "integer", "minimum": 0 },
+        "sets": { "type": "integer", "minimum": 0 },
+        "clips": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "decks": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["deck", "loaded"],
+            "additionalProperties": false,
+            "properties": {
+              "deck": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck" },
+              "loaded": { "type": "boolean" },
+              "track": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+              "title": { "type": "string" },
+              "artist": { "type": "string" },
+              "edit": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+              "playing": { "type": "boolean" },
+              "on_air": { "type": "boolean", "description": "Playing with fader, crossfader side and master gain letting it reach the master output." },
+              "bpm": { "type": "number" },
+              "key": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/key" },
+              "pitch_semitones": { "type": "integer" },
+              "beat": { "type": "number" },
+              "remaining_s": { "type": "number", "minimum": 0 },
+              "sync": { "enum": ["off", "tempo", "phase"] },
+              "loop": { "type": "boolean" }
+            }
+          }
+        }
+      ]
+    },
+    "clock": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["bpm", "beat", "bar", "beats_per_bar", "source", "master_deck"],
+          "additionalProperties": false,
+          "properties": {
+            "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
+            "beat": { "type": "number" },
+            "bar": { "type": "integer" },
+            "beats_per_bar": { "type": "integer", "minimum": 1, "maximum": 12 },
+            "source": { "enum": ["deck", "internal"] },
+            "master_deck": { "oneOf": [{ "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck" }, { "type": "null" }] }
+          }
+        }
+      ]
+    },
+    "mixer": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["crossfader", "master_gain"],
+          "additionalProperties": false,
+          "properties": {
+            "crossfader": { "type": "number", "minimum": -1, "maximum": 1 },
+            "master_gain": { "type": "number", "minimum": 0, "maximum": 1.5 },
+            "faders": { "type": "array", "maxItems": 4, "items": { "type": "number", "minimum": 0, "maximum": 1 } }
+          }
+        }
+      ]
+    },
+    "grid": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["quantize", "pads"],
+          "additionalProperties": false,
+          "properties": {
+            "quantize": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize" },
+            "pads": {
+              "type": "array",
+              "maxItems": 64,
+              "description": "Non-empty pads only.",
+              "items": {
+                "type": "object",
+                "required": ["row", "column", "state", "mode"],
+                "additionalProperties": false,
+                "properties": {
+                  "row": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row" },
+                  "column": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column" },
+                  "state": { "enum": ["loaded", "queued", "playing", "stopping"] },
+                  "mode": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/launchMode" },
+                  "clip": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+                  "name": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "jobs": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "required": ["job", "command", "state", "done", "total"],
+        "additionalProperties": false,
+        "properties": {
+          "job": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/jobId" },
+          "command": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/command_id" },
+          "state": { "enum": ["queued", "running", "suspended", "done", "failed", "cancelled"] },
+          "done": { "type": "integer", "minimum": 0 },
+          "total": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] }
+        }
+      }
+    }
+  }
+}

@@ -120,6 +120,7 @@ fn describe(engine: &Engine) -> Value {
     serde_json::json!({
         "host": info.host.and_then(|h| serde_json::to_value(h).ok()),
         "mode": serde_json::to_value(info.mode).ok(),
+        "realtime": info.realtime,
         "device_id": info.device_id,
         "name": info.name,
         "sample_rate": info.sample_rate,
@@ -139,7 +140,8 @@ fn run(open: impl FnOnce() -> Result<Engine, String>, mut pumps: Vec<Box<dyn Pum
         Ok(engine) => engine,
         Err(reason) => return publish(Status::Unavailable { reason }),
     };
-    publish(Status::Connected { stream: describe(&engine) });
+    let mut stream = describe(&engine);
+    publish(Status::Connected { stream: stream.clone() });
     let (mut batch, mut flushed) = (Batcher::default(), Instant::now());
     loop {
         match rx.recv_timeout(TICK) {
@@ -161,6 +163,14 @@ fn run(open: impl FnOnce() -> Result<Engine, String>, mut pumps: Vec<Box<dyn Pum
         for pump in &mut pumps {
             pump.after(&events);
         }
+        // The output can change under the engine (`output.configure`, a lost device, a new rate announced by `hello`).
+        if events.iter().any(|e| matches!(e.body, EventBody::Hello { .. } | EventBody::OutputState { .. } | EventBody::DeviceLost { .. } | EventBody::DeviceChanged { .. })) {
+            let now = describe(&engine);
+            if now != stream {
+                stream = now;
+                publish(Status::Connected { stream: stream.clone() });
+            }
+        }
         events.iter().for_each(|event| batch.push(event));
         if !batch.is_empty() && (batch.urgent() || flushed.elapsed() >= FLUSH_EVERY) {
             sink(Outgoing::Batch(batch.take()));
@@ -169,7 +179,9 @@ fn run(open: impl FnOnce() -> Result<Engine, String>, mut pumps: Vec<Box<dyn Pum
     }
 }
 
-/// The device the user's machine plays through: WASAPI exclusive at 256 frames with the shared fallback on Windows, the default host elsewhere.
+/// The device the user's machine plays through: WASAPI exclusive at 256 frames with the shared fallback on Windows, the default
+/// host elsewhere. Without a usable device the engine still opens, on its null backend (`mode: none`), and the user attaches
+/// a device later with `output.configure`.
 pub fn open_default(cache: std::path::PathBuf) -> Result<Engine, String> {
     use mint_studio_engine::backend::StreamRequest;
     use mint_studio_engine::EngineConfig;

@@ -3,6 +3,7 @@
 //! [`ControlSink`] and [`StateSource`].
 
 pub mod catalog;
+pub mod commands;
 pub mod curve;
 pub mod dispatch;
 pub mod engine_link;
@@ -15,10 +16,12 @@ pub mod ports;
 pub mod registry;
 pub mod runtime;
 pub mod sink;
+pub mod state;
 pub mod value;
 
 pub use catalog::Catalog;
-pub use dispatch::Dispatcher;
+pub use commands::Commands;
+pub use dispatch::{CommandFire, Dispatcher};
 pub use feedback::OutputEngine;
 pub use mapping::{LoadError, Mapping};
 pub use runtime::{Command, Hardware, Notice, Runtime, Settings};

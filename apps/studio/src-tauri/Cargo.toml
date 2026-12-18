@@ -17,15 +17,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+mint-studio-analysis = { path = "../../../crates/analysis" }
 mint-studio-engine = { path = "../../../crates/engine" }
+mint-studio-library = { path = "../../../crates/library" }
 mint-studio-stems = { path = "../../../crates/stems" }
 mint-studio-plugin-host = { path = "../../../crates/plugin-host" }
 mint-studio-hardware = { path = "../../../crates/hardware" }
 mint-studio-automix = { path = "../../../crates/automix" }
-mint-studio-mix = { path = "../../../crates/mix" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-symphonia = { version = "0.5", default-features = false, features = ["flac", "wav", "pcm"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

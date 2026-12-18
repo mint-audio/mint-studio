@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-request.schema.json",
+  "title": "Control request",
+  "description": "One invocation of a registry command: a line of a mint script file, the argument of mint run -c, the MCP execute tool, and the request carried by the control channel (docs/control.md, Requests).",
+  "type": "object",
+  "required": ["command"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "id": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "integer", "minimum": 0 }], "description": "Client correlation id, echoed in the response. Required on the control channel." },
+    "command": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/command_id" },
+    "params": { "type": "object", "description": "Validated against the registry entry's params; absent means {}." },
+    "dry_run": { "type": "boolean", "description": "Validate params and permissions and report the calls, without running anything." },
+    "detach": { "type": "boolean", "description": "Job commands only, attached only: answer {job} at once instead of waiting for the end." }
+  }
+}

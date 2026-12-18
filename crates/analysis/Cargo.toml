@@ -1,0 +1,24 @@
+[package]
+name = "mint-studio-analysis"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Track analysis: beat grid, key, sections, energy, loudness and waveform data, cached per track"
+
+[lib]
+name = "mint_studio_analysis"
+
+[dependencies]
+mint-studio-mix = { path = "../mix" }
+mint-studio-stems = { path = "../stems" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rustfft = "6.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+symphonia = { version = "0.5", features = ["all"] }
+
+[dev-dependencies]
+hound = "3"
+jsonschema = { version = "0.30", default-features = false }
+tempfile = "3"

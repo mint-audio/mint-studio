@@ -60,9 +60,7 @@
         "crates/engine/**",
         "crates/mix/**"
       ],
-      "planned": [
-        "crates/analysis/**"
-      ],
+      "planned": [],
       "dependsOn": [
         "stems"
       ],
@@ -73,7 +71,7 @@
         }
       ],
       "validate": [
-        "cargo test -p mint-studio-engine -p mint-studio-mix -p mint-studio-analysis"
+        "cargo test -p mint-studio-engine -p mint-studio-mix"
       ]
     },
     {
@@ -248,6 +246,144 @@
       ]
     },
     {
+      "id": "library",
+      "title": "Library",
+      "summary": "The DJ collection: SQLite store with track identity, crates, smart crates, tags, history, saved cues, loops, grids, edits, clips and sets, and the rekordbox XML codec and club export",
+      "keywords": [
+        "library",
+        "collection",
+        "crate",
+        "crates",
+        "smart crate",
+        "playlist",
+        "tag",
+        "rating",
+        "history",
+        "saved cue",
+        "rekordbox",
+        "xml",
+        "usb",
+        "export for club",
+        "sqlite",
+        "database"
+      ],
+      "guides": [
+        "docs/library.md",
+        "docs/architecture.md"
+      ],
+      "paths": [
+        "docs/library.md",
+        "schemas/library-*.schema.json",
+        "schemas/rekordbox-*.schema.json",
+        "schemas/fixtures/library-*/**",
+        "schemas/fixtures/rekordbox-*/**",
+        "crates/library/**"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "plugin-host"
+      ],
+      "contracts": [
+        {
+          "name": "Library store, crates and rekordbox exchange",
+          "doc": "docs/library.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-library"
+      ]
+    },
+    {
+      "id": "analysis",
+      "title": "Track analysis",
+      "summary": "Beat grid, key, sections, energy, loudness and three-band waveform data per track, cached and batched; DSP with the neural models of ADR 0006 when installed",
+      "keywords": [
+        "analysis",
+        "analyse",
+        "analyze",
+        "bpm",
+        "tempo",
+        "key detection",
+        "camelot",
+        "sections",
+        "phrase",
+        "energy",
+        "loudness",
+        "lufs",
+        "waveform data",
+        "beat this",
+        "keycnn"
+      ],
+      "guides": [
+        "docs/analysis.md",
+        "docs/adr/0006-neural-beat-and-key-analysis.md"
+      ],
+      "paths": [
+        "docs/analysis.md",
+        "schemas/analysis-*.schema.json",
+        "schemas/fixtures/analysis-*/**",
+        "crates/analysis/**"
+      ],
+      "planned": [],
+      "dependsOn": [
+        "stems",
+        "engine"
+      ],
+      "contracts": [
+        {
+          "name": "Analysis result and cache",
+          "doc": "docs/analysis.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-analysis"
+      ]
+    },
+    {
+      "id": "control",
+      "title": "Commands, CLI and MCP",
+      "summary": "The command registry every action goes through, the mint command-line tool and the MCP server for scripting and AI assistants",
+      "keywords": [
+        "cli",
+        "command line",
+        "mcp",
+        "script",
+        "scripting",
+        "command registry",
+        "automation",
+        "headless",
+        "batch"
+      ],
+      "guides": [
+        "docs/control.md"
+      ],
+      "paths": [
+        "docs/control.md",
+        "schemas/control-*.schema.json",
+        "schemas/fixtures/control-*/**",
+        "crates/control/**"
+      ],
+      "planned": [
+        "apps/cli/**"
+      ],
+      "dependsOn": [
+        "engine",
+        "library",
+        "analysis",
+        "stems",
+        "automix"
+      ],
+      "contracts": [
+        {
+          "name": "Command registry, CLI and MCP tools",
+          "doc": "docs/control.md"
+        }
+      ],
+      "validate": [
+        "cargo test -p mint-studio-control -p mint-studio-cli"
+      ]
+    },
+    {
       "id": "ui",
       "title": "App shell and UI",
       "summary": "Tauri shell, React UI, docking workspace, settings and themes (Mint's look)",
@@ -288,7 +424,10 @@
         "hardware",
         "stems",
         "automix",
-        "sources"
+        "sources",
+        "library",
+        "analysis",
+        "control"
       ],
       "contracts": [
         {
@@ -329,7 +468,8 @@
       ],
       "planned": [],
       "dependsOn": [
-        "engine"
+        "engine",
+        "analysis"
       ],
       "contracts": [
         {
@@ -406,7 +546,8 @@
       "paths": [
         "AGENTS.md",
         "README.md",
-        ".gitattributes", ".gitignore",
+        ".gitattributes",
+        ".gitignore",
         "package.json",
         "agents/**",
         "scripts/agents/**",

@@ -1,0 +1,12 @@
+{
+  "match": "all",
+  "rules": [
+    {
+      "field": "energy",
+      "op": "between",
+      "value": [
+        0.5
+      ]
+    }
+  ]
+}

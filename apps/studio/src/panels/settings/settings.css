@@ -1,0 +1,2 @@
+/* Settings reads as a document. */
+.settings { user-select: text; padding: var(--studio-space-4); }

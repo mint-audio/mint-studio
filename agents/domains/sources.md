@@ -28,11 +28,11 @@
 - **Depended on by:** [`ui`](ui.md)
 - **Read before editing:** [docs/plugin-api.md](../../docs/plugin-api.md)
 
-### Owned files (46)
+### Owned files (50)
 
 - `plugins/local-files/` `.gitignore`, `.npmrc`, `README.md`, `manifest.json`, `package-lock.json`, `package.json`, `tsconfig.json`
-- `plugins/local-files/src/` `library.ts`, `paths.ts`, `server.ts`, `tags.ts`
-- `plugins/local-files/test/` `fixture.ts`, `local-files.test.ts`
+- `plugins/local-files/src/` `library.ts`, `paths.ts`, `server.ts`, `store.ts`, `tags.ts`, `watch.ts`
+- `plugins/local-files/test/` `bench.ts`, `fixture.ts`, `index.test.ts`, `local-files.test.ts`
 - `plugins/mint/` `.npmrc`, `README.md`, `manifest.json`, `package-lock.json`, `package.json`, `tsconfig.json`
 - `plugins/mint/src/` `audio.ts`, `client.ts`, `library.ts`, `server.ts`, `wire.ts`
 - `plugins/mint/test/` `host-sim.ts`, `mint.test.ts`, `mock-mint.ts`

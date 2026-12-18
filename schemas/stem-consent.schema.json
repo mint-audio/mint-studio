@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-consent.schema.json",
+  "title": "Stem setup consent",
+  "description": "<data>/consent.json: what the user accepted during setup. A licence consent is bound to the weights' sha256 and a local pack to its pack.json sha256, so a changed file asks again.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "licenses",
+    "local_packs"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "licenses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "asset",
+          "spdx",
+          "sha256",
+          "accepted_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+          },
+          "spdx": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "$ref": "https://mint-studio.dev/schemas/stem-sources.schema.json#/$defs/sha256"
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "local_packs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pack_id",
+          "manifest_sha256",
+          "accepted_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pack_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-sources.schema.json#/$defs/packId"
+          },
+          "manifest_sha256": {
+            "$ref": "https://mint-studio.dev/schemas/stem-sources.schema.json#/$defs/sha256"
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

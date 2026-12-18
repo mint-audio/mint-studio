@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 1, "client": "ui", "cmd": "clock.set_tempo", "beats_per_bar": 4, "ramp": { "beats": 4 } }

@@ -1,0 +1,51 @@
+{
+  "track": "01JF8Z3K7Q0000000000000001",
+  "cues": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000301",
+      "kind": "hot",
+      "index": 1,
+      "name": "Intro",
+      "colour": "#28e214",
+      "position_ms": 512.5,
+      "position_beats": 0,
+      "loop": null,
+      "active_loop": false
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000302",
+      "kind": "loop",
+      "index": 1,
+      "name": "Break loop",
+      "colour": null,
+      "position_ms": 94897.5,
+      "position_beats": 192,
+      "loop": {
+        "length_ms": 7868.9,
+        "length_beats": 16
+      },
+      "active_loop": true
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000304",
+      "kind": "hot",
+      "index": 9,
+      "name": "Outro",
+      "colour": "#ff8c00",
+      "position_ms": 330000,
+      "position_beats": 670,
+      "loop": null,
+      "active_loop": false
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000303",
+      "kind": "memory",
+      "name": "",
+      "colour": "#ff0000",
+      "position_ms": 63426.2,
+      "position_beats": 128,
+      "loop": null,
+      "active_loop": false
+    }
+  ]
+}

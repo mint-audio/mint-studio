@@ -11,12 +11,14 @@ use url::Url;
 use crate::audio::{AudioCache, AudioFile, Quality, UrlSource};
 use crate::auth::{AccountState, AuthError, LoginOptions, OidcConfig, OidcSession, TOKEN_SLOT};
 use crate::fetch::Broker;
+use crate::host_api;
 use crate::keychain::{KeychainError, KeychainStore, PluginKeychain};
 use crate::manifest::{Entry, Manifest, ManifestError, SourceAuth};
 use crate::permissions::{PermissionDenied, Permissions};
 use crate::rpc::{CallError, ErrorCode, RpcError};
 use crate::runtime::{NodeInfo, NodeLocator, NodeRuntime, RuntimeError};
 use crate::settings::{self, Settings, SettingsError};
+use crate::source::{self, Artwork, ArtworkCache, CoverKey, RawScanPage, ScanPage, Track, ARTWORK_CACHE_BYTES};
 use crate::state::{SavedPlugin, StateError, StateFile};
 use crate::supervisor::{self, Event, PluginState, PluginStatus, Runtime, RuntimeParts, Supervision};
 
@@ -101,6 +103,7 @@ pub struct Registry {
     state: StateFile,
     state_notice: Mutex<Option<String>>,
     audio: AudioCache,
+    artwork: ArtworkCache,
     node: Arc<NodeLocator>,
 }
 
@@ -110,8 +113,20 @@ fn capability_for(method: &str) -> Option<&'static str> {
         "library.search" => Some("search"),
         "track.get" => Some("metadata"),
         "track.resolve" => Some("resolve"),
+        "library.scan" => Some("index"),
+        "track.locate" => Some("locate"),
         _ => None,
     }
+}
+
+/// Methods that apiRevision 1 added; the host never calls them on a plugin at revision 0.
+const REVISION_ONE_METHODS: [&str; 3] = ["track.artwork", "library.scan", "track.locate"];
+
+/// How many times one scan starts over after the plugin refuses its cursor before the scan fails.
+const MAX_SCAN_RESTARTS: u32 = 2;
+
+fn host_refusal(code: ErrorCode, message: impl Into<String>) -> CallError {
+    CallError::Plugin(RpcError::new(code, message))
 }
 
 impl Registry {
@@ -125,6 +140,7 @@ impl Registry {
         let (state, notice) = StateFile::open(config.state_file.clone())?;
         Ok(Registry {
             audio: AudioCache::new(config.audio_cache.clone(), config.max_audio_bytes),
+            artwork: ArtworkCache::new(ARTWORK_CACHE_BYTES),
             node: Arc::new(NodeLocator::new(config.node.clone())),
             config,
             http,
@@ -358,6 +374,7 @@ impl Registry {
             keychain.delete(key).await?;
         }
         self.audio.forget(id).map_err(HostError::AudioCache)?;
+        self.artwork.forget(id);
         self.state.remove(id)?;
         self.plugins.lock().expect("plugins lock").remove(id);
         Ok(())
@@ -415,22 +432,121 @@ impl Registry {
         Ok(self.publish(&runtime))
     }
 
-    /// Sends a request to a running plugin. Capabilities the plugin does not offer are `unsupported`,
-    /// and a resolved file must lie in a folder granted to the plugin.
+    /// The `apiRevision` agreed with the running plugin in `initialize` (0 for a plugin that predates revision 1).
+    pub fn api_revision(&self, id: &str) -> Result<u32, HostError> {
+        Ok(self.slot(id)?.runtime().revision())
+    }
+
+    /// Sends a request to a running plugin. Capabilities the plugin does not offer, and methods above the agreed
+    /// `apiRevision`, are `unsupported`; a `track.locate` path outside the granted roots is `permission_denied`
+    /// without asking the plugin; a resolved file must lie in a folder granted to the plugin. A `file:` artwork URI
+    /// that is not a file inside a granted folder is dropped from the Track. A result that uses a feature above the
+    /// agreed revision, or a malformed `track.artwork` image, is a protocol violation.
     pub async fn call(&self, id: &str, method: &str, params: Value) -> Result<Value, CallError> {
-        let runtime = self.slot(id).map_err(|e| CallError::NotRunning(e.to_string()))?.runtime();
-        let client = runtime.client()?;
-        if let Some(capability) = capability_for(method) {
-            if !runtime.capabilities().iter().any(|c| c == capability) {
-                return Err(CallError::Plugin(RpcError::new(ErrorCode::Unsupported, format!("the plugin does not offer `{capability}`"))));
-            }
-        }
-        let result = client.request(method, params).await?;
-        if method == "track.resolve" && result["kind"] == "file" {
-            let path = result["path"].as_str().unwrap_or_default();
-            runtime.permissions.check_path(Path::new(path)).map_err(|e| CallError::Plugin(RpcError::new(ErrorCode::PermissionDenied, e.to_string())))?;
+        let (client, result) = self.request(id, method, params).await?;
+        if method == "track.artwork" {
+            source::decode_artwork(&result).map_err(|reason| client.violation(reason))?;
         }
         Ok(result)
+    }
+
+    async fn request(&self, id: &str, method: &str, params: Value) -> Result<(crate::transport::RpcClient, Value), CallError> {
+        let runtime = self.slot(id).map_err(|e| CallError::NotRunning(e.to_string()))?.runtime();
+        let client = runtime.client()?;
+        let revision = runtime.revision();
+        if let Some(capability) = capability_for(method) {
+            if !runtime.capabilities().iter().any(|c| c == capability) {
+                return Err(host_refusal(ErrorCode::Unsupported, format!("the plugin does not offer `{capability}`")));
+            }
+        }
+        if revision < 1 && REVISION_ONE_METHODS.contains(&method) {
+            return Err(host_refusal(ErrorCode::Unsupported, format!("the plugin speaks apiRevision {revision}, which has no `{method}`")));
+        }
+        if method == "track.locate" {
+            let path = params["path"].as_str().unwrap_or_default();
+            runtime.permissions.check_in_roots(Path::new(path)).map_err(|e| host_refusal(ErrorCode::PermissionDenied, e.to_string()))?;
+        }
+        let mut result = client.request(method, params).await?;
+        if let Some(reason) = source::above_revision(revision, method, &result) {
+            return Err(client.violation(reason));
+        }
+        for track in source::tracks_mut(method, &mut result) {
+            let local = track["artwork"].as_str().and_then(|uri| Url::parse(uri).ok()).filter(|url| url.scheme() == "file");
+            if local.is_some_and(|url| url.to_file_path().map_or(true, |path| runtime.permissions.check_path(&path).is_err())) {
+                track.as_object_mut().expect("a schema-checked Track is an object").remove("artwork");
+            }
+        }
+        if method == "track.resolve" && result["kind"] == "file" {
+            let path = result["path"].as_str().unwrap_or_default();
+            runtime.permissions.check_path(Path::new(path)).map_err(|e| host_refusal(ErrorCode::PermissionDenied, e.to_string()))?;
+        }
+        Ok((client, result))
+    }
+
+    /// `track.get` as a typed track, for example for the ids of a `LibraryChange::Tracks`.
+    pub async fn track(&self, id: &str, track_id: &str) -> Result<Track, CallError> {
+        let result = self.call(id, "track.get", json!({ "id": track_id })).await?;
+        serde_json::from_value(result).map_err(|e| CallError::Protocol(format!("track.get result: {e}")))
+    }
+
+    /// The cover of `track`. An embedded one (`artwork_embedded`) comes from `track.artwork`, cached per
+    /// `content_change_token`; an `artwork` URI is fetched by the host (see `host_api::fetch_artwork`) and cached by
+    /// URI. A track with neither is `not_found` without asking the plugin.
+    pub async fn artwork(&self, id: &str, track: &Track) -> Result<Artwork, CallError> {
+        let (cover, token) = match (&track.artwork, track.artwork_embedded) {
+            (_, true) => (CoverKey::Embedded(track.id.clone()), track.content_change_token.as_deref()),
+            (Some(uri), false) => (CoverKey::Url(uri.clone()), None),
+            (None, false) => return Err(host_refusal(ErrorCode::NotFound, "the track has no artwork")),
+        };
+        if let Some(art) = self.artwork.get(id, &cover, token) {
+            return Ok(art);
+        }
+        let art = match &cover {
+            CoverKey::Embedded(track_id) => {
+                let (client, result) = self.request(id, "track.artwork", json!({ "id": track_id })).await?;
+                source::decode_artwork(&result).map_err(|reason| client.violation(reason))?
+            }
+            CoverKey::Url(uri) => {
+                let runtime = self.slot(id).map_err(|e| CallError::NotRunning(e.to_string()))?.runtime();
+                host_api::fetch_artwork(&runtime, uri).await.map_err(CallError::Plugin)?
+            }
+        };
+        self.artwork.put(id, &cover, token, art.clone());
+        Ok(art)
+    }
+
+    /// The source track id of the audio file at `path` (absolute), for a plugin with `locate`. A path outside every
+    /// granted root is `permission_denied` and the plugin is not asked; `not_found` means the source holds no track
+    /// for the file. Follow with `track` for its metadata.
+    pub async fn locate(&self, id: &str, path: &Path) -> Result<String, CallError> {
+        let text = path.to_str().ok_or_else(|| host_refusal(ErrorCode::PermissionDenied, format!("{} is not a path plugins can be given", path.display())))?;
+        let result = self.call(id, "track.locate", json!({ "path": text })).await?;
+        result["id"].as_str().map(str::to_owned).ok_or_else(|| CallError::Protocol("track.locate answered without an id".into()))
+    }
+
+    /// Starts a `library.scan` of a plugin with `index`: a full scan without `since`, otherwise an incremental one
+    /// from that watermark. One scan per plugin runs at a time (another is `unavailable`); rescan notifications
+    /// that arrive during it are held back and sent as one `LibraryChange::Rescan` when the `Scan` is dropped.
+    pub fn scan(&self, id: &str, since: Option<&str>, limit: u32) -> Result<Scan<'_>, CallError> {
+        let runtime = self.slot(id).map_err(|e| CallError::NotRunning(e.to_string()))?.runtime();
+        runtime.client()?;
+        if !runtime.capabilities().iter().any(|c| c == "index") || runtime.revision() < 1 {
+            return Err(host_refusal(ErrorCode::Unsupported, "the plugin does not offer `index`"));
+        }
+        if !runtime.begin_scan() {
+            return Err(host_refusal(ErrorCode::Unavailable, "a scan of this source is already running"));
+        }
+        Ok(Scan {
+            registry: self,
+            plugin_id: id.to_owned(),
+            since: since.map(str::to_owned),
+            limit,
+            cursor: None,
+            first_page: true,
+            restarts: 0,
+            finished: false,
+            runtime,
+        })
     }
 
     /// Resolves a track to a local file to prepare. A `file` result must lie in a granted folder. A `url` result is
@@ -547,5 +663,72 @@ impl Registry {
         if let Ok(client) = runtime.client() {
             let _ = client.notify("folders.changed", json!({ "folders": runtime.permissions.granted_folders() })).await;
         }
+    }
+}
+
+/// A running `library.scan`, page by page. Dropping it ends the scan.
+pub struct Scan<'a> {
+    registry: &'a Registry,
+    plugin_id: String,
+    since: Option<String>,
+    limit: u32,
+    cursor: Option<String>,
+    /// The next page starts a pass over the source (the first, or the first after a restart).
+    first_page: bool,
+    restarts: u32,
+    finished: bool,
+    runtime: Arc<Runtime>,
+}
+
+impl Scan<'_> {
+    /// The next page, or `None` once the page with the watermark has been returned. A cursor the plugin refuses
+    /// (`invalid_params`) starts the scan over, and that page says `restarted`. Any error ends the scan.
+    pub async fn next_page(&mut self) -> Result<Option<ScanPage>, CallError> {
+        if self.finished {
+            return Ok(None);
+        }
+        let page = self.fetch().await;
+        if !matches!(page, Ok(ref page) if page.watermark.is_none()) {
+            self.finished = true;
+        }
+        page.map(Some)
+    }
+
+    async fn fetch(&mut self) -> Result<ScanPage, CallError> {
+        let mut restarted = false;
+        let (client, result) = loop {
+            let mut params = json!({ "limit": self.limit });
+            if let Some(since) = &self.since {
+                params["since"] = json!(since);
+            }
+            if let Some(cursor) = &self.cursor {
+                params["cursor"] = json!(cursor);
+            }
+            match self.registry.request(&self.plugin_id, "library.scan", params).await {
+                Err(CallError::Plugin(error)) if error.code == ErrorCode::InvalidParams && self.cursor.is_some() && self.restarts < MAX_SCAN_RESTARTS => {
+                    self.restarts += 1;
+                    self.cursor = None;
+                    self.first_page = true;
+                    restarted = true;
+                }
+                outcome => break outcome?,
+            }
+        };
+        let raw: RawScanPage = serde_json::from_value(result).map_err(|e| CallError::Protocol(format!("library.scan result: {e}")))?;
+        if raw.tracks.len() > self.limit as usize {
+            return Err(client.violation(format!("library.scan answered {} tracks for a limit of {}", raw.tracks.len(), self.limit)));
+        }
+        if raw.reset && !self.first_page {
+            return Err(client.violation("library.scan set `reset` on a page other than the first".into()));
+        }
+        self.first_page = false;
+        self.cursor = raw.next;
+        Ok(ScanPage { tracks: raw.tracks, removed: raw.removed, reset: raw.reset, restarted, watermark: raw.watermark })
+    }
+}
+
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        self.runtime.end_scan();
     }
 }

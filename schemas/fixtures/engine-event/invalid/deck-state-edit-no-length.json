@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "deck.state", "deck": 1, "epoch": 4, "loaded": true, "playing": true, "position_frame": 0, "beat": 0, "bar": 0, "step": 0, "bpm": 124, "tempo_ratio": 1, "pitch_semitones": 0, "keylock": true, "sync": "off", "sync_locked": false, "loop": null, "edit": { "region": 0, "timeline_beat": 0 } }

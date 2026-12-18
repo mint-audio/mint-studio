@@ -1,0 +1,1 @@
+{"id":"crate.list","label":"X","scope":"library","effect":"read","undoable":false,"headless":true,"heavy":false,"stops_music":false,"workspaces":["studio"],"params":{"type":"object","additionalProperties":false},"calls":["crates_tree"],"since":1}

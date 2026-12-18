@@ -16,7 +16,7 @@ pub fn read(path: &str) -> Value {
 /// A validator for one schema file, with its sibling schemas registered for `$ref`.
 pub fn validator(name: &str) -> Validator {
     let mut options = jsonschema::options();
-    for sibling in ["engine-cache-ref", "engine-command", "automix-request", "automix-arrangement"] {
+    for sibling in ["engine-cache-ref", "engine-clip-ref", "engine-command", "automix-request", "automix-arrangement", "automix-suggest-request", "automix-suggestions"] {
         let value = read(&format!("schemas/{sibling}.schema.json"));
         let uri = value["$id"].as_str().unwrap().to_string();
         options = options.with_resource(&uri, Resource::from_contents(value).unwrap());
@@ -47,7 +47,7 @@ pub fn library(n: usize) -> Vec<Track> {
                     end_beat: ((k + 1) as f64 * per).floor(),
                     kind: *kind,
                     energy: Some(0.3 + 0.1 * k as f64),
-                    has_voice: !matches!(kind, SectionKind::Intro | SectionKind::Outro),
+                    has_voice: Some(!matches!(kind, SectionKind::Intro | SectionKind::Outro)),
                 })
                 .collect();
             Track {
@@ -76,5 +76,6 @@ pub fn request(n: usize, seed: u64) -> Request {
         options: Options { vibe: Vibe::Smooth, bold: Bold::Club, stay: Stay::Medium, size: None, lead: false, max_decks: 2, load_lead_ms: None },
         tracks: library(n),
         base: None,
+        preview: None,
     }
 }

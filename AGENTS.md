@@ -28,6 +28,9 @@ Use the words in the [glossary](docs/glossary.md) (deck, stem, scene, lane, beat
 | [`hardware`](agents/domains/hardware.md) | MIDI/HID input, the controller mapping format, learn mode, hot-plug, sync devices and shipped mappings |
 | [`plugin-host`](agents/domains/plugin-host.md) | Plugin runtime, manifests, permissions, lifecycle and the SourcePlugin contract |
 | [`sources`](agents/domains/sources.md) | The Mint and Local-files source plugins: sign-in, library browsing, search, metadata and audio resolution |
+| [`library`](agents/domains/library.md) | The DJ collection: SQLite store with track identity, crates, smart crates, tags, history, saved cues, loops, grids, edits, clips and sets, and the rekordbox XML codec and club export |
+| [`analysis`](agents/domains/analysis.md) | Beat grid, key, sections, energy, loudness and three-band waveform data per track, cached and batched; DSP with the neural models of ADR 0006 when installed |
+| [`control`](agents/domains/control.md) | The command registry every action goes through, the mint command-line tool and the MCP server for scripting and AI assistants |
 | [`ui`](agents/domains/ui.md) | Tauri shell, React UI, docking workspace, settings and themes (Mint's look) |
 | [`automix`](agents/domains/automix.md) | Ordering and arrangement of songs, from Mint's order.rs and arrange.rs, with manual editing |
 | [`release`](agents/domains/release.md) | Packaging, signing, updates and CI for Windows, macOS and Linux |

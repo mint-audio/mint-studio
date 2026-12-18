@@ -20,6 +20,60 @@ pub struct CacheRef {
     pub model_id: ModelId,
 }
 
+/// 1.2: an unsplit track, decoded from a file and played as one part.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixSource {
+    pub path: MixPath,
+    pub track_hash: TrackHash,
+}
+
+/// A hot cue `deck.load` sets.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedCue {
+    pub index: CueIndex,
+    pub position: Position,
+}
+
+/// A saved loop: where it starts and how many beats it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedLoop {
+    pub start: Position,
+    pub beats: LoopBeats,
+}
+
+/// A saved loop `deck.load` sets.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedLoopSlot {
+    pub index: SavedIndex,
+    pub start: Position,
+    pub beats: LoopBeats,
+}
+
+/// One bar-snapped region of an edit list, in source beats from the first grid beat.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub source_beat: u64,
+    pub beats: Positive,
+}
+
+/// A clip file and its musical length (`engine-clip-ref`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipRef {
+    pub path: ClipPath,
+    pub bpm: Bpm,
+    pub beats: ClipBeats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<NonNegative>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_db: Option<TrimDb>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BeatGrid {
@@ -134,7 +188,7 @@ pub enum CommandBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<Host>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        mode: Option<Mode>,
+        mode: Option<OutputMode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         buffer_frames: Option<BufferFrames>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,12 +209,26 @@ pub enum CommandBody {
     DeckLoad {
         deck: Deck,
         track: TrackRef,
-        stems: CacheRef,
-        beat_grid: BeatGrid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stems: Option<CacheRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mix: Option<MixSource>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        beat_grid: Option<BeatGrid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start: Option<Position>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prepare: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gain_db: Option<TrimDb>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cue_point: Option<Position>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hot_cues: Option<Vec<SavedCue>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_loops: Option<Vec<SavedLoopSlot>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<Vec<Region>>,
     },
     #[serde(rename = "deck.eject")]
     DeckEject { deck: Deck },
@@ -178,6 +246,8 @@ pub enum CommandBody {
         relative: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quantize: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<bool>,
     },
     #[serde(rename = "deck.jog")]
     DeckJog {
@@ -276,6 +346,126 @@ pub enum CommandBody {
     DeckFxMix { deck: Deck, slot: FxSlot, mix: Unit },
     #[serde(rename = "deck.fx.param")]
     DeckFxParam { deck: Deck, slot: FxSlot, param: FxParam, value: Unit },
+    #[serde(rename = "deck.quantize")]
+    DeckQuantize { deck: Deck, on: bool },
+    #[serde(rename = "deck.slip")]
+    DeckSlip { deck: Deck, on: bool },
+    #[serde(rename = "deck.reverse")]
+    DeckReverse { deck: Deck, on: bool },
+    #[serde(rename = "deck.censor")]
+    DeckCensor { deck: Deck, on: bool },
+    #[serde(rename = "deck.trim")]
+    DeckTrim { deck: Deck, gain_db: TrimDb },
+    #[serde(rename = "deck.loop.saved.set")]
+    DeckLoopSavedSet {
+        deck: Deck,
+        index: SavedIndex,
+        #[serde(rename = "loop", deserialize_with = "nullable")]
+        saved: Option<SavedLoop>,
+    },
+    #[serde(rename = "deck.loop.recall")]
+    DeckLoopRecall { deck: Deck, index: SavedIndex },
+    #[serde(rename = "deck.edit.set")]
+    DeckEditSet {
+        deck: Deck,
+        #[serde(deserialize_with = "nullable")]
+        regions: Option<Vec<Region>>,
+    },
+    #[serde(rename = "deck.fx.release")]
+    DeckFxRelease { deck: Deck, slot: FxSlot },
+    #[serde(rename = "fx.catalog.query")]
+    FxCatalogQuery,
+    #[serde(rename = "fx.master.unit")]
+    FxMasterUnit {
+        slot: MasterSlot,
+        #[serde(deserialize_with = "nullable")]
+        unit: Option<FxUnitId>,
+    },
+    #[serde(rename = "fx.master.on")]
+    FxMasterOn { slot: MasterSlot, on: bool },
+    #[serde(rename = "fx.master.mix")]
+    FxMasterMix { slot: MasterSlot, mix: Unit },
+    #[serde(rename = "fx.master.param")]
+    FxMasterParam { slot: MasterSlot, param: FxParam, value: Unit },
+    #[serde(rename = "clock.set_tempo")]
+    ClockSetTempo {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bpm: Option<Bpm>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        beats_per_bar: Option<BeatsPerBar>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ramp: Option<Ramp>,
+    },
+    #[serde(rename = "clock.tap")]
+    ClockTap,
+    #[serde(rename = "clock.nudge")]
+    ClockNudge { beats: NudgeBeats },
+    #[serde(rename = "clock.source")]
+    ClockSourceSet {
+        source: ClockSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deck: Option<Deck>,
+    },
+    #[serde(rename = "clip.load")]
+    ClipLoad {
+        row: Row,
+        column: Column,
+        clip: ClipRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<LaunchMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_tempo: Option<bool>,
+    },
+    #[serde(rename = "clip.unload")]
+    ClipUnload { row: Row, column: Column },
+    #[serde(rename = "clip.launch")]
+    ClipLaunch {
+        row: Row,
+        column: Column,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quantize: Option<Quantize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<PressAction>,
+    },
+    #[serde(rename = "clip.stop")]
+    ClipStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<Row>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        all: Option<AllRows>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quantize: Option<Quantize>,
+    },
+    #[serde(rename = "column.launch")]
+    ColumnLaunch {
+        column: Column,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quantize: Option<Quantize>,
+    },
+    #[serde(rename = "grid.quantize")]
+    GridQuantize { value: Quantize },
+    #[serde(rename = "row.gain")]
+    RowGain { row: Row, gain: Gain },
+    #[serde(rename = "row.mute")]
+    RowMute { row: Row, on: bool },
+    #[serde(rename = "row.filter")]
+    RowFilter { row: Row, value: Bipolar },
+    #[serde(rename = "row.cue")]
+    RowCue { row: Row, on: bool },
+    #[serde(rename = "clip.capture")]
+    ClipCapture {
+        deck: Deck,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stems: Option<Vec<Stem>>,
+        bars: Bars,
+        row: Row,
+        column: Column,
+        path: WavPath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<LaunchMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch: Option<bool>,
+    },
     #[serde(rename = "deck.eq")]
     DeckEq { deck: Deck, band: Band, gain: Gain },
     #[serde(rename = "deck.eq.kill")]
@@ -431,9 +621,18 @@ impl Command {
             CommandBody::DeckSeek { to, relative, .. } if relative != &Some(true) && to.absolute().is_none() => invalid("an absolute seek position is never negative"),
             CommandBody::DeckTempo { ratio, bpm, .. } if ratio.is_some() == bpm.is_some() => invalid("deck.tempo takes exactly one of `ratio` and `bpm`"),
             CommandBody::OutputConfigure { host: None, mode: None, buffer_frames: None, sample_rate: None, master: None, cue: None, .. } => invalid("output.configure needs at least one of host, mode, buffer_frames, sample_rate, master, cue"),
+            CommandBody::OutputConfigure { mode: Some(OutputMode::None), host, buffer_frames, sample_rate, sample_format, allow_fallback, master, cue } if host.is_some() || buffer_frames.is_some() || sample_rate.is_some() || sample_format.is_some() || allow_fallback.is_some() || master.is_some() || cue.is_some() => invalid("output.configure with mode none takes nothing else"),
             CommandBody::RecordConfigure { directory: None, format: None, bit_depth: None } => invalid("record.configure needs at least one of directory, format, bit_depth"),
-            CommandBody::DeckFxUnit { stems: Some(stems), .. } if stems.is_empty() || stems.len() > 4 || (1..stems.len()).any(|i| stems[..i].contains(&stems[i])) => invalid("`stems` lists each stem at most once"),
-            CommandBody::DeckLoad { beat_grid, .. } => beat_grid.check(),
+            CommandBody::DeckFxUnit { stems: Some(stems), .. } | CommandBody::ClipCapture { stems: Some(stems), .. } if stems.is_empty() || stems.len() > 4 || repeats(stems) => invalid("`stems` lists each stem at most once"),
+            CommandBody::DeckLoad { stems, mix, .. } if stems.is_some() == mix.is_some() => invalid("deck.load takes exactly one of `stems` and `mix`"),
+            CommandBody::DeckLoad { hot_cues: Some(cues), .. } if cues.len() > 16 || repeats(&cues.iter().map(|cue| cue.index.get()).collect::<Vec<_>>()) => invalid("`hot_cues` has at most 16 cues with distinct indices"),
+            CommandBody::DeckLoad { saved_loops: Some(loops), .. } if loops.len() > 8 || repeats(&loops.iter().map(|saved| saved.index.get()).collect::<Vec<_>>()) => invalid("`saved_loops` has at most 8 loops with distinct indices"),
+            CommandBody::DeckLoad { edit: Some(regions), .. } | CommandBody::DeckEditSet { regions: Some(regions), .. } if regions.is_empty() || regions.len() > 512 => invalid("an edit list has 1 to 512 regions"),
+            CommandBody::DeckLoad { beat_grid: Some(grid), .. } => grid.check(),
+            CommandBody::ClockSetTempo { bpm: None, beats_per_bar: None, .. } => invalid("clock.set_tempo needs `bpm`, `beats_per_bar` or both"),
+            CommandBody::ClockSetTempo { bpm: None, ramp: Some(_), .. } => invalid("a clock ramp needs `bpm`"),
+            CommandBody::ClockSourceSet { source: ClockSource::Internal, deck: Some(_) } => invalid("only clock source deck names a deck"),
+            CommandBody::ClipStop { row, all, .. } if row.is_some() == all.is_some() => invalid("clip.stop takes exactly one of `row` and `all`"),
             CommandBody::StateSubscribe { paths, .. } if paths.is_empty() || paths.len() > 64 || (1..paths.len()).any(|i| paths[..i].contains(&paths[i])) => invalid("`paths` has 1 to 64 distinct patterns"),
             CommandBody::ExportStart { script, .. } if script.is_empty() => invalid("an export script has at least one command"),
             CommandBody::ExportStart { script, .. } if frames_decrease(script) => invalid("an export script lists its commands in the order of their `at.frame`"),
@@ -441,6 +640,11 @@ impl Command {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether a value comes twice.
+fn repeats<T: PartialEq>(items: &[T]) -> bool {
+    (1..items.len()).any(|i| items[..i].contains(&items[i]))
 }
 
 /// Whether a later `at.frame` of a script is earlier than one before it; commands without `at` run where the script is.

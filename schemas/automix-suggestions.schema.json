@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/automix-suggestions.schema.json",
+  "title": "Automix suggestions",
+  "description": "The output of automix::suggest: candidates ranked best first for following the outgoing track, each with its score, the parts of the score, the shift and counting that make it fit and the best transition kind with a reason.",
+  "type": "object",
+  "required": ["schema_version", "from", "master_bpm", "suggestions", "skipped"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "from": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/trackRef", "description": "The outgoing track (the last of current)." },
+    "master_bpm": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/bpm", "description": "The tempo every candidate was fitted to." },
+    "suggestions": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/suggestion" } },
+    "skipped": {
+      "description": "Candidates left out, in input order.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["track", "code"],
+        "additionalProperties": false,
+        "properties": {
+          "track": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/trackRef" },
+          "code": { "enum": ["current", "duplicate", "stems_missing"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "camelot": { "type": "string", "pattern": "^(1[0-2]|[1-9])[AB]$" },
+    "suggestion": {
+      "type": "object",
+      "required": ["rank", "track", "track_hash", "score", "parts", "counting", "shift_semitones", "tempo", "key", "energy", "vocal", "transition"],
+      "additionalProperties": false,
+      "properties": {
+        "rank": { "type": "integer", "minimum": 1 },
+        "track": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/trackRef" },
+        "track_hash": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash" },
+        "score": { "$ref": "#/$defs/unit", "description": "1 is a perfect follow-up, 0 the worst. Rounded to 3 decimals; ranking uses the unrounded value." },
+        "parts": {
+          "description": "Each part is a gap: 0 fits perfectly, 1 does not fit at all. Rounded to 3 decimals.",
+          "type": "object",
+          "required": ["tempo", "key", "energy", "vocal", "artist"],
+          "additionalProperties": false,
+          "properties": {
+            "tempo": { "$ref": "#/$defs/unit" },
+            "key": { "$ref": "#/$defs/unit" },
+            "energy": { "$ref": "#/$defs/unit" },
+            "vocal": { "$ref": "#/$defs/unit" },
+            "artist": { "enum": [0, 1], "description": "1 when an artist of current is repeated." }
+          }
+        },
+        "counting": { "enum": [0.5, 1, 2], "description": "Track beats per mix beat, as an arrangement song's counting: 2 plays a double-time track counted half, 0.5 a half-time track counted double." },
+        "shift_semitones": { "type": "integer", "minimum": -2, "maximum": 2, "description": "deck.pitch for the candidate (keylock on) that makes the key fit." },
+        "tempo": {
+          "type": "object",
+          "required": ["own_bpm", "change_percent"],
+          "additionalProperties": false,
+          "properties": {
+            "own_bpm": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/bpm" },
+            "change_percent": { "type": "number", "description": "How much faster (positive) or slower the candidate plays at master_bpm with this counting, rounded to 0.1." }
+          }
+        },
+        "key": {
+          "type": "object",
+          "required": ["relation"],
+          "additionalProperties": false,
+          "properties": {
+            "relation": { "enum": ["same", "relative", "adjacent", "diagonal", "energy_boost", "far", "unknown"], "description": "After both shifts. unknown when either key is null; then the Camelot fields are absent." },
+            "from_camelot": { "$ref": "#/$defs/camelot" },
+            "to_camelot": { "$ref": "#/$defs/camelot" },
+            "move": { "type": "integer", "minimum": -5, "maximum": 6, "description": "Steps round the Camelot wheel from from_camelot to to_camelot, shortest way, +6 for the opposite side." }
+          },
+          "if": { "properties": { "relation": { "const": "unknown" } } },
+          "then": { "properties": { "from_camelot": false, "to_camelot": false, "move": false } },
+          "else": { "required": ["from_camelot", "to_camelot", "move"], "properties": { "from_camelot": true, "to_camelot": true, "move": true } }
+        },
+        "energy": {
+          "type": "object",
+          "required": ["delta"],
+          "additionalProperties": false,
+          "properties": { "delta": { "type": "number", "minimum": -1, "maximum": 1, "description": "Candidate energy minus outgoing energy, rounded to 3 decimals." } }
+        },
+        "vocal": {
+          "type": "object",
+          "required": ["outgoing_sung", "incoming_sung"],
+          "additionalProperties": false,
+          "properties": {
+            "outgoing_sung": { "$ref": "#/$defs/unit", "description": "Share of the outgoing stretch that is sung." },
+            "incoming_sung": { "$ref": "#/$defs/unit", "description": "Share of the candidate's first 16 bars that is sung." }
+          }
+        },
+        "transition": {
+          "type": "object",
+          "required": ["kind", "bars", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "enum": ["swap", "tease", "drop", "fade", "cut"] },
+            "bars": { "enum": [0, 4, 8], "description": "Mix bars the change takes: cut 0, swap and drop 4, tease and fade 8." },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 120, "description": "One line a DJ can read, from fixed English templates." }
+          }
+        }
+      }
+    }
+  }
+}

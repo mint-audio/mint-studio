@@ -1,0 +1,123 @@
+use std::fs;
+use std::path::PathBuf;
+
+use mint_studio_control::{bundle, compile, contract_schema, ErrorCode, Registry, Scope, Workspace};
+use serde_json::{json, Value};
+
+fn schemas_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas")
+}
+
+#[test]
+fn shipped_registry_loads_and_is_the_fixture() {
+    let registry = Registry::shipped();
+    let fixture: Value = serde_json::from_str(&fs::read_to_string(schemas_dir().join("fixtures/control-registry/valid/registry.json")).unwrap()).unwrap();
+    assert_eq!(registry.revision() as u64, fixture["revision"].as_u64().unwrap());
+    let ids: Vec<&str> = registry.commands().iter().map(|c| c.id.as_str()).collect();
+    let fixture_ids: Vec<&str> = fixture["commands"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, fixture_ids);
+}
+
+#[test]
+fn every_control_fixture_matches_its_schema() {
+    let fixtures = schemas_dir().join("fixtures");
+    let mut checked = 0;
+    for entry in fs::read_dir(&fixtures).unwrap() {
+        let dir = entry.unwrap().path();
+        let name = dir.file_name().unwrap().to_str().unwrap().to_owned();
+        if !name.starts_with("control-") {
+            continue;
+        }
+        let validator = compile(contract_schema(&format!("{name}.schema.json"))).unwrap();
+        for (kind, expect_valid) in [("valid", true), ("invalid", false)] {
+            for file in fs::read_dir(dir.join(kind)).unwrap() {
+                let file = file.unwrap().path();
+                let value: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+                assert_eq!(validator.is_valid(&value), expect_valid, "{}", file.display());
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 50, "only {checked} control fixtures found");
+}
+
+#[test]
+fn registry_fixtures_load_or_fail_like_the_schema_says() {
+    let dir = schemas_dir().join("fixtures/control-registry");
+    assert!(Registry::load(&fs::read_to_string(dir.join("valid/minimal.json")).unwrap()).is_ok());
+    for file in ["invalid/empty.json", "invalid/no-revision.json"] {
+        assert!(Registry::load(&fs::read_to_string(dir.join(file)).unwrap()).is_err(), "{file}");
+    }
+}
+
+fn minimal_with(commands: Value) -> String {
+    json!({"schema_version": 1, "revision": 1, "commands": commands}).to_string()
+}
+
+fn command(id: &str, shortcuts: Value) -> Value {
+    json!({
+        "id": id, "label": "Test", "scope": "app", "effect": "write", "undoable": false, "headless": false, "heavy": false,
+        "stops_music": false, "workspaces": ["studio"], "params": {"type": "object", "additionalProperties": false},
+        "calls": ["app:test"], "shortcuts": shortcuts, "since": 1
+    })
+}
+
+#[test]
+fn load_rejects_what_the_schema_cannot_state() {
+    let key = json!([{"code": "KeyJ", "key": "Ctrl J", "mods": ["primary"]}]);
+    let duplicate_id = minimal_with(json!([command("view.one", key.clone()), command("view.one", json!([{"code": "KeyU", "key": "U"}]))]));
+    assert!(Registry::load(&duplicate_id).unwrap_err().0.contains("duplicate id"));
+    let duplicate_key = minimal_with(json!([command("view.one", key.clone()), command("view.two", key)]));
+    assert!(Registry::load(&duplicate_key).unwrap_err().0.contains("bound twice"));
+    let mut late = command("view.one", json!([{"code": "KeyU", "key": "U"}]));
+    late["since"] = json!(2);
+    assert!(Registry::load(&minimal_with(json!([late]))).unwrap_err().0.contains("since revision"));
+    let mut dangling = command("view.one", json!([{"code": "KeyU", "key": "U"}]));
+    dangling["params"] = json!({"type": "object", "additionalProperties": false, "properties": {"x": {"$ref": "https://mint-studio.dev/schemas/nothing.schema.json"}}});
+    assert!(Registry::load(&minimal_with(json!([dangling]))).is_err());
+    let mut bad_binding = command("view.one", json!([{"code": "KeyU", "key": "U", "params": {"nope": 1}}]));
+    bad_binding["params"] = json!({"type": "object", "additionalProperties": false, "properties": {"x": {"type": "integer"}}});
+    assert!(Registry::load(&minimal_with(json!([bad_binding]))).unwrap_err().0.contains("do not fit"));
+}
+
+#[test]
+fn typed_lookup_keeps_param_order_and_flags() {
+    let registry = Registry::shipped();
+    let tempo = registry.get("deck.tempo").unwrap();
+    assert_eq!(tempo.scope, Scope::Engine);
+    assert_eq!(tempo.params.order, ["deck", "bpm", "ratio", "ramp"]);
+    assert_eq!(tempo.params.required(), ["deck"]);
+    assert_eq!(tempo.params.one_of(), ["bpm", "ratio"]);
+    let scan = registry.get("library.scan").unwrap();
+    assert!(scan.job && scan.heavy && scan.headless && scan.studio_only());
+    assert_eq!(registry.get("deck.cue").unwrap().workspaces, [Workspace::Studio, Workspace::Booth]);
+    assert!(registry.get("deck.flip").is_none());
+    let hits = registry.list(&mint_studio_control::Filter { namespace: Some("crate"), text: Some("SMART") });
+    assert_eq!(hits.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["crate.create_smart", "crate.rules"]);
+}
+
+#[test]
+fn params_are_validated_per_command() {
+    let registry = Registry::shipped();
+    assert!(registry.validate_params("deck.tempo", &json!({"deck": 1, "bpm": 124.0})).is_ok());
+    let both = registry.validate_params("deck.tempo", &json!({"deck": 1, "bpm": 124.0, "ratio": 1.0})).unwrap_err();
+    assert_eq!(both.code, ErrorCode::InvalidParams);
+    let rating = registry.validate_params("track.rate", &json!({"uids": ["01HZX3K9Q2V7M4T8B6N5C1D0E1"], "rating": 9})).unwrap_err();
+    assert_eq!(rating.param.as_deref(), Some("/rating"));
+    let extra = registry.validate_params("app.version", &json!({"x": 1})).unwrap_err();
+    assert_eq!(extra.code, ErrorCode::InvalidParams);
+    assert_eq!(registry.validate_params("deck.flip", &json!({})).unwrap_err().code, ErrorCode::UnknownCommand);
+    assert!(registry.validate_params("library.search", &json!({"query": {"text": "fictional", "limit": 20}})).is_ok());
+}
+
+#[test]
+fn every_params_bundle_stands_alone() {
+    // What MCP clients get as inputSchema must resolve with no access to mint-studio.dev.
+    for spec in Registry::shipped().commands() {
+        let bundled = bundle(&spec.params.schema);
+        jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .build(&bundled)
+            .unwrap_or_else(|e| panic!("{} bundle does not compile alone: {e}", spec.id));
+    }
+}

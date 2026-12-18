@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "from": {
+    "plugin_id": "local-files",
+    "track_id": "out"
+  },
+  "master_bpm": 125,
+  "suggestions": [
+    {
+      "rank": 1,
+      "track": {
+        "plugin_id": "local-files",
+        "track_id": "next"
+      },
+      "track_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "score": 0.812,
+      "parts": {
+        "tempo": 0.2,
+        "key": 0,
+        "energy": 0,
+        "vocal": 0.1,
+        "artist": 0
+      },
+      "counting": 0.5,
+      "shift_semitones": 0,
+      "tempo": {
+        "own_bpm": 63,
+        "change_percent": -0.8
+      },
+      "key": {
+        "relation": "adjacent",
+        "from_camelot": "8A",
+        "to_camelot": "13A",
+        "move": 1
+      },
+      "energy": {
+        "delta": 0.1
+      },
+      "vocal": {
+        "outgoing_sung": 0.5,
+        "incoming_sung": 0
+      },
+      "transition": {
+        "kind": "fade",
+        "bars": 8,
+        "reason": "Fade over 8 bars: stems not split; one step up the wheel, 0.8% slower, counted half-time, energy up."
+      }
+    },
+    {
+      "rank": 2,
+      "track": {
+        "plugin_id": "mint",
+        "track_id": "x9"
+      },
+      "track_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "score": 0.55,
+      "parts": {
+        "tempo": 0.1,
+        "key": 0.5,
+        "energy": 0.4,
+        "vocal": 0.6,
+        "artist": 0
+      },
+      "counting": 1,
+      "shift_semitones": 0,
+      "tempo": {
+        "own_bpm": 128,
+        "change_percent": -2.3
+      },
+      "key": {
+        "relation": "unknown"
+      },
+      "energy": {
+        "delta": -0.1
+      },
+      "vocal": {
+        "outgoing_sung": 0.5,
+        "incoming_sung": 1
+      },
+      "transition": {
+        "kind": "fade",
+        "bars": 8,
+        "reason": "Fade over 8 bars: stems not split; key unknown, 2.3% slower, energy down."
+      }
+    }
+  ],
+  "skipped": [
+    {
+      "track": {
+        "plugin_id": "local-files",
+        "track_id": "out"
+      },
+      "code": "current"
+    }
+  ]
+}

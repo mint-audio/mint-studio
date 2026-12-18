@@ -3,7 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use jsonschema::{Resource, Validator};
-use mint_studio_stems::types::{AnalysisModelMeta, BenchResult, CacheMeta, ErrorCode, Event, FirstRun, ModelMeta, PackManifest, ProvisionEvent, ProvisionStatus, Sources};
+use mint_studio_stems::types::{
+    AnalysisModelMeta, BatchEvent, BatchRequest, BenchResult, CacheMeta, ConsentFile, ErrorCode, Event, FirstRun, ModelMeta, PackManifest, ProvisionEvent, ProvisionStatus, SetupPlan, Sources,
+};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
@@ -13,7 +15,7 @@ fn schemas() -> PathBuf {
 
 fn validator(name: &str) -> Validator {
     let mut options = jsonschema::options();
-    for other in ["stem-model", "stem-cache-meta", "stem-error-code", "stem-event", "stem-benchmark", "stem-sources", "stem-provision-status", "stem-analysis-model"] {
+    for other in ["stem-model", "stem-cache-meta", "stem-error-code", "stem-event", "stem-benchmark", "stem-sources", "stem-provision-status", "stem-analysis-model", "stem-batch-request"] {
         let contents: Value = serde_json::from_str(&fs::read_to_string(schemas().join(format!("{other}.schema.json"))).unwrap()).unwrap();
         options = options.with_resource(format!("https://mint-studio.dev/schemas/{other}.schema.json"), Resource::from_contents(contents).unwrap());
     }
@@ -111,4 +113,49 @@ fn built_in_analysis_models_match_the_schema() {
         let value: Value = serde_json::from_str(text).unwrap();
         assert!(validator.is_valid(&value), "{value}");
     }
+}
+
+#[test]
+fn setup_plan_fixtures() {
+    round_trips::<SetupPlan>("stem-setup-plan");
+}
+
+#[test]
+fn consent_fixtures() {
+    round_trips::<ConsentFile>("stem-consent");
+}
+
+#[test]
+fn batch_request_fixtures() {
+    round_trips::<BatchRequest>("stem-batch-request");
+}
+
+#[test]
+fn batch_event_fixtures() {
+    round_trips::<BatchEvent>("stem-batch-event");
+}
+
+/// Invalid fixtures that still deserialize must not survive a round trip as valid JSON (the types do not loosen the schema).
+#[test]
+fn invalid_batch_events_stay_invalid() {
+    let validator = validator("stem-batch-event");
+    for (file, fixture) in fixtures("stem-batch-event", "invalid") {
+        if let Ok(typed) = serde_json::from_value::<BatchEvent>(fixture) {
+            assert!(!validator.is_valid(&serde_json::to_value(&typed).unwrap()), "stem-batch-event/{file}");
+        }
+    }
+}
+
+#[test]
+fn built_in_sources_match_the_schema_and_pin_every_location() {
+    let text = include_str!("../sources/default.json");
+    let value: Value = serde_json::from_str(text).unwrap();
+    assert!(validator("stem-sources").is_valid(&value), "{value}");
+    let sources: Sources = serde_json::from_value(value).unwrap();
+    // Weights are pinned by their model's sha256; a default pack location must carry the pack.json sha256 (the schema
+    // requires it). Neither the analysis models nor any runtime pack has a published location yet (docs/stems.md).
+    assert!(sources.analysis_models.is_empty(), "analysis models have no default location until release publishes them");
+    assert!(sources.runtime_packs.is_empty(), "runtime packs have no default location until release publishes them");
+    let built_in = ["htdemucs", "roformer"];
+    assert!(sources.models.keys().all(|id| built_in.contains(&id.as_str())), "a default weights location must belong to a model pinned here");
 }

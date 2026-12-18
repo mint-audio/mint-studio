@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "direction": "import",
+  "file": "/home/dj/Exports/rekordbox.xml",
+  "product": "rekordbox 6.8.5",
+  "started_at": "2026-12-17T10:00:00Z",
+  "finished_at": "2026-12-17T10:00:02Z",
+  "counts": {
+    "tracks": 3,
+    "tracks_created": 3,
+    "tracks_matched": 0,
+    "tracks_file_missing": 2,
+    "folders": 1,
+    "playlists": 2,
+    "playlist_entries": 4,
+    "hot_cues": 3,
+    "memory_cues": 1,
+    "loops": 1,
+    "memory_cues_deduplicated": 1,
+    "grids": 2
+  },
+  "lost": [
+    {
+      "what": "fade_marks",
+      "count": 1
+    }
+  ],
+  "warnings": [
+    {
+      "code": "file_missing",
+      "message": "File not found: /Users/dj/Music/Caf\u00e9 Lumi\u00e8re & Co.mp3",
+      "xml_track_id": "2",
+      "track": "01JF8Z3K7Q0000000000000003"
+    },
+    {
+      "code": "file_missing",
+      "message": "File not found: C:/Music/Example Artist - Night Signal.mp3",
+      "xml_track_id": "3",
+      "track": "01JF8Z3K7Q0000000000000004"
+    },
+    {
+      "code": "meter_unsupported",
+      "message": "Metro 1/4 stored as 4 beats per bar",
+      "xml_track_id": "2"
+    },
+    {
+      "code": "cue_point_conflict",
+      "message": "Load mark kept the library's cue point",
+      "xml_track_id": "1"
+    }
+  ],
+  "into_folder": "01JF8Z3K7Q0000000000000200"
+}

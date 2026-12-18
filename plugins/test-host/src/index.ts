@@ -113,7 +113,10 @@ export function startPlugin({ dir, fetch, env }: PluginOptions): RunningPlugin {
 
 export const hostInfo = { name: "Mint Studio test host", version: "0.0.0" };
 
-/** Sends `initialize` the way the host does: `folders` is always present, empty when nothing is granted. */
-export function initialize(plugin: RunningPlugin, { settings = {}, folders = [] }: { settings?: Record<string, unknown>; folders?: string[] } = {}) {
-  return plugin.call("initialize", { apiVersion: "1", settings, folders, hostInfo } as never);
+/**
+ * Sends `initialize` the way the host does: `folders` is always present, empty when nothing is granted. `apiRevision` is the
+ * host's revision; leave it out to act as a revision 0 host.
+ */
+export function initialize(plugin: RunningPlugin, { settings = {}, folders = [], apiRevision }: { settings?: Record<string, unknown>; folders?: string[]; apiRevision?: number } = {}) {
+  return plugin.call("initialize", { apiVersion: "1", ...(apiRevision === undefined ? {} : { apiRevision }), settings, folders, hostInfo } as never);
 }

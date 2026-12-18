@@ -10,6 +10,24 @@ use crate::registry::Registry;
 use crate::runtime::Packs;
 use crate::types::{BenchResult, BenchStatus, ErrorCode, FallbackFrom, ModelMeta, Provider};
 
+/// Model sessions a caller keeps loaded on devices (a queue's session pool): their VRAM counts as free for its next job,
+/// and they are dropped before a benchmark child process needs the device.
+pub trait Holding {
+    fn held_mb(&self, device: &Device) -> u64;
+    fn release(&self, device: &Device);
+}
+
+/// A caller that holds no sessions.
+pub struct HoldsNothing;
+
+impl Holding for HoldsNothing {
+    fn held_mb(&self, _: &Device) -> u64 {
+        0
+    }
+
+    fn release(&self, _: &Device) {}
+}
+
 /// What the machine offers; replaceable so the policy can be exercised without GPUs.
 pub trait Probe: Send + Sync {
     fn devices(&self, provider: Provider) -> Vec<Device>;
@@ -105,6 +123,12 @@ pub fn os_order() -> &'static [Provider] {
 impl Policy {
     /// Ordered candidates for a model; CPU is last unless `requested` names one provider only.
     pub fn plan(&self, model_id: &str, requested: Option<Provider>, cancelled: &dyn Fn() -> bool) -> Result<Plan, SplitError> {
+        self.plan_holding(model_id, requested, &HoldsNothing, cancelled)
+    }
+
+    /// [`Policy::plan`] for a caller that keeps sessions loaded: their VRAM counts as free, and they are released before a
+    /// device is benchmarked.
+    pub fn plan_holding(&self, model_id: &str, requested: Option<Provider>, holding: &dyn Holding, cancelled: &dyn Fn() -> bool) -> Result<Plan, SplitError> {
         let stages = self.registry.stages(model_id)?;
         let allowed = self.registry.providers(model_id)?;
         let order: Vec<Provider> = match requested {
@@ -120,7 +144,7 @@ impl Policy {
                 plan.skipped.push(Skip { provider, device: None, code: Some(ErrorCode::ModelIncompatible), reason: format!("{model_id} is not verified on {provider}") });
                 continue;
             }
-            match self.evaluate(provider, model_id, &stages)? {
+            match self.evaluate(provider, model_id, &stages, holding)? {
                 Ok(candidate) => plan.candidates.push(candidate),
                 Err(skips) => plan.skipped.extend(skips),
             }
@@ -133,7 +157,7 @@ impl Policy {
         Ok(plan)
     }
 
-    fn evaluate(&self, provider: Provider, model_id: &str, stages: &[&ModelMeta]) -> Result<Result<Candidate, Vec<Skip>>, SplitError> {
+    fn evaluate(&self, provider: Provider, model_id: &str, stages: &[&ModelMeta], holding: &dyn Holding) -> Result<Result<Candidate, Vec<Skip>>, SplitError> {
         let skip = |device: Option<&Device>, code, reason: String| Skip { provider, device: device.map(|d| d.name.clone()), code, reason };
         let Some(library) = self.packs.library(provider) else {
             return Ok(Err(vec![skip(None, Some(ErrorCode::ProviderLoadFailed), "no ONNX Runtime pack installed".into())]));
@@ -158,7 +182,7 @@ impl Policy {
                 continue;
             }
             let needed = stages.iter().filter_map(|m| m.min_vram_mb).max().unwrap_or(0);
-            if let Some(available) = device.vram_free_mb.or(device.vram_total_mb).filter(|_| provider.is_gpu()) {
+            if let Some(available) = device.vram_free_mb.map(|free| free + holding.held_mb(device)).or(device.vram_total_mb).filter(|_| provider.is_gpu()) {
                 if available < needed {
                     skips.push(skip(Some(device), Some(ErrorCode::OutOfMemory), format!("{available} MB VRAM available, {model_id} needs {needed} MB")));
                     continue;
@@ -169,7 +193,7 @@ impl Policy {
                 let projected_rtf = self.cpu_rtf_from_store(device, stages, &ort_version);
                 return Ok(Ok(Candidate { provider, device: device.clone(), library, ort_version, projected_rtf }));
             }
-            match self.verdict(device, stages, &library, &ort_version)? {
+            match self.verdict(device, stages, &library, &ort_version, holding)? {
                 Verdict::Usable(candidate) => return Ok(Ok(candidate)),
                 Verdict::Skipped(s) => skips.push(s),
             }
@@ -190,10 +214,14 @@ impl Policy {
     }
 
     /// Benchmarks (once) every stage on the device; CPU is measured too so a GPU slower than CPU is skipped.
-    fn verdict(&self, device: &Device, stages: &[&ModelMeta], library: &std::path::Path, ort_version: &str) -> Result<Verdict, SplitError> {
+    fn verdict(&self, device: &Device, stages: &[&ModelMeta], library: &std::path::Path, ort_version: &str, holding: &dyn Holding) -> Result<Verdict, SplitError> {
         let provider = device.provider;
         let mut rtfs = Vec::new();
         for meta in stages {
+            if self.stored(device, meta, ort_version).is_none() {
+                // The benchmark child needs the device's memory to itself.
+                holding.release(device);
+            }
             let result = self.benchmark(device, meta, library, ort_version, false)?;
             if result.status != BenchStatus::Ok {
                 let code = result.error_code;

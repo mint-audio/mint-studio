@@ -1,0 +1,13 @@
+/* Theme */
+.theme-list { display: grid; gap: var(--studio-space-2); margin: 0; padding: 0; border: 0; }
+.theme-list legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.theme-row { display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-3); padding: var(--studio-space-2) var(--studio-space-3); background: var(--studio-bg); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-control); }
+.theme-choice { display: flex; align-items: center; gap: var(--studio-space-3); cursor: pointer; }
+.theme-name { font-weight: 600; }
+.swatches { display: inline-flex; border-radius: var(--studio-radius-pill); overflow: hidden; border: 1px solid var(--studio-line); }
+.swatch { width: 1rem; height: 1.25rem; }
+.theme-warnings, .theme-notes { margin-top: var(--studio-space-3); color: var(--studio-muted); font-size: var(--studio-text-sm); }
+.theme-warnings { color: var(--studio-danger); }
+.theme-import { margin-top: var(--studio-space-4); }
+
+.themes { user-select: text; padding: var(--studio-space-4); }

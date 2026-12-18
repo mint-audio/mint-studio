@@ -1,0 +1,6 @@
+{
+  "schema_version": 1, "analysis_version": 1, "track_hash": "abababababababababababababababababababababababababababababababab", "decode_sample_rate": 44100, "duration_seconds": 3.2,
+  "analysed_at": "2026-12-17T10:00:00Z", "bpm": null, "grid": null, "key": null, "energy": 0.1, "sections": [],
+  "loudness": { "integrated_lufs": null, "true_peak_db": -200, "target_lufs": -10, "gain_db": null },
+  "models": { "beats": null, "key": null }
+}

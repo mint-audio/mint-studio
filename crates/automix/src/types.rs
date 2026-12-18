@@ -1,5 +1,6 @@
-//! The automix data model: serde types that serialise to `schemas/automix-request.schema.json` and
-//! `schemas/automix-arrangement.schema.json`. Field order is the schema's, so serialisation is canonical.
+//! The automix data model: serde types that serialise to `schemas/automix-request.schema.json`,
+//! `schemas/automix-arrangement.schema.json`, `schemas/automix-suggest-request.schema.json` and
+//! `schemas/automix-suggestions.schema.json`. Field order is the schema's, so serialisation is canonical.
 use serde::de::{self, Deserializer};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,7 @@ pub struct Stems {
 pub enum SectionKind {
     Intro,
     Verse,
+    Build,
     Chorus,
     Drop,
     Break,
@@ -121,7 +123,9 @@ pub struct Section {
     pub kind: SectionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<f64>,
-    pub has_voice: bool,
+    /// Absent when the analysis had no voice stem: the stretch counts as partly sung.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_voice: Option<bool>,
 }
 
 /// One analysed track, as the Rust core builds it from a source plugin, the analysis and the stem cache.
@@ -154,6 +158,28 @@ pub struct Request {
     pub tracks: Vec<Track>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Arrangement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
+}
+
+/// `request.preview`: plan only the change from `from` into `to` (docs/automix.md, Transition preview).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    pub from: TrackRef,
+    pub to: TrackRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TransitionKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_beat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_beat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shift_semitones: Option<i8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_bpm: Option<f64>,
+    pub lead_bars: u8,
+    pub tail_bars: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -390,10 +416,213 @@ pub struct Arrangement {
     pub scenes: Vec<Scene>,
     pub excluded: Vec<TrackRef>,
     pub diagnostics: Vec<Diagnostic>,
+    /// True only on a transition preview; serialised as `preview: true` then and left out otherwise.
+    #[serde(default, skip_serializing_if = "is_false", deserialize_with = "only_true")]
+    pub preview: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The schema's `preview: const true`: the field is absent or true, never false.
+fn only_true<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(de::Error::custom("preview is present only as true"))
+    }
 }
 
 impl Arrangement {
     pub fn has_errors(&self) -> bool {
         self.diagnostics.iter().any(|d| d.severity == Severity::Error)
     }
+}
+
+/// What `suggest` reads of one track: a request track without its beat times.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Facts {
+    pub track: TrackRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    pub track_hash: String,
+    pub duration_seconds: f64,
+    pub bpm: f64,
+    pub downbeat_index: u32,
+    pub beats_per_bar: u8,
+    pub key: Option<Key>,
+    pub energy: f64,
+    pub stems: Stems,
+    pub sections: Vec<Section>,
+}
+
+impl Facts {
+    /// The facts of a request track: everything but its beat times.
+    pub fn of(track: &Track) -> Facts {
+        Facts {
+            track: track.track.clone(),
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            track_hash: track.track_hash.clone(),
+            duration_seconds: track.duration_seconds,
+            bpm: track.bpm,
+            downbeat_index: track.downbeat_index,
+            beats_per_bar: track.beats_per_bar,
+            key: track.key,
+            energy: track.energy,
+            stems: track.stems.clone(),
+            sections: track.sections.clone(),
+        }
+    }
+}
+
+/// One of the tracks just played; the last of `current` is the outgoing track.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Current {
+    pub facts: Facts,
+    pub shift_semitones: i8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beat: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Any,
+    Keep,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuggestOptions {
+    pub limit: u16,
+    pub direction: Direction,
+    pub bold: Bold,
+    pub max_shift_semitones: u8,
+    pub require_stems: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_bpm: Option<f64>,
+}
+
+/// The whole input of `suggest`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuggestRequest {
+    pub schema_version: SchemaVersion,
+    pub current: Vec<Current>,
+    pub candidates: Vec<Facts>,
+    pub options: SuggestOptions,
+}
+
+/// Each part of a score is a gap: 0 fits perfectly, 1 not at all.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreParts {
+    pub tempo: f64,
+    pub key: f64,
+    pub energy: f64,
+    pub vocal: f64,
+    pub artist: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TempoFit {
+    pub own_bpm: f64,
+    pub change_percent: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Relation {
+    Same,
+    Relative,
+    Adjacent,
+    Diagonal,
+    EnergyBoost,
+    Far,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyFit {
+    pub relation: Relation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_camelot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_camelot: Option<String>,
+    #[serde(rename = "move", default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<i8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnergyFit {
+    pub delta: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VocalFit {
+    pub outgoing_sung: f64,
+    pub incoming_sung: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransitionAdvice {
+    pub kind: TransitionKind,
+    pub bars: u8,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Suggestion {
+    pub rank: u32,
+    pub track: TrackRef,
+    pub track_hash: String,
+    pub score: f64,
+    pub parts: ScoreParts,
+    pub counting: Counting,
+    pub shift_semitones: i8,
+    pub tempo: TempoFit,
+    pub key: KeyFit,
+    pub energy: EnergyFit,
+    pub vocal: VocalFit,
+    pub transition: TransitionAdvice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipCode {
+    Current,
+    Duplicate,
+    StemsMissing,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Skipped {
+    pub track: TrackRef,
+    pub code: SkipCode,
+}
+
+/// The output of `suggest`: the best follow-ups first, and the candidates left out in input order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Suggestions {
+    pub schema_version: SchemaVersion,
+    pub from: TrackRef,
+    pub master_bpm: f64,
+    pub suggestions: Vec<Suggestion>,
+    pub skipped: Vec<Skipped>,
 }

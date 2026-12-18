@@ -1,0 +1,13 @@
+{
+  "track": "01JF8Z3K7Q0000000000000001",
+  "beats_per_bar": 4,
+  "markers": [
+    {
+      "position_ms": 0,
+      "bpm": 120,
+      "beat_in_bar": 1
+    }
+  ],
+  "origin": "user",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

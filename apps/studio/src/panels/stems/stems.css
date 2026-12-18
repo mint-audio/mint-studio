@@ -1,0 +1,6 @@
+/* Stem rack */
+.rack-title { color: var(--studio-muted); }
+.rack-deck + .rack-deck { margin-top: var(--studio-space-6); }
+.stem-rows { display: grid; gap: var(--studio-space-2); margin: 0; padding: 0; list-style: none; }
+.stem-row { display: grid; grid-template-columns: 5rem minmax(6rem, 1fr) 6rem auto auto auto; align-items: center; gap: var(--studio-space-3); padding: var(--studio-space-2) var(--studio-space-3); background: var(--studio-bg); border-left: 4px solid var(--studio-line); border-radius: var(--studio-radius-control); }
+.stem-name { font-weight: 600; }

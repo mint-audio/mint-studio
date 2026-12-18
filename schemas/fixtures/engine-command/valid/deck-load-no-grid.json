@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 11, "client": "ui", "cmd": "deck.load", "deck": 2, "track": { "plugin_id": "org.mint.source.local", "track_id": "ambient-intro" }, "stems": { "track_hash": "0000000000000000000000000000000000000000000000000000000000000000", "model_id": "htdemucs" }, "hot_cues": [{ "index": 1, "position": { "ms": 4000 } }] }

@@ -1,38 +1,25 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
-import { realpathSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PluginError } from "@mint-studio/plugin-sdk";
 import type { Track, TreeNode } from "@mint-studio/plugin-sdk";
-import { initialize, readManifest, startPlugin } from "@mint-studio/plugin-test-host";
+import { readManifest } from "@mint-studio/plugin-test-host";
 import type { RunningPlugin } from "@mint-studio/plugin-test-host";
-import { scratchDir, wav } from "./fixture.ts";
+import { changesOf, failure, launcher, scratchDir, waitFor, wav } from "./fixture.ts";
 import type { Scratch } from "./fixture.ts";
 
 const pluginDir = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const scratch: Scratch = scratchDir();
-const running: RunningPlugin[] = [];
-const start = async (folders: string[]) => {
-  const plugin = startPlugin({ dir: pluginDir });
-  running.push(plugin);
-  const { capabilities } = await initialize(plugin, { folders });
-  return { plugin, capabilities };
-};
-const failure = async (promise: Promise<unknown>) => {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof PluginError, String(error));
-    return error.code;
-  }
-  assert.fail("expected an error");
-};
+const plugins = launcher();
+const start = (folders: string[], readable = folders.length) => plugins.start(folders, { readable });
+const changes = (plugin: RunningPlugin) => changesOf(plugin).length;
+const core = ({ title, artist, album, durationSec }: Track) => ({ title, artist, ...(album ? { album } : {}), ...(durationSec ? { durationSec } : {}) });
 const tracksIn = (nodes: TreeNode[]) => nodes.filter((n) => n.kind === "track").map((n) => n.track as Track);
 
 after(() => {
-  for (const plugin of running) plugin.kill();
+  plugins.stopAll();
   scratch.remove();
 });
 
@@ -78,8 +65,8 @@ describe("local files plugin", () => {
     const album = (await plugin.call("library.list", { node: artist.id, limit: 50 })).nodes[0] as TreeNode;
     const albumTracks = tracksIn((await plugin.call("library.list", { node: album.id, limit: 50 })).nodes);
     assert.equal(albumTracks.length, 2);
-    assert.deepEqual({ ...albumTracks[0], id: "" }, { id: "", title: "Alpha Tone", artist: "Artist One", album: "First Album", durationSec: 1 });
-    assert.deepEqual({ ...albumTracks[1], id: "" }, { id: "", title: "02 beta", artist: "Unknown artist" });
+    assert.deepEqual(core(albumTracks[0] as Track), { title: "Alpha Tone", artist: "Artist One", album: "First Album", durationSec: 1 });
+    assert.deepEqual(core(albumTracks[1] as Track), { title: "02 beta", artist: "Unknown artist" });
 
     const singles = tracksIn((await plugin.call("library.list", { node: (top.nodes[1] as TreeNode).id, limit: 50 })).nodes);
     assert.deepEqual(singles.map((t) => t.title), ["Two", "Ten", "Gamma"], "natural order; files without tags use their name");
@@ -101,7 +88,7 @@ describe("local files plugin", () => {
     assert.equal(await failure(plugin.call("library.list", { node: rootId, cursor: "abc", limit: 5 })), "invalid_params");
   });
 
-  test("searches paths and tags, rescans on every search, and an empty result is not an error", async () => {
+  test("searches the index by path and tags, follows the disk through the watcher, and an empty result is not an error", async () => {
     const { plugin } = await start([music]);
     const titles = async (query: string) => (await plugin.call("library.search", { query, limit: 50 })).tracks.map((t) => t.title).sort();
     assert.deepEqual(await titles("alpha"), ["Alpha Tone"]);
@@ -112,8 +99,12 @@ describe("local files plugin", () => {
     assert.deepEqual(await titles("hidden"), [], "hidden files are skipped");
     assert.deepEqual(await titles("secret"), [], "files outside the granted folder are never found");
 
-    scratch.write("music/Singles/Delta Late.wav", wav({ title: "Delta Late" }));
-    assert.deepEqual(await titles("delta"), ["Delta Late"], "a file added after start shows up without a watcher");
+    const seen = changes(plugin);
+    const late = scratch.write("music/Singles/Delta Late.wav", wav({ title: "Delta Late" }));
+    await waitFor("library.changed", () => changes(plugin) > seen);
+    assert.deepEqual(await titles("delta"), ["Delta Late"], "a file added after start shows up once the watcher reports it");
+    const [delta] = (await plugin.call("library.search", { query: "delta", limit: 5 })).tracks as [Track];
+    assert.deepEqual(changesOf(plugin).at(-1), { added: [delta.id] });
 
     const first = await plugin.call("library.search", { query: "wav", limit: 2 });
     assert.equal(first.tracks.length, 2);
@@ -121,6 +112,12 @@ describe("local files plugin", () => {
     const second = await plugin.call("library.search", { query: "wav", limit: 50, cursor: first.next as string });
     assert.equal(first.tracks.length + second.tracks.length, 5);
     assert.equal(second.next, undefined);
+
+    const before = changes(plugin);
+    rmSync(late);
+    await waitFor("library.changed", () => changes(plugin) > before);
+    assert.deepEqual(await titles("delta"), [], "a deleted file leaves the index");
+    assert.deepEqual(changesOf(plugin).at(-1), { removed: [delta.id] });
   });
 
   test("track.get returns the same track browse showed, and track.resolve returns its file", async () => {
@@ -161,7 +158,7 @@ describe("local files plugin", () => {
     assert.equal(await failure(none.call("library.list", { limit: 5 })), "unauthenticated");
     assert.equal(await failure(none.call("library.search", { query: "x", limit: 5 })), "unauthenticated");
 
-    const gone = (await start([`${scratch.dir}/missing`])).plugin;
+    const gone = (await start([`${scratch.dir}/missing`], 0)).plugin;
     assert.equal(await failure(gone.call("library.list", { limit: 5 })), "unavailable");
     assert.deepEqual(gone.notifications.at(-1)?.method, "status");
     assert.equal((gone.notifications.at(-1)?.params as { state: string }).state, "degraded");

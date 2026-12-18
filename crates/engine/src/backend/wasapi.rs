@@ -2,7 +2,7 @@
 // feeding the engine's mixer instead of a sine.
 //! WASAPI output on Windows: exclusive mode by default, shared mode (IAudioClient3 low-latency period) as the fallback.
 use super::{BackendError, Device, OutputBackend, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
-use crate::protocol::{ErrorCode, Host, Mode, SampleFormat};
+use crate::protocol::{ErrorCode, Host, Mode, OutputMode, SampleFormat};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ pub struct Wasapi;
 struct WasapiStream {
     info: StreamInfo,
     stop: Arc<AtomicBool>,
+    lost: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -36,24 +37,29 @@ impl Stream for WasapiStream {
     fn info(&self) -> &StreamInfo {
         &self.info
     }
+
+    fn lost(&self) -> bool {
+        self.lost.load(Relaxed)
+    }
 }
 
 impl OutputBackend for Wasapi {
     fn open(&self, request: &StreamRequest, device: Option<&str>, render: RenderFactory) -> Result<Box<dyn Stream>, BackendError> {
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let lost = Arc::new(AtomicBool::new(false));
         let thread = {
-            let (request, stop, device) = (request.clone(), stop.clone(), device.map(str::to_owned));
+            let (request, stop, lost, device) = (request.clone(), stop.clone(), lost.clone(), device.map(str::to_owned));
             std::thread::Builder::new()
                 .name("wasapi-output".into())
                 .spawn(move || {
                     // SAFETY: the thread owns every COM object it makes and drops them before it ends.
-                    unsafe { run(&request, device.as_deref(), render, &stop, tx) }
+                    unsafe { run(&request, device.as_deref(), render, &stop, &lost, tx) }
                 })
                 .map_err(|e| BackendError::new(ErrorCode::Internal, e.to_string()))?
         };
         match rx.recv() {
-            Ok(Ok(info)) => Ok(Box::new(WasapiStream { info, stop, thread: Some(thread) })),
+            Ok(Ok(info)) => Ok(Box::new(WasapiStream { info, stop, lost, thread: Some(thread) })),
             Ok(Err(e)) => {
                 thread.join().ok();
                 Err(e)
@@ -64,6 +70,10 @@ impl OutputBackend for Wasapi {
 
     fn devices(&self) -> Vec<Device> {
         list_devices()
+    }
+
+    fn host(&self) -> Option<Host> {
+        Some(Host::Wasapi)
     }
 }
 
@@ -181,7 +191,7 @@ unsafe fn open_shared(device: &IMMDevice, request: &StreamRequest) -> Result<Ope
     Ok(Opened { client, rate, sample, channels, exclusive: false, period, buffer })
 }
 
-unsafe fn run(request: &StreamRequest, wanted: Option<&str>, render_factory: RenderFactory, stop: &AtomicBool, ready: std::sync::mpsc::Sender<Result<StreamInfo, BackendError>>) {
+unsafe fn run(request: &StreamRequest, wanted: Option<&str>, render_factory: RenderFactory, stop: &AtomicBool, lost: &AtomicBool, ready: std::sync::mpsc::Sender<Result<StreamInfo, BackendError>>) {
     let failed = |code: ErrorCode, message: String| {
         ready.send(Err(BackendError::new(code, message))).ok();
     };
@@ -226,7 +236,8 @@ unsafe fn run(request: &StreamRequest, wanted: Option<&str>, render_factory: Ren
     let latency_ms = client.GetStreamLatency().map(|l| l as f64 / 10_000.0).unwrap_or(0.0).max(opened.buffer as f64 * 1000.0 / opened.rate as f64);
     let info = StreamInfo {
         host: Some(Host::Wasapi),
-        mode: if opened.exclusive { Mode::Exclusive } else { Mode::Shared },
+        mode: if opened.exclusive { OutputMode::Exclusive } else { OutputMode::Shared },
+        realtime: true,
         device_id,
         name: friendly_name(&device).unwrap_or_else(|| "Render endpoint".into()),
         sample_rate: opened.rate,
@@ -255,7 +266,9 @@ unsafe fn run(request: &StreamRequest, wanted: Option<&str>, render_factory: Ren
             continue;
         }
         let frames = if opened.exclusive { opened.buffer } else { opened.buffer - client.GetCurrentPadding().unwrap_or(0) };
+        // A device that went away fails its buffer calls; the engine moves to another device or the null backend.
         if frames > 0 && write(&render, &mut render_fn, &mut scratch, frames, &opened).is_err() {
+            lost.store(true, Relaxed);
             break;
         }
     }

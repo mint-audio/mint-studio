@@ -14,7 +14,7 @@
       { "title": "Mint Studio", "width": 1440, "height": 900, "minWidth": 960, "minHeight": 600 }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: mint-artwork: http://mint-artwork.localhost; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

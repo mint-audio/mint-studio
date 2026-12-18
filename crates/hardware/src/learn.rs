@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::catalog::Catalog;
 use crate::mapping::{EncoderMode, LoadError, Mapping};
 use crate::message::{InMsg, Msg};
+use crate::state::PathRef;
 
 /// Capture waits this long after the first message, then takes the control that moved most.
 pub const CAPTURE_WINDOW: Duration = Duration::from_millis(150);
@@ -215,22 +216,57 @@ pub enum AddOutcome {
     Conflict { pointer: String },
 }
 
-/// Adds `entry` to `inputs` (or the layer `layer`) unless its `on` overlaps an existing binding.
+/// Adds `entry` to `inputs` (or the layer `layer`) unless its `on` overlaps an existing binding that is
+/// not a `when` variant of it (same deck, disjoint pad modes). An entry that needs format 1.1 (a
+/// command, `when`, `velocity`, `releaseValue`, or a `deck.focused.*`, grid view or `mapping.*` path)
+/// sets the copy's `schema` to 1.1.
 pub fn add_input(doc: &mut Value, layer: Option<&str>, entry: Value) -> Result<AddOutcome, String> {
+    let v1_1 = needs_1_1(&entry);
     let (set_ptr, set) = binding_set(doc, layer)?;
     let on = InMsg::parse(entry["on"].as_str().ok_or("entry has no on")?)?;
     for (i, existing) in set.iter().enumerate() {
-        if existing["on"].as_str().and_then(|t| InMsg::parse(t).ok()).is_some_and(|e| e.overlaps(&on)) {
+        let overlaps = existing["on"].as_str().and_then(|t| InMsg::parse(t).ok()).is_some_and(|e| e.overlaps(&on));
+        if overlaps && !when_variants(&existing["when"], &entry["when"]) {
             return Ok(AddOutcome::Conflict { pointer: format!("{set_ptr}/{i}") });
         }
     }
     set.push(entry);
+    if v1_1 {
+        doc["schema"] = json!(1.1);
+    }
     Ok(AddOutcome::Added)
 }
 
-/// Replaces the binding at `pointer` (as reported by [`AddOutcome::Conflict`]).
+fn needs_1_1(entry: &Value) -> bool {
+    let keys = ["command", "params", "delta", "releaseValue", "when", "velocity"];
+    let path_1_1 = |p: &Value| p.as_str().is_some_and(|p| PathRef::parse(p).needs_1_1());
+    keys.iter().any(|k| entry.get(k).is_some()) || path_1_1(&entry["control"]) || path_1_1(&entry["longPress"]["control"])
+}
+
+/// Two `when` objects on one deck selector with disjoint pad modes.
+fn when_variants(a: &Value, b: &Value) -> bool {
+    let modes = |w: &Value| -> Option<Vec<String>> {
+        match &w["padMode"] {
+            Value::String(m) => Some(vec![m.clone()]),
+            Value::Array(ms) => Some(ms.iter().filter_map(|m| m.as_str().map(String::from)).collect()),
+            _ => None,
+        }
+    };
+    let deck = |w: &Value| w.get("deck").cloned().unwrap_or(json!("focused"));
+    match (modes(a), modes(b)) {
+        (Some(ma), Some(mb)) => deck(a) == deck(b) && !ma.iter().any(|m| mb.contains(m)),
+        _ => false,
+    }
+}
+
+/// Replaces the binding at `pointer` (as reported by [`AddOutcome::Conflict`]). Like [`add_input`], an
+/// entry that needs format 1.1 sets the copy's `schema` to 1.1.
 pub fn replace_input(doc: &mut Value, pointer: &str, entry: Value) -> Result<(), String> {
+    let v1_1 = needs_1_1(&entry);
     *doc.pointer_mut(pointer).ok_or_else(|| format!("{pointer} does not exist"))? = entry;
+    if v1_1 {
+        doc["schema"] = json!(1.1);
+    }
     Ok(())
 }
 

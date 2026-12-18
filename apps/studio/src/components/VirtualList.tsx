@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import "./VirtualList.css";
 
 export interface VirtualListProps<T> {
   readonly items: readonly T[];

@@ -1,0 +1,16 @@
+{
+  "categories": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000100",
+      "name": "Genre",
+      "position": 0,
+      "tags": [
+        {
+          "uid": "01JF8Z3K7Q0000000000000101",
+          "name": "Deep",
+          "position": 0
+        }
+      ]
+    }
+  ]
+}

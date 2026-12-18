@@ -1,6 +1,6 @@
 //! The engine end to end on the offline backend: a generated stems cache entry, real worker threads, the real callback.
 use mint_studio_engine::backend::{Offline, StreamRequest};
-use mint_studio_engine::protocol::{ErrorCode, Event, EventBody, RecordState};
+use mint_studio_engine::protocol::{ErrorCode, Event, EventBody, LoopState, RecordState};
 use mint_studio_engine::{Engine, EngineConfig};
 use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -161,7 +161,7 @@ fn seek_moves_the_playhead_and_bumps_the_epoch() {
     let state = until(&mut engine, |e| matches!(e, EventBody::DeckState { epoch: 2, playing: true, position_frame, .. } if *position_frame > 46_000));
     let EventBody::DeckState { position_frame, beat, .. } = state.body else { unreachable!() };
     assert!((44_100..44_100 + 20_000).contains(&position_frame), "{position_frame}");
-    assert!(beat.get() >= 2.0, "{beat:?}");
+    assert!(beat.unwrap().get() >= 2.0, "{beat:?}");
 }
 
 #[test]
@@ -223,12 +223,14 @@ fn a_damaged_meta_is_invalid() {
 fn commands_the_engine_cannot_do_yet_say_so() {
     let cache = scratch("unsupported");
     let mut engine = engine(&cache, RATE);
-    engine.handle_text(&command(9, r#""cmd":"deck.beatgrid.tap","deck":1"#));
     engine.handle_text(&command(10, r#""cmd":"deck.play","deck":2"#));
     engine.handle_text("not json");
+    engine.handle_text(&command(11, r#""cmd":"deck.scratch","deck":1,"on":true"#));
+    engine.handle_text(&command(14, r#""cmd":"deck.edit.set","deck":1,"regions":null"#));
     let events = engine.poll();
     let errors: Vec<_> = events.iter().filter_map(|e| if let EventBody::Error { code, seq, .. } = &e.body { Some((*code, *seq)) } else { None }).collect();
-    assert_eq!(errors, [(ErrorCode::UnsupportedCommand, Some(9)), (ErrorCode::DeckEmpty, Some(10)), (ErrorCode::BadMessage, None)]);
+    let unsupported = |seq| (ErrorCode::UnsupportedCommand, Some(seq));
+    assert_eq!(errors, [(ErrorCode::DeckEmpty, Some(10)), (ErrorCode::BadMessage, None), unsupported(11), unsupported(14)]);
 }
 
 /// Both decks load the same stems; the grids differ so that sync has something to do.
@@ -243,7 +245,7 @@ fn states(engine: &mut Engine) -> Vec<(u8, bool, u64, f64, f64, f64)> {
     let mut last = std::collections::BTreeMap::new();
     for event in engine.poll() {
         if let EventBody::DeckState { deck, playing, position_frame, beat, tempo_ratio, bpm, .. } = event.body {
-            last.insert(deck.get(), (deck.get(), playing, position_frame, beat.get(), tempo_ratio.get(), bpm.get()));
+            last.insert(deck.get(), (deck.get(), playing, position_frame, beat.unwrap().get(), tempo_ratio.get(), bpm.unwrap().get()));
         }
     }
     last.into_values().collect()
@@ -285,10 +287,24 @@ fn the_control_catalog_matches_the_shipped_catalog() {
     }
     let cache = scratch("catalog");
     let mut engine = engine(&cache, RATE);
-    let patterns: Vec<String> = ["deck", "mixer", "record"].iter().flat_map(|root| (1..=5).map(move |n| format!("\"{root}{}\"", ".*".repeat(n)))).collect();
+    engine.handle_text(&command(1, r#""cmd":"hello","protocol":{"major":1,"minor":2}"#));
+    let features: Vec<String> = engine.poll().into_iter().find_map(|e| if let EventBody::Hello { features: Some(features), .. } = e.body { Some(features.iter().map(|f| serde_json::to_value(f).unwrap().as_str().unwrap().to_owned()).collect()) } else { None }).expect("hello lists features");
+    let patterns: Vec<String> = ["deck", "mixer", "record", "clock", "clip", "row", "column", "grid", "fx"].iter().flat_map(|root| (1..=5).map(move |n| format!("\"{root}{}\"", ".*".repeat(n)))).collect();
     engine.handle_text(&command(1, &format!(r#""cmd":"state.subscribe","id":"all","paths":[{}],"rate_hz":10"#, patterns.join(","))));
     let events = engine.poll();
     let snapshot: std::collections::HashSet<String> = events.into_iter().flat_map(|e| if let EventBody::ControlChanged { snapshot: true, changes, .. } = e.body { changes.into_iter().map(|c| c.path.as_str().to_owned()).collect() } else { Vec::new() }).collect();
+    let served = |control: &serde_json::Value| feature_of(control["path"].as_str().unwrap()).is_none_or(|feature| features.iter().any(|f| f == feature));
+    let all: Vec<_> = all.into_iter().filter(|(path, control)| {
+        if served(control) {
+            return true;
+        }
+        // The controls of a feature the engine does not serve are not read and answer as their commands do.
+        assert!(!snapshot.contains(path), "{path} is not served but read");
+        engine.handle_text(&command(2, &format!(r#""cmd":"control.set","path":"{path}","value":true"#)));
+        assert_eq!(error_of(&engine.poll()).0, ErrorCode::UnsupportedCommand, "{path}");
+        false
+    }).collect();
+    assert!(all.len() > 100, "most of the catalog is served");
     for (path, control) in &all {
         let readable = control["access"] != "wo";
         assert_eq!(snapshot.contains(path), readable, "{path} readable={readable}");
@@ -310,6 +326,27 @@ fn the_control_catalog_matches_the_shipped_catalog() {
     assert_eq!(snapshot.len(), all.iter().filter(|(_, c)| c["access"] != "wo").count());
     engine.handle_text(&command(3, r#""cmd":"control.set","path":"deck.9.play","value":true"#));
     assert_eq!(error_of(&engine.poll()).0, ErrorCode::UnknownControl);
+}
+
+/// The 1.2 feature a catalog control belongs to (docs/engine-protocol.md, Versioning and Addressable controls).
+fn feature_of(template: &str) -> Option<&'static str> {
+    let root = template.split('.').next().unwrap();
+    match root {
+        "clock" => return Some("clock"),
+        "clip" | "row" | "column" | "grid" => return Some("pad_grid"),
+        "fx" => return Some("fx_master"),
+        _ => {}
+    }
+    match template.strip_prefix("deck.{deck}.").unwrap_or("") {
+        "beatjump" | "quantize" => Some("quantized_seek"),
+        "slip" => Some("slip"),
+        "reverse" | "censor" => Some("reverse"),
+        "trim" => Some("trim"),
+        "loop.saved.{saved}.recall" | "loop.saved.{saved}.present" => Some("saved_loops"),
+        "fx.{slot}.release" => Some("fx_release"),
+        "master" => Some("clock"),
+        _ => None,
+    }
 }
 
 #[test]
@@ -461,7 +498,7 @@ impl mint_studio_engine::Effect for Halve {
 #[test]
 fn a_registered_effect_unit_runs_in_a_slot() {
     let mut engine = two_decks("plugin-fx");
-    engine.register_effect("test.halve", |_| Box::new(Halve));
+    engine.register_effect(serde_json::from_str(r#"{"id":"test.halve","name":"Halve","release":false,"params":[]}"#).unwrap(), |_| Box::new(Halve));
     engine.handle_text(&command(2, r#""cmd":"deck.fx.unit","deck":1,"slot":2,"unit":"test.halve""#));
     engine.handle_text(&command(3, r#""cmd":"deck.fx.mix","deck":1,"slot":2,"mix":1"#));
     engine.handle_text(&command(4, r#""cmd":"deck.play","deck":1"#));
@@ -533,14 +570,18 @@ fn an_export_renders_the_script_like_a_live_run() {
 
 #[test]
 fn a_ramp_in_beats_is_as_long_as_its_target_tempo_makes_it() {
-    // 8 beats at 120 bpm x 1.25 are 8 * 60 * 44100 / 150 = 141120 frames; at the old tempo they would be 176400.
+    // 4 beats at 120 bpm x 0.75 are 4 * 60 * 44100 / 90 = 117600 frames; at the old tempo they would be 88200. The ramp
+    // slows the deck, so it stays inside the three-second track.
     let mut engine = two_decks("ramp-beats");
     engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
     run(&mut engine, 6400);
-    engine.handle_text(&command(3, r#""cmd":"deck.tempo","deck":1,"ratio":1.25,"ramp":{"beats":8}"#));
-    run(&mut engine, 141_120 + 256);
+    engine.handle_text(&command(3, r#""cmd":"deck.tempo","deck":1,"ratio":0.75,"ramp":{"beats":4}"#));
+    run(&mut engine, 88_320);
     let (_, _, _, ratio, _) = state(&mut engine, 1);
-    assert_eq!(ratio, 1.25, "the ramp is still running after the length of its target tempo");
+    assert!(ratio > 0.76, "the ramp ended at the length of the old tempo ({ratio})");
+    run(&mut engine, 117_760 - 88_320);
+    let (_, _, _, ratio, _) = state(&mut engine, 1);
+    assert_eq!(ratio, 0.75, "the ramp is still running after the length of its target tempo");
 }
 
 fn cancelled(events: &[Event]) -> Vec<u64> {
@@ -662,4 +703,285 @@ fn an_export_plays_a_compiled_automix_script() {
     assert!(level(before, 440.0, RATE) < 0.002 && level(before, 220.0, RATE) > 0.05, "the drums are not held at 0 before frame 22050");
     assert!(level(after, 440.0, RATE) > 0.05, "the drums do not come in at frame 22050");
     assert!(ended.iter().all(|s| *s == 0.0), "sound after the pause and eject");
+}
+
+/// The newest `deck.state` of deck 1 and the frame it was sent at, after rendering has published the position.
+fn deck_one(engine: &mut Engine) -> (u64, EventBody) {
+    std::thread::sleep(Duration::from_millis(120));
+    engine.poll().into_iter().filter(|e| matches!(e.body, EventBody::DeckState { deck, .. } if deck.get() == 1)).map(|e| (e.frame, e.body)).last().expect("a state event")
+}
+
+fn position_of(state: &EventBody) -> u64 {
+    match state {
+        EventBody::DeckState { position_frame, .. } => *position_frame,
+        _ => unreachable!(),
+    }
+}
+
+/// Loads deck 1 with the generated stems; `rest` holds the load's other fields.
+fn load_with(engine: &mut Engine, seq: u64, rest: &str) -> Vec<Event> {
+    engine.handle_text(&command(seq, &format!(r#""cmd":"deck.load","deck":1,"track":{{"plugin_id":"p","track_id":"t"}},"stems":{{"track_hash":"{HASH}","model_id":"demo"}}{rest}"#)));
+    engine.poll()
+}
+
+const GRID: &str = r#","beat_grid":{"beats":[0,0.5,1,1.5,2,2.5,3],"bpm":120,"downbeat_index":0}"#;
+
+fn grid_changed(events: &[Event]) -> (bool, Option<bool>, Option<mint_studio_engine::protocol::FullBeatGrid>) {
+    events.iter().find_map(|e| if let EventBody::DeckBeatgridChanged { renumbered, beat_grid, .. } = &e.body { Some((true, *renumbered, beat_grid.clone())) } else { None }).unwrap_or((false, None, None))
+}
+
+#[test]
+fn a_deck_without_a_grid_plays_and_refuses_beats_until_it_gets_one() {
+    let cache = scratch("gridless");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    let events = load_with(&mut engine, 1, r#","start":{"ms":1000}"#);
+    assert!(events.iter().any(|e| matches!(e.body, EventBody::DeckLoaded { bpm: None, beats_per_bar: None, model_id: Some(_), .. })));
+    assert!(events.iter().any(|e| matches!(&e.body, EventBody::DeckCuesChanged { cue_point, .. } if cue_point.beat.is_none())));
+    for (seq, refused) in [
+        (2, r#""cmd":"deck.seek","deck":1,"to":{"beat":1}"#),
+        (3, r#""cmd":"deck.quantize","deck":1,"on":true"#),
+        (4, r#""cmd":"deck.loop.set","deck":1,"beats":4"#),
+        (5, r#""cmd":"deck.tempo","deck":1,"bpm":130"#),
+        (6, r#""cmd":"deck.loop.roll","deck":1,"beats":1,"on":true"#),
+        (7, r#""cmd":"deck.beatgrid.shift","deck":1,"ms":10"#),
+    ] {
+        engine.handle_text(&command(seq, refused));
+        assert_eq!(error_of(&engine.poll()), (ErrorCode::InvalidValue, Some(seq)), "{refused}");
+    }
+    let (_, state) = deck_one(&mut engine);
+    assert!(matches!(state, EventBody::DeckState { beat: None, bar: None, step: None, bpm: None, position_frame: 44_100, .. }), "{state:?}");
+    engine.handle_text(&command(8, r#""cmd":"deck.beatgrid.set_bpm","deck":1,"bpm":120"#));
+    let (changed, renumbered, grid) = grid_changed(&engine.poll());
+    let grid = grid.expect("a new grid");
+    assert!(changed && renumbered == Some(true));
+    // A beat at the playhead (1 s) that is a downbeat, and the first beat at or after 0 s.
+    assert_eq!((grid.beats[0].get(), grid.beats[2].get(), grid.downbeat_index, grid.bpm.get()), (0.0, 1.0, 2, 120.0));
+    let (_, state) = deck_one(&mut engine);
+    assert!(matches!(state, EventBody::DeckState { beat: Some(beat), bpm: Some(_), .. } if (beat.get() - 2.0).abs() < 1e-6), "{state:?}");
+    engine.handle_text(&command(9, r#""cmd":"deck.beatgrid.reset","deck":1"#));
+    let (changed, _, grid) = grid_changed(&engine.poll());
+    assert!(changed && grid.is_none());
+    engine.handle_text(&command(10, r#""cmd":"deck.beatgrid.reset","deck":1"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::InvalidValue, Some(10)));
+}
+
+#[test]
+fn a_mix_plays_as_one_part_until_the_stems_are_split() {
+    let cache = scratch("mix");
+    let path = cache.join("mix.wav");
+    // A mono file at half the engine's rate: it is resampled and played on both sides.
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE / 2, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    for i in 0..RATE / 2 {
+        writer.write_sample(0.3 * (TAU * 440.0 * i as f32 / (RATE / 2) as f32).sin()).unwrap();
+    }
+    writer.finalize().unwrap();
+    std::fs::write(cache.join("broken.ogg"), b"this is not a vorbis stream").unwrap();
+    let mut engine = engine(&cache, RATE);
+    let mix = |seq: u64, file: &Path| command(seq, &format!(r#""cmd":"deck.load","deck":1,"track":{{"plugin_id":"p","track_id":"t"}},"mix":{{"path":{:?},"track_hash":"{HASH}"}}"#, file.to_str().unwrap()));
+    engine.handle_text(&mix(1, &cache.join("broken.ogg")));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::FormatUnsupported, Some(1)));
+    engine.handle_text(&mix(2, &cache.join("missing.wav")));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::IoError, Some(2)));
+    engine.handle_text(&mix(3, &path));
+    let events = engine.poll();
+    let loaded = events.iter().find_map(|e| if let EventBody::DeckLoaded { model_id, duration_frames, .. } = &e.body { Some((model_id.clone(), duration_frames.get())) } else { None }).expect("deck.loaded");
+    assert_eq!(loaded.0, None);
+    assert!(loaded.1.abs_diff(RATE as u64) < 64, "{} frames", loaded.1);
+    engine.handle_text(&command(4, r#""cmd":"deck.play","deck":1"#));
+    let sound = engine.render(RATE as usize / 2).unwrap();
+    let left = level(&sound[RATE as usize / 4..], 440.0, RATE);
+    let right: Vec<f32> = sound[RATE as usize / 4..].chunks_exact(2).flat_map(|frame| [frame[1], frame[0]]).collect();
+    assert!(left > 0.2 && (level(&right, 440.0, RATE) - left).abs() < 0.01, "left {left}");
+    engine.handle_text(&command(5, r#""cmd":"deck.stem.kill","deck":1,"stem":"drums","on":true"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::StemsNotReady, Some(5)));
+    engine.handle_text(&command(6, r#""cmd":"deck.fx.unit","deck":1,"slot":1,"unit":"echo","stems":["voice"]"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::StemsNotReady, Some(6)));
+    engine.handle_text(&command(7, r#""cmd":"deck.fx.unit","deck":1,"slot":1,"unit":"echo""#));
+    assert!(engine.poll().iter().all(|e| !matches!(e.body, EventBody::Error { .. })));
+}
+
+#[test]
+fn trim_sets_the_deck_level_from_the_load_and_the_command() {
+    let cache = scratch("trim");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    let events = load_with(&mut engine, 1, &format!(r#"{GRID},"gain_db":-12"#));
+    assert!(events.iter().any(|e| matches!(e.body, EventBody::DeckLoaded { gain_db: Some(db), .. } if db.get() == -12.0)));
+    engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
+    engine.render(RATE as usize / 4).unwrap();
+    let quiet = level(&engine.render(RATE as usize / 4).unwrap(), 220.0, RATE);
+    engine.handle_text(&command(3, r#""cmd":"deck.trim","deck":1,"gain_db":0"#));
+    engine.render(RATE as usize / 4).unwrap();
+    let full = level(&engine.render(RATE as usize / 4).unwrap(), 220.0, RATE);
+    assert!((quiet / full - 0.251).abs() < 0.01, "-12 dB is {} of 0 dB", quiet / full);
+    let (_, state) = deck_one(&mut engine);
+    assert!(matches!(state, EventBody::DeckState { trim_db: Some(db), .. } if db.get() == 0.0));
+}
+
+#[test]
+fn reverse_plays_backwards_and_pauses_at_the_start() {
+    let cache = scratch("reverse");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    load_with(&mut engine, 1, &format!(r#"{GRID},"start":{{"frame":44100}}"#));
+    engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, 11_008);
+    engine.handle_text(&command(3, r#""cmd":"deck.reverse","deck":1,"on":true"#));
+    let sound = engine.render(22_016).unwrap();
+    assert!(level(&sound, 220.0, RATE) > 0.05, "backwards play is heard");
+    let (_, state) = deck_one(&mut engine);
+    assert!(position_of(&state).abs_diff(44_100 + 11_008 - 22_016) < 200, "at {}", position_of(&state));
+    assert!(matches!(state, EventBody::DeckState { reverse: Some(true), playing: true, .. }));
+    run(&mut engine, RATE as usize);
+    let (_, state) = deck_one(&mut engine);
+    assert!(matches!(state, EventBody::DeckState { playing: false, position_frame: 0, .. }), "{state:?}");
+}
+
+#[test]
+fn slip_returns_to_where_the_track_would_be_after_a_loop_and_a_roll() {
+    let cache = scratch("slip");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    load_with(&mut engine, 1, GRID);
+    engine.handle_text(&command(2, r#""cmd":"deck.slip","deck":1,"on":true"#));
+    engine.handle_text(&command(3, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, 22_016);
+    engine.handle_text(&command(4, r#""cmd":"deck.loop.set","deck":1,"beats":1"#));
+    run(&mut engine, 44_032);
+    let (_, state) = deck_one(&mut engine);
+    let EventBody::DeckState { slip: Some(slip), position_frame, .. } = state else { panic!("a 1.2 state") };
+    assert!(slip.on && position_frame < 44_100 + 22_050, "the loop holds the playhead at {position_frame}");
+    let shadow = slip.shadow_beat.expect("a shadow while the loop holds").get();
+    assert!((shadow - 3.0).abs() < 0.02, "the shadow is at beat {shadow}");
+    engine.handle_text(&command(5, r#""cmd":"deck.loop.active","deck":1,"on":false"#));
+    run(&mut engine, 11_008);
+    let (_, state) = deck_one(&mut engine);
+    assert!(position_of(&state).abs_diff(22_016 + 44_032 + 11_008) < 200, "slip returned to {}", position_of(&state));
+    engine.handle_text(&command(6, r#""cmd":"deck.loop.roll","deck":1,"beats":0.25,"on":true"#));
+    run(&mut engine, 22_016);
+    engine.handle_text(&command(7, r#""cmd":"deck.loop.roll","deck":1,"beats":0.25,"on":false"#));
+    run(&mut engine, 4_352);
+    let (_, state) = deck_one(&mut engine);
+    assert!(position_of(&state).abs_diff(22_016 + 44_032 + 11_008 + 22_016 + 4_352) < 200, "the roll returned to {}", position_of(&state));
+    assert!(matches!(state, EventBody::DeckState { looping: Some(LoopState { active: false, .. }), .. }), "the loop before the roll comes back inactive: {state:?}");
+}
+
+#[test]
+fn a_quantized_beat_jump_keeps_the_beat_phase() {
+    let cache = scratch("beatjump");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    load_deck(&mut engine, 1, 120.0, 0.0);
+    // Paused, an absolute target snaps to the nearest beat at once.
+    engine.handle_text(&command(2, r#""cmd":"deck.seek","deck":1,"to":{"beat":2.3},"quantize":true"#));
+    let (_, state) = deck_one(&mut engine);
+    assert_eq!(position_of(&state), 44_100);
+    engine.handle_text(&command(3, r#""cmd":"deck.play","deck":1"#));
+    let started = engine.poll().iter().find_map(|e| if let EventBody::Ack { seq: 3, applied_frame, .. } = e.body { Some(applied_frame) } else { None });
+    run(&mut engine, 256);
+    let started = started.unwrap_or_else(|| engine.poll().iter().find_map(|e| if let EventBody::Ack { seq: 3, applied_frame, .. } = e.body { Some(applied_frame) } else { None }).expect("the play ack"));
+    run(&mut engine, 6_656);
+    engine.handle_text(&command(4, r#""cmd":"control.set","path":"deck.1.beatjump","value":-2"#));
+    let jump = engine.poll().iter().find_map(|e| if let EventBody::Ack { seq: 4, applied_frame, .. } = e.body { Some(applied_frame) } else { None }).expect("the jump ack");
+    // The jump waits for the first beat after the render-ahead horizon.
+    let played = jump - started;
+    assert!(played > 6_912 + 4_096, "the jump is past the horizon");
+    let off_beat = (44_100 + played) % 22_050;
+    assert!(off_beat.min(22_050 - off_beat) <= 64, "the jump is {off_beat} frames off the beat");
+    run(&mut engine, (played as usize - 6_912) + 8_960);
+    let (frame, state) = deck_one(&mut engine);
+    let expected = 44_100 + (frame - started) - 2 * 22_050;
+    assert!(position_of(&state).abs_diff(expected) < 200, "at {} after the jump, expected {expected}", position_of(&state));
+}
+
+#[test]
+fn saved_loops_and_cues_are_set_recalled_and_reported() {
+    let cache = scratch("saved");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    let events = load_with(&mut engine, 1, &format!(r#"{GRID},"cue_point":{{"beat":1}},"hot_cues":[{{"index":3,"position":{{"ms":500}}}}],"saved_loops":[{{"index":1,"start":{{"beat":2}},"beats":2}}]"#));
+    let cues = |events: &[Event]| events.iter().find_map(|e| if let EventBody::DeckCuesChanged { cue_point, hot_cues, saved_loops, .. } = &e.body { Some((*cue_point, hot_cues.clone(), saved_loops.clone())) } else { None }).expect("deck.cues.changed");
+    let (cue_point, hot_cues, saved_loops) = cues(&events);
+    assert_eq!((cue_point.beat.unwrap().get(), cue_point.ms.get()), (1.0, 500.0));
+    assert_eq!((hot_cues.len(), hot_cues[0].index.get(), hot_cues[0].beat.unwrap().get()), (1, 3, 1.0));
+    assert_eq!((saved_loops[0].index.get(), saved_loops[0].start_beat.get(), saved_loops[0].start_ms.get(), saved_loops[0].beats.get()), (1, 2.0, 1000.0, 2.0));
+    engine.handle_text(&command(2, r#""cmd":"deck.loop.saved.set","deck":1,"index":2,"loop":{"start":{"frame":0},"beats":1}"#));
+    assert_eq!(cues(&engine.poll()).2.len(), 2);
+    engine.handle_text(&command(3, r#""cmd":"deck.loop.saved.set","deck":1,"index":2,"loop":null"#));
+    assert_eq!(cues(&engine.poll()).2.len(), 1);
+    engine.handle_text(&command(4, r#""cmd":"deck.loop.recall","deck":1,"index":2"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::InvalidValue, Some(4)));
+    engine.handle_text(&command(5, r#""cmd":"control.set","path":"deck.1.loop.saved.1.recall","value":true"#));
+    engine.handle_text(&command(6, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, RATE as usize * 2);
+    let (_, state) = deck_one(&mut engine);
+    let EventBody::DeckState { looping: Some(looping), position_frame, .. } = state else { panic!("a loop") };
+    assert!(looping.active && looping.start_beat.get() == 2.0 && (looping.end_beat.get() - 4.0).abs() < 1e-6);
+    assert!((44_100..88_200).contains(&position_frame), "the loop holds the playhead at {position_frame}");
+}
+
+#[test]
+fn beat_grid_edits_report_the_whole_new_grid() {
+    let cache = scratch("beatgrid");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    load_with(&mut engine, 1, GRID);
+    engine.handle_text(&command(2, r#""cmd":"deck.beatgrid.shift","deck":1,"ms":100"#));
+    let (_, renumbered, grid) = grid_changed(&engine.poll());
+    assert_eq!((renumbered, grid.unwrap().beats[0].get()), (None, 0.1));
+    engine.handle_text(&command(3, r#""cmd":"deck.beatgrid.shift","deck":1,"ms":-200"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::InvalidValue, Some(3)));
+    engine.handle_text(&command(4, r#""cmd":"deck.beatgrid.set_downbeat","deck":1,"position":{"beat":2}"#));
+    assert_eq!(grid_changed(&engine.poll()).2.unwrap().downbeat_index, 2);
+    engine.handle_text(&command(5, r#""cmd":"deck.beatgrid.scale","deck":1,"factor":2"#));
+    let (_, renumbered, grid) = grid_changed(&engine.poll());
+    let grid = grid.unwrap();
+    assert_eq!((renumbered, grid.bpm.get(), grid.beats.len(), grid.downbeat_index), (Some(true), 240.0, 13, 4));
+    let (_, state) = deck_one(&mut engine);
+    assert!(matches!(state, EventBody::DeckState { bpm: Some(bpm), .. } if bpm.get() == 240.0));
+    engine.handle_text(&command(6, r#""cmd":"deck.beatgrid.reset","deck":1"#));
+    let grid = grid_changed(&engine.poll()).2.unwrap();
+    assert_eq!((grid.bpm.get(), grid.beats[0].get(), grid.downbeat_index), (120.0, 0.0, 0));
+    // Four taps half a second apart make a 120 bpm grid through the playhead.
+    engine.handle_text(&command(7, r#""cmd":"deck.seek","deck":1,"to":{"ms":700}"#));
+    for tap in 0..4 {
+        engine.render(22_050).unwrap();
+        engine.handle_text(&command(10 + tap, r#""cmd":"deck.beatgrid.tap","deck":1"#));
+    }
+    let events = engine.poll();
+    let grid = grid_changed(&events).2.expect("the fourth tap makes a grid");
+    assert_eq!(grid.bpm.get(), 120.0);
+    assert!(grid.beats.iter().any(|beat| (beat.get() - 0.7).abs() < 1e-9), "a beat at the playhead");
+    assert!(events.iter().any(|e| matches!(e.body, EventBody::DeckCuesChanged { .. })));
+}
+
+#[test]
+fn jog_bends_while_playing_and_searches_while_paused() {
+    let cache = scratch("jog");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    load_with(&mut engine, 1, GRID);
+    engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, 8_960);
+    let (_, state) = deck_one(&mut engine);
+    let EventBody::DeckState { epoch, .. } = state else { unreachable!() };
+    engine.handle_text(&command(3, r#""cmd":"deck.jog","deck":1,"delta":100,"mode":"bend""#));
+    run(&mut engine, 88_064);
+    let (_, state) = deck_one(&mut engine);
+    // 100 ticks are 100 ms of track time, at most 10 % faster, with no jump.
+    assert!(position_of(&state).abs_diff(8_960 + 88_064 + 4_410) < 200, "bent to {}", position_of(&state));
+    assert!(matches!(state, EventBody::DeckState { epoch: now, .. } if now == epoch));
+    engine.handle_text(&command(4, r#""cmd":"deck.pause","deck":1"#));
+    run(&mut engine, 4_096);
+    let before = position_of(&deck_one(&mut engine).1);
+    engine.handle_text(&command(5, r#""cmd":"control.set","path":"deck.1.jog","value":-10"#));
+    run(&mut engine, 256);
+    assert_eq!(position_of(&deck_one(&mut engine).1), before - 4_410);
+    engine.handle_text(&command(6, r#""cmd":"deck.jog","deck":1,"delta":1,"mode":"scratch""#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::UnsupportedCommand, Some(6)));
+    // A jog is the hand on the platter now: it takes no `at`.
+    engine.handle_text(&command(7, r#""at":{"frame":0},"cmd":"deck.jog","deck":1,"delta":1"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::UnsupportedCommand, Some(7)));
 }

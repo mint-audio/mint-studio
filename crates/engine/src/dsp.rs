@@ -64,6 +64,13 @@ impl Eq {
         eq
     }
 
+    /// The same settings at another sample rate.
+    pub fn retuned(&self, rate: u32) -> Self {
+        let mut eq = Self { rate: rate as f32, gain: self.gain, kill: self.kill, bands: Default::default(), flat: true };
+        eq.update();
+        eq
+    }
+
     pub fn set_gain(&mut self, band: usize, gain: f32) {
         self.gain[band] = gain;
         self.update();
@@ -109,6 +116,13 @@ pub struct DjFilter {
 impl DjFilter {
     pub fn new(rate: u32) -> Self {
         Self { rate: rate as f32, value: 0.0, g: 0.0, k: 1.0 / 0.8, state: [[0.0; 2]; 2] }
+    }
+
+    /// The same setting at another sample rate.
+    pub fn retuned(&self, rate: u32) -> Self {
+        let mut filter = Self::new(rate);
+        filter.set(self.value);
+        filter
     }
 
     pub fn set(&mut self, value: f32) {

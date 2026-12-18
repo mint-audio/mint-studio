@@ -203,6 +203,12 @@ impl RpcClient {
         }
     }
 
+    /// Reports a contract breach the host found in an otherwise well-formed answer; the plugin is treated as failed.
+    pub(crate) fn violation(&self, reason: String) -> CallError {
+        self.0.fault(Fault::Protocol(reason.clone()));
+        CallError::Protocol(reason)
+    }
+
     fn forget(&self, id: u64) {
         if let Some(pending) = self.0.pending.lock().expect("pending lock").as_mut() {
             pending.remove(&id);

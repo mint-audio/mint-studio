@@ -1,0 +1,1 @@
+{ "type": "analysis.done", "job_id": "a1", "track_hash": "abababababababababababababababababababababababababababababababab", "cached": false, "seconds": 4.2, "fallback_from": [ { "part": "beats", "model_id": "beat-this-small0", "reason": "no runtime pack" } ] }

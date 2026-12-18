@@ -1,0 +1,18 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000501",
+  "name": "Glass drums 4",
+  "colour": "aqua",
+  "file": "01JF8Z3K7Q0000000000000501.flac",
+  "format": "flac",
+  "sample_rate": 48000,
+  "channels": 2,
+  "frames": 377705,
+  "bpm": 122,
+  "beats": 16,
+  "start_ms": 0,
+  "beats_per_bar": 4,
+  "key": null,
+  "origin": "captured",
+  "gain_db": 0,
+  "created_at": "2026-12-17T10:00:00Z"
+}

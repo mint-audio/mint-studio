@@ -1,4 +1,5 @@
-//! Reads a stem cache entry (`docs/stems.md`). The cache is read-only here: `done` and `meta.json` are only read.
+//! Reads a stem cache entry (`docs/stems.md`), or decodes a whole mix for a deck whose stems are not split yet. The cache
+//! is read-only here: `done` and `meta.json` are only read.
 use crate::protocol::{ErrorCode, ModelId, TrackHash};
 use serde::Deserialize;
 use std::fs::File;
@@ -10,9 +11,9 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-/// The four stems as stereo pairs, in the order voice, drums, bass, rest, at the output's sample rate.
+/// The four stems as stereo pairs, in the order voice, drums, bass, rest, at the output's sample rate. A mix-only load
+/// has its audio under `rest` and no samples in the other three.
 pub struct Stems {
-    pub sample_rate: u32,
     pub frames: usize,
     pub pcm: [[Vec<f32>; 2]; 4],
 }
@@ -24,7 +25,7 @@ pub struct LoadError {
 }
 
 impl LoadError {
-    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self { code, message: message.into() }
     }
 
@@ -78,7 +79,7 @@ pub fn load(cache: &Path, hash: &TrackHash, model: &ModelId, rate: u32) -> Resul
         (Layout::StereoPerStem, 4) => {
             let mut pairs = Vec::new();
             for name in &meta.files {
-                let mut file = decode(&dir.join(name))?;
+                let mut file = decode(&dir.join(name)).map_err(Failure::in_cache)?;
                 if file.channels.len() != 2 || file.rate != meta.sample_rate {
                     return Err(LoadError::invalid(format!("{name} is not stereo at {} Hz", meta.sample_rate)));
                 }
@@ -89,7 +90,7 @@ pub fn load(cache: &Path, hash: &TrackHash, model: &ModelId, rate: u32) -> Resul
             pairs
         }
         (Layout::EightChannel, 1) => {
-            let file = decode(&dir.join(&meta.files[0]))?;
+            let file = decode(&dir.join(&meta.files[0])).map_err(Failure::in_cache)?;
             if file.channels.len() != 8 || file.rate != meta.sample_rate {
                 return Err(LoadError::invalid(format!("{} does not have eight channels at {} Hz", meta.files[0], meta.sample_rate)));
             }
@@ -114,10 +115,26 @@ pub fn load(cache: &Path, hash: &TrackHash, model: &ModelId, rate: u32) -> Resul
         return Err(LoadError::invalid("four stems are needed"));
     };
     if meta.sample_rate == rate {
-        return Ok(Stems { sample_rate: rate, frames, pcm });
+        return Ok(Stems { frames, pcm });
     }
     let pcm = pcm.map(|pair| pair.map(|channel| resample(&channel, meta.sample_rate, rate)));
-    Ok(Stems { sample_rate: rate, frames: pcm[0][0].len(), pcm })
+    Ok(Stems { frames: pcm[0][0].len(), pcm })
+}
+
+/// Decodes a whole track (wav, flac, mp3, ogg vorbis, m4a/aac) as the one part of a mix-only deck, at `rate`.
+pub fn load_mix(path: &Path, rate: u32) -> Result<Stems, LoadError> {
+    let file = decode(path).map_err(Failure::in_mix)?;
+    let mut channels = file.channels.into_iter();
+    let (Some(left), right) = (channels.next(), channels.next()) else {
+        return Err(LoadError::new(ErrorCode::FormatUnsupported, format!("{} has no audio channel", path.display())));
+    };
+    let right = right.unwrap_or_else(|| left.clone());
+    if left.is_empty() {
+        return Err(LoadError::new(ErrorCode::IoError, format!("{} holds no audio", path.display())));
+    }
+    let pair = if file.rate == rate { [left, right] } else { [resample(&left, file.rate, rate), resample(&right, file.rate, rate)] };
+    let frames = pair[0].len();
+    Ok(Stems { frames, pcm: [Default::default(), Default::default(), Default::default(), pair] })
 }
 
 const SINC_WIDTH: i64 = 16;
@@ -157,20 +174,47 @@ struct Decoded {
     channels: Vec<Vec<f32>>,
 }
 
-/// Decodes a whole FLAC or WAV file to f32, one vector per channel.
-fn decode(path: &Path) -> Result<Decoded, LoadError> {
-    let io = |e: &dyn std::fmt::Display| LoadError::new(ErrorCode::IoError, format!("{}: {e}", path.display()));
-    let file = File::open(path).map_err(|e| io(&e))?;
+/// Why a file did not decode.
+enum Failure {
+    /// It cannot be opened or read.
+    Unreadable(String),
+    /// It is not in a format the engine decodes.
+    Unsupported(String),
+    /// It is in such a format but broken.
+    Broken(String),
+}
+
+impl Failure {
+    /// Inside a cache entry anything but a missing file means the entry is damaged.
+    fn in_cache(self) -> LoadError {
+        match self {
+            Failure::Unreadable(message) => LoadError::new(ErrorCode::IoError, message),
+            Failure::Unsupported(message) | Failure::Broken(message) => LoadError::invalid(message),
+        }
+    }
+
+    fn in_mix(self) -> LoadError {
+        match self {
+            Failure::Unreadable(message) | Failure::Broken(message) => LoadError::new(ErrorCode::IoError, message),
+            Failure::Unsupported(message) => LoadError::new(ErrorCode::FormatUnsupported, message),
+        }
+    }
+}
+
+/// Decodes a whole file to f32, one vector per channel.
+fn decode(path: &Path) -> Result<Decoded, Failure> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let file = File::open(path).map_err(|e| Failure::Unreadable(at(&e)))?;
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
-    let probed = symphonia::default::get_probe().format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default()).map_err(|e| LoadError::invalid(format!("{}: {e}", path.display())))?;
+    let probed = symphonia::default::get_probe().format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default()).map_err(|e| Failure::Unsupported(at(&e)))?;
     let mut format = probed.format;
-    let track = format.default_track().ok_or_else(|| LoadError::invalid(format!("{} has no audio", path.display())))?;
+    let track = format.default_track().ok_or_else(|| Failure::Unsupported(format!("{} has no audio", path.display())))?;
     let id = track.id;
-    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(|e| LoadError::invalid(format!("{}: {e}", path.display())))?;
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(|e| Failure::Unsupported(at(&e)))?;
     let mut rate = 0;
     let mut channels: Vec<Vec<f32>> = Vec::new();
     let mut samples: Option<SampleBuffer<f32>> = None;
@@ -178,12 +222,18 @@ fn decode(path: &Path) -> Result<Decoded, LoadError> {
         let packet = match format.next_packet() {
             Ok(packet) => packet,
             Err(DecodeError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(LoadError::invalid(format!("{}: {e}", path.display()))),
+            Err(DecodeError::IoError(e)) => return Err(Failure::Unreadable(at(&e))),
+            Err(e) => return Err(Failure::Broken(at(&e))),
         };
         if packet.track_id() != id {
             continue;
         }
-        let audio = decoder.decode(&packet).map_err(|e| LoadError::invalid(format!("{}: {e}", path.display())))?;
+        let audio = match decoder.decode(&packet) {
+            Ok(audio) => audio,
+            // A damaged frame of a compressed stream is skipped, as players do.
+            Err(DecodeError::DecodeError(_)) => continue,
+            Err(e) => return Err(Failure::Broken(at(&e))),
+        };
         let spec = *audio.spec();
         rate = spec.rate;
         let count = spec.channels.count();
@@ -191,7 +241,7 @@ fn decode(path: &Path) -> Result<Decoded, LoadError> {
             channels = vec![Vec::new(); count];
         }
         if count != channels.len() {
-            return Err(LoadError::invalid(format!("{} changes its channel count", path.display())));
+            return Err(Failure::Broken(format!("{} changes its channel count", path.display())));
         }
         let buffer = samples.get_or_insert_with(|| SampleBuffer::new(audio.capacity() as u64, spec));
         buffer.copy_interleaved_ref(audio);

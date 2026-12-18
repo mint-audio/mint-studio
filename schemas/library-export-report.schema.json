@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-export-report.schema.json",
+  "title": "Export for club report",
+  "description": "export-report.json written to <target>/MintStudio/ by club_export (docs/library.md, Export for club).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "target",
+    "profile",
+    "started_at",
+    "finished_at",
+    "xml",
+    "totals",
+    "items",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute path of the target folder as mounted during the export."
+    },
+    "profile": {
+      "enum": [
+        "cdj-safe",
+        "any"
+      ]
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "xml": {
+      "type": "string",
+      "pattern": "^MintStudio/rekordbox\\.xml$"
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "tracks",
+        "copied",
+        "rendered",
+        "up_to_date",
+        "skipped",
+        "bytes_copied",
+        "playlists"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tracks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rendered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "up_to_date": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_copied": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "playlists": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "track",
+          "title",
+          "artist",
+          "action",
+          "warnings"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "edit_list": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid",
+            "description": "rendered only."
+          },
+          "title": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "copied",
+              "rendered",
+              "up_to_date",
+              "skipped"
+            ]
+          },
+          "target_path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative to target, / separated. Absent when skipped."
+          },
+          "reason": {
+            "$ref": "#/$defs/skipReason"
+          },
+          "warnings": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/warningCode"
+            }
+          },
+          "rendered_from": {
+            "type": "object",
+            "required": [
+              "model_id",
+              "sample_rate"
+            ],
+            "additionalProperties": false,
+            "description": "rendered only: the edit was rendered from this track's stems (the sum of the four stems, not the original file), at the stems' sample rate.",
+            "properties": {
+              "model_id": {
+                "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId"
+              },
+              "sample_rate": {
+                "type": "integer",
+                "minimum": 8000,
+                "maximum": 384000
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "skipped"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            },
+            "then": {
+              "type": "object",
+              "required": [
+                "reason"
+              ],
+              "not": {
+                "type": "object",
+                "required": [
+                  "target_path"
+                ],
+                "properties": {
+                  "target_path": true
+                }
+              },
+              "properties": {
+                "reason": true
+              }
+            },
+            "else": {
+              "type": "object",
+              "required": [
+                "target_path"
+              ],
+              "not": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": true
+                }
+              },
+              "properties": {
+                "target_path": true
+              }
+            }
+          },
+          {
+            "if": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "const": "rendered"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            },
+            "then": {
+              "type": "object",
+              "required": [
+                "edit_list",
+                "rendered_from"
+              ],
+              "properties": {
+                "edit_list": true,
+                "rendered_from": true
+              }
+            },
+            "else": {
+              "type": "object",
+              "not": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "rendered_from"
+                    ],
+                    "properties": {
+                      "rendered_from": true
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "description": "Export-wide warnings.",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/warningCode"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "skipReason": {
+      "enum": [
+        "source_missing",
+        "not_resolvable",
+        "source_unavailable",
+        "file_too_large_fat32",
+        "format_unsupported_cdj",
+        "stems_missing",
+        "render_failed",
+        "io_failed",
+        "cancelled"
+      ]
+    },
+    "warningCode": {
+      "enum": [
+        "format_unsupported_cdj",
+        "format_limited_cdj",
+        "sample_rate_unsupported_cdj",
+        "name_sanitized",
+        "path_truncated",
+        "hot_cue_demoted",
+        "cue_dropped_by_edit",
+        "tags_not_exported",
+        "filesystem_fat32",
+        "no_cues",
+        "no_grid",
+        "existing_xml_replaced"
+      ]
+    }
+  }
+}

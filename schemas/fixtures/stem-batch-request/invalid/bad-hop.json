@@ -1,0 +1,1 @@
+{ "schema_version": 1, "batch_id": "b", "model_id": "htdemucs", "hop_percent": 60, "items": [{ "item_id": "t1", "input": "/a.flac" }] }

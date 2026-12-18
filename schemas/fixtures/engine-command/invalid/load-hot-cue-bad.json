@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 1, "client": "ui", "cmd": "deck.load", "deck": 1, "track": { "plugin_id": "p", "track_id": "t" }, "stems": { "track_hash": "0000000000000000000000000000000000000000000000000000000000000000", "model_id": "htdemucs" }, "beat_grid": { "beats": [0.5, 1.0], "bpm": 120, "downbeat_index": 0 }, "hot_cues": [{ "index": 17, "position": { "beat": 0 } }] }

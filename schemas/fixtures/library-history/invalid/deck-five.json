@@ -1,0 +1,16 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000701",
+  "name": "",
+  "started_at": "2026-12-17T10:00:00Z",
+  "ended_at": null,
+  "plays": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000702",
+      "track": "01JF8Z3K7Q0000000000000001",
+      "deck": 5,
+      "started_at": "2026-12-17T10:00:00Z",
+      "played_ms": 1,
+      "counted": false
+    }
+  ]
+}

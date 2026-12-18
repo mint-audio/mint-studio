@@ -1,0 +1,241 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
+import { MockEngine } from "../../bridge/mockEngine";
+import { MockHost } from "../../bridge/mockHost";
+import { createMockBridges } from "../../bridge";
+import { analysisResultOf, demoCatalog } from "../../bridge/mock/catalog";
+import { ServicesProvider, type Services } from "../../services";
+import { createServices } from "../../services.factory";
+import { ThemeController } from "../../theme/themeController";
+import { memoryDocuments, testServices } from "../../testServices";
+import { ProfileController } from "../../workspace/profiles";
+import { mixerPages } from "./mixerModel";
+import { MixerPanel } from "./MixerPanel";
+import { panel } from "./index";
+
+const LOCAL = "org.mint.source.local-files";
+
+let disposers: (() => void)[] = [];
+afterEach(() => {
+  disposers.forEach((dispose) => dispose());
+  disposers = [];
+  mixerPages.set({ studio: "eq", booth: "eq" });
+});
+
+function setup() {
+  const services = testServices();
+  disposers.push(services.dispose);
+  return services;
+}
+
+function show(services: Services) {
+  return render(<ServicesProvider services={services}><MixerPanel /></ServicesProvider>);
+}
+
+async function connected() {
+  const services = setup();
+  services.studio.start();
+  const view = show(services);
+  await screen.findByRole("radiogroup", { name: "Mixer page" });
+  return Object.assign(services, { view });
+}
+
+async function loadDeck(services: Services, deck: 1 | 2) {
+  const { tracks } = await services.host.search(LOCAL, "");
+  await act(async () => { await services.studio.loadTrack(deck, LOCAL, tracks[deck]!); });
+  await waitFor(() => expect(services.studio.state.get().decks[deck].stage).toBe("ready"));
+}
+
+describe("mixer panel", () => {
+  it("is discovered as the mixer of both workspaces, between decks A and B", () => {
+    expect(panel).toMatchObject({ id: "mixer", workspaces: ["studio", "booth"] });
+    expect(panel.placement?.studio).toMatchObject({ region: "decks", order: 30 });
+  });
+
+  it("pending while connecting, failed with Retry when the engine drops, unavailable without an output", async () => {
+    const services = setup();
+    show(services);
+    expect(screen.getByText("Connecting to the engine")).toBeInTheDocument();
+    services.studio.start();
+    await screen.findByRole("radiogroup", { name: "Mixer page" });
+    act(() => services.mock.engine.disconnect("pulled the cable"));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Audio engine disconnected")).toBeInTheDocument();
+    expect(within(alert).getByText("pulled the cable")).toBeInTheDocument();
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("radiogroup", { name: "Mixer page" })).toBeInTheDocument();
+  });
+
+  it("says why it is silent when the engine has no output device", async () => {
+    const documents = memoryDocuments();
+    const engine = new MockEngine({ connectMs: 0, loadMs: 0, primeMs: 0, withoutDevice: true });
+    const bridges = createMockBridges({ latencyMs: 0, engine, host: new MockHost({ latencyMs: 0, splitMs: 0 }) });
+    const theme = new ThemeController(documents, document.documentElement, { matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
+    const services = createServices({ bridges, documents, theme, profiles: new ProfileController(documents) });
+    disposers.push(() => { services.commands.stop(); services.studio.stop(); engine.dispose(); });
+    services.studio.start();
+    show(services);
+    expect(await screen.findByText("No output device")).toBeInTheDocument();
+    expect(screen.getByText(/Choose an output in Setup/)).toBeInTheDocument();
+  });
+
+  it("shows two strips A B, or four in the order C A B D; strips of empty decks are visible but disabled", async () => {
+    const services = await connected();
+    const strips = () => screen.getAllByRole("region", { name: /^Channel / }).map((strip) => strip.getAttribute("aria-label"));
+    expect(strips()).toEqual(["Channel A (no song)", "Channel B (no song)"]);
+    await act(async () => { await services.profiles.update({ decks: 4 }); });
+    expect(strips()).toEqual(["Channel C (no song)", "Channel A (no song)", "Channel B (no song)", "Channel D (no song)"]);
+    expect(screen.getByRole("slider", { name: "Channel fader, deck C" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Kill high, deck C" })).toBeDisabled();
+  });
+
+  it("sends the channel fader and shows the value the engine answers", async () => {
+    const services = await connected();
+    await loadDeck(services, 1);
+    const fader = screen.getByRole("slider", { name: "Channel fader, deck A" });
+    expect(fader).not.toHaveAttribute("aria-disabled");
+    fader.focus();
+    await userEvent.keyboard("{PageDown}");
+    await waitFor(() => expect(fader).toHaveAttribute("aria-valuetext", "Channel A, 95%"));
+    expect(Number(fader.getAttribute("aria-valuenow"))).toBeCloseTo(0.95);
+  });
+
+  it("kills a band with a labelled toggle and marks the knob killed", async () => {
+    const services = await connected();
+    await loadDeck(services, 1);
+    const kill = screen.getByRole("button", { name: "Kill low, deck A" });
+    expect(kill).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(kill);
+    await waitFor(() => expect(kill).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByRole("slider", { name: "EQ low, deck A" })).toHaveAttribute("aria-valuetext", "Low, killed");
+  });
+
+  it("pages swap what the strips show, by click or arrow keys, and the page survives a remount", async () => {
+    const services = await connected();
+    await loadDeck(services, 1);
+    const pages = screen.getByRole("radiogroup", { name: "Mixer page" });
+    await userEvent.click(within(pages).getByRole("radio", { name: "Trim, gain and filter" }));
+    expect(screen.getByRole("slider", { name: "Filter, deck A" })).toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "EQ high, deck A" })).toBeNull();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(within(pages).getByRole("radio", { name: "Effect sends and crossfader assign" })).toHaveAttribute("aria-checked", "true");
+    expect(within(pages).getByRole("radio", { name: "Effect sends and crossfader assign" })).toHaveFocus();
+    expect(screen.getByRole("group", { name: "Crossfader assign, deck A" })).toBeInTheDocument();
+    // The channel fader and cue stay on every strip page.
+    expect(screen.getByRole("slider", { name: "Channel fader, deck A" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Headphone cue, deck A" })).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("button", { name: "Kill Vocals, deck A" })).toBeInTheDocument();
+    services.view.unmount();
+    show(services);
+    expect(await screen.findByRole("radio", { name: "Stem levels and kills" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("trim shows the auto-gain from loudness analysis and returns to it", async () => {
+    const services = await connected();
+    await loadDeck(services, 1);
+    // Analyse the song, then load it again: the load applies the library's auto-gain from the loudness analysis.
+    const hash = services.studio.state.get().decks[1].transport.stems!.track_hash;
+    const analysed = analysisResultOf(demoCatalog()[0]!, "2026-01-02T00:00:00Z");
+    services.mock.analysis.putResult({ ...analysed, track_hash: hash, loudness: { ...analysed.loudness, gain_db: -3.2 } });
+    await loadDeck(services, 1);
+    expect(services.studio.state.get().decks[1].analysis?.loudness.gain_db).toBe(-3.2);
+    await userEvent.click(screen.getByRole("radio", { name: "Trim, gain and filter" }));
+    const autoButton = screen.getByRole("button", { name: "Auto-gain, deck A" });
+    await waitFor(() => expect(autoButton).toHaveAttribute("aria-pressed", "true"));
+    const trim = screen.getByRole("slider", { name: "Trim, deck A" });
+    trim.focus();
+    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+    await waitFor(() => expect(autoButton).toHaveAttribute("aria-pressed", "false"));
+    expect(trim.getAttribute("aria-valuetext")).not.toContain("auto-gain");
+    await userEvent.click(autoButton);
+    await waitFor(() => expect(autoButton).toHaveAttribute("aria-pressed", "true"));
+    expect(trim).toHaveAttribute("aria-valuetext", "Trim, −3.2 dB, auto-gain");
+  });
+
+  it("assigns a deck to a crossfader side; pressing the lit side puts it back through", async () => {
+    const services = await connected();
+    await loadDeck(services, 2);
+    await userEvent.click(screen.getByRole("radio", { name: "Effect sends and crossfader assign" }));
+    const group = screen.getByRole("group", { name: "Crossfader assign, deck B" });
+    const sideB = within(group).getByRole("button", { name: "Crossfader side B, deck B" });
+    await userEvent.click(sideB);
+    await waitFor(() => expect(sideB).toHaveAttribute("aria-pressed", "true"));
+    expect(within(screen.getByRole("region", { name: "Channel B" })).getAllByText("XF B")).toHaveLength(2);
+    await userEvent.click(within(group).getByRole("button", { name: "Crossfader side A, deck B" }));
+    await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("left"));
+    expect(sideB).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(within(group).getByRole("button", { name: "Crossfader side A, deck B" }));
+    await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("center"));
+  });
+
+  it("an empty effect slot says where to choose a unit; a filled one sends the deck through it", async () => {
+    const services = await connected();
+    await loadDeck(services, 1);
+    await userEvent.click(screen.getByRole("radio", { name: "Effect sends and crossfader assign" }));
+    expect(screen.getByRole("button", { name: "Effect 1, empty, deck A" })).toBeDisabled();
+    await act(async () => { await services.studio.command({ cmd: "fx.catalog.query" }); });
+    const unit = services.studio.state.get().fx.catalog![0]!;
+    await act(async () => { await services.studio.run({ cmd: "deck.fx.unit", deck: 1, slot: 1, unit: unit.id }); });
+    const send = screen.getByRole("button", { name: `Effect 1 (${unit.name}), deck A` });
+    await userEvent.click(send);
+    await waitFor(() => expect(send).toHaveAttribute("aria-pressed", "true"));
+  });
+
+  it("routes a deck to the headphones and moves the crossfader; the curve is on the master page", async () => {
+    const services = await connected();
+    await loadDeck(services, 1);
+    const pfl = screen.getByRole("button", { name: "Headphone cue, deck A" });
+    await userEvent.click(pfl);
+    await waitFor(() => expect(pfl).toHaveAttribute("aria-pressed", "true"));
+    const crossfader = screen.getByRole("slider", { name: "Crossfader" });
+    crossfader.focus();
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await waitFor(() => expect(crossfader).toHaveAttribute("aria-valuetext", "Crossfader 10% toward side B"));
+    await userEvent.click(screen.getByRole("radio", { name: /^Master, headphones/ }));
+    expect(screen.getByRole("slider", { name: "Crossfader" })).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Crossfader curve" }), "Cut curve");
+    await waitFor(() => expect(services.studio.state.get().controls["mixer.crossfader.curve"]).toBe("cut"));
+  });
+
+  it("the pads page is a sub-mixer of the eight rows: level, filter, mute and cue", async () => {
+    const services = await connected();
+    await userEvent.click(screen.getByRole("radio", { name: "Pad grid rows" }));
+    expect(screen.getAllByRole("region", { name: /^Pad row \d/ })).toHaveLength(8);
+    const mute = screen.getByRole("button", { name: "Mute row 3" });
+    await userEvent.click(mute);
+    await waitFor(() => expect(mute).toHaveAttribute("aria-pressed", "true"));
+    const cue = screen.getByRole("button", { name: "Headphone cue, row 3" });
+    await userEvent.click(cue);
+    await waitFor(() => expect(cue).toHaveAttribute("aria-pressed", "true"));
+    const filter = screen.getByRole("slider", { name: "Row 3 filter" });
+    filter.focus();
+    await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    await waitFor(() => expect(filter).toHaveAttribute("aria-valuetext", "Row 3, Low-pass 10%"));
+    expect(services.studio.state.get().controls["row.3.filter"]).toBeCloseTo(-0.1);
+  });
+
+  it("the master page holds the master and headphone levels, the master effects and the recorder", async () => {
+    const services = await connected();
+    await userEvent.click(screen.getByRole("radio", { name: /^Master, headphones/ }));
+    expect(screen.getByRole("slider", { name: "Master level" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Headphone mix, cue to master" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Headphone level" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Master effect 1, empty" })).toBeDisabled();
+    const record = screen.getByRole("button", { name: "Record the master" });
+    await userEvent.click(record);
+    expect(await screen.findByRole("button", { name: "Stop recording" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(services.studio.state.get().recording?.state).toBe("recording"));
+    expect(await screen.findByRole("status", { name: /^Recording \d+:\d\d$/ })).toBeInTheDocument();
+  });
+
+  it("Booth keeps its own page", async () => {
+    const services = await connected();
+    await userEvent.click(screen.getByRole("radio", { name: "Pad grid rows" }));
+    await act(async () => { await services.profiles.update({ workspace: "booth" }); });
+    expect(screen.getByRole("radio", { name: "EQ and kills" })).toHaveAttribute("aria-checked", "true");
+    await act(async () => { await services.profiles.update({ workspace: "studio" }); });
+    expect(screen.getByRole("radio", { name: "Pad grid rows" })).toHaveAttribute("aria-checked", "true");
+  });
+});

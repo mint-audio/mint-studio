@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "os": "windows",
+  "model_id": "htdemucs",
+  "reason": "NVIDIA GeForce RTX 3060 has 12288 MB VRAM, enough for HT-Demucs on CUDA.",
+  "expected": { "provider": "cuda", "device": "NVIDIA GeForce RTX 3060" },
+  "steps": [
+    {
+      "asset": { "kind": "model", "id": "htdemucs" },
+      "state": "needs_consent",
+      "remaining_bytes": 165612636,
+      "license": { "spdx": "MIT", "verified": false, "url": "https://huggingface.co/StemSplitio/htdemucs-onnx/blob/d54ed9eb60e258ea82131c6ee14578628816456a/README.md" }
+    },
+    { "asset": { "kind": "runtime_pack", "id": "cuda-windows" }, "state": "blocked", "remaining_bytes": 0, "blocked_code": "source_missing" },
+    { "asset": { "kind": "analysis_model", "id": "keycnn" }, "state": "blocked", "remaining_bytes": 1852733, "blocked_code": "source_missing" }
+  ],
+  "download_bytes": 165612636,
+  "benchmark_needed": true
+}

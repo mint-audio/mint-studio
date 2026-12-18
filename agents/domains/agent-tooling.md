@@ -28,16 +28,16 @@
 - **Read before editing:** [agents/orchestration.md](../orchestration.md), [docs/glossary.md](../../docs/glossary.md)
 - **Contracts owned:** Shared glossary ([docs/glossary.md](../../docs/glossary.md))
 
-### Owned files (39)
+### Owned files (43)
 
 - `./` `.gitattributes`, `.gitignore`, `AGENTS.md`, `Cargo.toml`, `README.md`, `package.json`
 - `.github/skills/orchestrate/` `SKILL.md`
 - `.github/skills/task-tracking/` `SKILL.md`
 - `.github/workflows/` `agents.yml`
 - `agents/` `README.md`, `domains.json`, `engineering.md`, `orchestration.md`, `product-decisions.md`
-- `agents/domains/` `README.md`, `agent-tooling.md`, `automix.md`, `engine.md`, `hardware.md`, `plugin-host.md`, `release.md`, `sources.md`, `stems.md`, `ui.md`
+- `agents/domains/` `README.md`, `agent-tooling.md`, `analysis.md`, `automix.md`, `control.md`, `engine.md`, `hardware.md`, `library.md`, `plugin-host.md`, `release.md`, `sources.md`, `stems.md`, `ui.md`
 - `docs/` `architecture.md`, `glossary.md`, `milestones.md`, `mint-core-requirements.md`
-- `docs/adr/` `0001-architecture.md`, `0002-domains.md`, `0003-audio-backend.md`, `0004-stem-providers.md`, `0005-mint-code-reuse.md`, `0006-neural-beat-and-key-analysis.md`, `README.md`
+- `docs/adr/` `0001-architecture.md`, `0002-domains.md`, `0003-audio-backend.md`, `0004-stem-providers.md`, `0005-mint-code-reuse.md`, `0006-neural-beat-and-key-analysis.md`, `0007-studio-and-booth-hybrid.md`, `README.md`
 - `scripts/agents/` `cli.mjs`, `lib.mjs`, `lib.test.mjs`
 - `scripts/contracts/` `check.mjs`
 

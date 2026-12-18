@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/engine-clip-ref.schema.json",
+  "title": "Clip file reference",
+  "description": "Names the audio a pad-grid clip plays: a wav or flac file and its musical length (docs/engine-protocol.md, Pad grid). The library stores clips in this shape; clip.load takes it and clip.captured returns it.",
+  "type": "object",
+  "required": ["path", "bpm", "beats"],
+  "additionalProperties": false,
+  "properties": {
+    "path": { "type": "string", "minLength": 1, "pattern": "\\.([Ww][Aa][Vv]|[Ff][Ll][Aa][Cc])$", "description": "A wav or flac file; a relative path is relative to the engine process's working directory." },
+    "bpm": { "type": "number", "minimum": 20, "maximum": 400, "description": "The tempo the clip was played at; with follow_tempo the engine stretches it by clock bpm / bpm." },
+    "beats": { "type": "number", "minimum": 0.25, "maximum": 256, "multipleOf": 0.25, "description": "Musical length: the clip is beats * 60 / bpm seconds from start_ms, which must be at most 120 (clip.load answers invalid_value otherwise; a schema cannot compare two fields). Captures are always whole beats." },
+    "start_ms": { "type": "number", "minimum": 0, "description": "Where beat 0 of the clip is in the file; default 0." },
+    "gain_db": { "type": "number", "minimum": -24, "maximum": 24, "description": "Gain applied when the clip plays; default 0." }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1, "analysis_version": 1, "track_hash": "abababababababababababababababababababababababababababababababab", "decode_sample_rate": 44100, "duration_seconds": 60,
+  "analysed_at": "2026-12-17T10:00:00Z", "bpm": 124,
+  "grid": { "beats": [0.1, 0.5838709677], "downbeat_index": 0, "beats_per_bar": 4, "trust": 1, "source": "user" },
+  "key": { "tonic": 4, "mode": "minor", "confidence": 1, "source": "user" },
+  "energy": 0.7, "sections": [],
+  "loudness": { "integrated_lufs": -9.0, "true_peak_db": -0.5, "target_lufs": -10, "gain_db": -1.0 },
+  "models": { "beats": null, "key": null }
+}

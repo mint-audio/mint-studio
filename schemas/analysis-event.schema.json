@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/analysis-event.schema.json",
+  "title": "Analysis job event",
+  "description": "Events the analysis queue emits per job (docs/analysis.md). Exactly one terminal event (done, failed, cancelled) per job.",
+  "type": "object",
+  "required": [
+    "type",
+    "job_id"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "analysis.started",
+        "analysis.progress",
+        "analysis.waveform",
+        "analysis.done",
+        "analysis.failed",
+        "analysis.cancelled"
+      ]
+    },
+    "job_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "analysis.started"
+        },
+        "job_id": true,
+        "priority": {
+          "$ref": "#/$defs/priority"
+        }
+      },
+      "required": [
+        "priority"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "analysis.progress"
+        },
+        "job_id": true,
+        "stage": {
+          "enum": [
+            "decode",
+            "waveform",
+            "loudness",
+            "grid",
+            "key",
+            "sections",
+            "write"
+          ]
+        },
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Of the whole job, monotonic."
+        }
+      },
+      "required": [
+        "stage",
+        "fraction"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "analysis.waveform"
+        },
+        "job_id": true,
+        "track_hash": {
+          "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash"
+        }
+      },
+      "required": [
+        "track_hash"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "analysis.done"
+        },
+        "job_id": true,
+        "track_hash": {
+          "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash"
+        },
+        "cached": {
+          "type": "boolean",
+          "description": "True when a current cached result was returned without analysing."
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Wall-clock time of the job from started, excluding time suspended."
+        },
+        "fallback_from": {
+          "type": "array",
+          "description": "Neural parts that were tried and fell back to DSP.",
+          "items": {
+            "type": "object",
+            "required": [
+              "part",
+              "model_id",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "part": {
+                "enum": [
+                  "beats",
+                  "key"
+                ]
+              },
+              "model_id": {
+                "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "track_hash",
+        "cached",
+        "seconds"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "analysis.failed"
+        },
+        "job_id": true,
+        "error_code": {
+          "$ref": "#/$defs/errorCode",
+          "not": {
+            "const": "cancelled"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "error_code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "analysis.cancelled"
+        },
+        "job_id": true
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "priority": {
+      "enum": [
+        "deck",
+        "batch"
+      ]
+    },
+    "errorCode": {
+      "enum": [
+        "invalid_input",
+        "decode_failed",
+        "empty_audio",
+        "stems_not_ready",
+        "cache_io_failed",
+        "queue_closed",
+        "cancelled"
+      ],
+      "description": "AnalysisError codes. cancelled appears only as AnalysisError, never in analysis.failed; stems_not_ready only from Cache::waveform_stems."
+    }
+  }
+}

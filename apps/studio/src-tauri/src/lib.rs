@@ -1,12 +1,15 @@
-pub mod analysis;
+pub mod analysis_service;
 pub mod automix;
 pub mod documents;
 pub mod engine_host;
 pub mod hardware;
+pub mod library_commands;
+pub mod library_service;
+pub mod picks;
 pub mod plugins;
 pub mod prep;
-pub mod waveform;
 mod smoke;
+pub mod tracks;
 #[cfg(test)]
 mod testutil {
     /// A clean folder under the crate's `target`, which is ignored by version control.
@@ -18,16 +21,21 @@ mod testutil {
     }
 }
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use analysis_service::{invalid, AnalysisFailure, AnalysisService};
 use automix::Automix;
 use documents::{DocumentError, Kind, Store};
 use engine_host::{EngineHost, Outgoing, Sink, Status};
 use hardware::HardwareService;
-use mint_studio_stems::splitter::CancelToken;
+use mint_studio_analysis::{AnalysisResult, ModelSet, Priority, Queue as AnalysisQueue};
+use library_service::{LibraryService, ARTWORK_SCHEME};
+use mint_studio_library::Library;
 use plugins::{PluginError, PluginPaths, PluginService};
+use prep::{PrepCancel, PrepContext, Splitter};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -89,8 +97,29 @@ pub struct AppState {
     plugins: Arc<PluginService>,
     hardware: Arc<HardwareService>,
     automix: Automix,
-    jobs: Mutex<HashMap<String, CancelToken>>,
+    /// `None` when the library could not be opened (`library_service` says why); the rest of the app still runs.
+    library: Option<Library>,
+    library_service: Arc<LibraryService>,
+    analysis: Arc<AnalysisService>,
+    splitter: Arc<Splitter>,
+    jobs: Mutex<HashMap<String, PrepCancel>>,
+    /// Audio files the shell resolved for mix loads: the only `deck.load` `mix.path` values `engine_send` passes on.
+    mix_paths: Arc<Mutex<HashSet<String>>>,
+    batches: AtomicU64,
     sample_rate: Arc<Mutex<u32>>,
+}
+
+impl AppState {
+    fn library(&self) -> Result<&Library, AnalysisFailure> {
+        self.library_service.library().map_err(|e| AnalysisFailure { code: "cache_io_failed", message: format!("the library is not open: {e}") })
+    }
+}
+
+/// `deck.load` `mix.path`, live or inside an `export.start` script.
+fn mix_paths(command: &Value) -> Vec<&str> {
+    let own = (command["cmd"] == "deck.load").then(|| command["mix"]["path"].as_str()).flatten();
+    let scripted = command["script"].as_array().into_iter().flatten().flat_map(mix_paths);
+    own.into_iter().chain(scripted).collect()
 }
 
 fn start_engine(app: &AppHandle, state: &AppState) {
@@ -118,6 +147,13 @@ fn start_engine(app: &AppHandle, state: &AppState) {
 
 #[tauri::command]
 fn engine_send(state: State<AppState>, text: String) -> Result<(), String> {
+    if let Ok(command) = serde_json::from_str::<Value>(&text) {
+        let issued = state.mix_paths.lock().expect("mix paths lock");
+        if let Some(path) = mix_paths(&command).into_iter().find(|p| !issued.contains(*p)) {
+            return Err(format!("{path} was not prepared by the app; prepare the track to load its mix"));
+        }
+        state.library_service.check_engine_command(&command)?;
+    }
     state.engine.lock().expect("engine lock").as_ref().ok_or("the engine is not running")?.send(text)
 }
 
@@ -137,38 +173,43 @@ fn engine_reconnect(app: AppHandle, state: State<AppState>) {
 #[serde(rename_all = "camelCase")]
 struct PrepareArgs {
     job_id: String,
-    plugin_id: Option<String>,
-    track_id: Option<String>,
-    path: Option<PathBuf>,
+    plugin_id: String,
+    track_id: String,
     model_id: Option<String>,
 }
 
 async fn prepare_job(app: AppHandle, state: &AppState, args: PrepareArgs) -> Result<Value, Value> {
     let fail = |code: &str, message: String| json!({"code": code, "message": message});
-    let input = match (&args.plugin_id, &args.track_id, &args.path) {
-        (Some(plugin), Some(track), _) => state.plugins.resolve_file(plugin, track).await.map_err(|e| json!(e))?,
-        (_, _, Some(path)) => path.clone(),
-        _ => return Err(fail("invalid_params", "a track needs pluginId and trackId, or a path".into())),
-    };
-    let ctx = prep::PrepContext { cache_dir: state.paths.cache.clone(), models_dir: state.paths.models.clone(), runtime_dir: state.paths.runtime.clone() };
-    let cancel = CancelToken::default();
-    state.jobs.lock().expect("jobs lock").insert(args.job_id.clone(), cancel.clone());
-    let job = args.job_id.clone();
-    let model = args.model_id.unwrap_or_else(|| prep::DEFAULT_MODEL.into());
+    let input = tracks::resolve(&state.plugins, state.library.as_ref(), &args.plugin_id, &args.track_id).await?;
+    let cancel = PrepCancel::default();
+    {
+        let mut jobs = state.jobs.lock().expect("jobs lock");
+        if jobs.contains_key(&args.job_id) {
+            return Err(fail("invalid_input", format!("job {} is already running", args.job_id)));
+        }
+        jobs.insert(args.job_id.clone(), cancel.clone());
+    }
+    if let Some(path) = input.to_str() {
+        state.mix_paths.lock().expect("mix paths lock").insert(path.to_owned());
+    }
+    let (analysis, splitter, library) = (state.analysis.clone(), state.splitter.clone(), state.library.clone());
+    let (job, model) = (args.job_id.clone(), args.model_id.unwrap_or_else(|| prep::DEFAULT_MODEL.into()));
     let events = app.clone();
     let done = tauri::async_runtime::spawn_blocking(move || {
-        let mut emit = |value: Value| {
+        let services = prep::Services { analysis: &analysis, splitter: &splitter, library: library.as_ref() };
+        let request = prep::Request { job_id: &job, input: &input, track: Some((&args.plugin_id, &args.track_id)), model_id: &model };
+        prep::prepare(&services, &request, &cancel, &mut |value: Value| {
             let _ = events.emit("prep://event", value);
-        };
-        prep::prepare(&ctx, &job, &input, &model, &cancel, &mut emit)
+        })
     })
     .await
-    .map_err(|e| fail("internal", e.to_string()))?;
+    .map_err(|e| fail("internal", e.to_string()));
     state.jobs.lock().expect("jobs lock").remove(&args.job_id);
-    done.map(|p| json!(p)).map_err(|e| json!(e))
+    done?.map(|p| json!(p)).map_err(|e| json!(e))
 }
 
-/// Resolves a source track (or takes a file), decodes, analyses the grid and splits stems; returns what `deck.load` needs.
+/// Resolves a source track, decodes it once, analyses it (announcing the mix load in `prep.analysed`) and splits its stems;
+/// returns what `deck.load` needs.
 #[tauri::command]
 async fn track_prepare(app: AppHandle, state: State<'_, AppState>, args: PrepareArgs) -> Result<Value, Value> {
     prepare_job(app, &state, args).await
@@ -176,18 +217,179 @@ async fn track_prepare(app: AppHandle, state: State<'_, AppState>, args: Prepare
 
 #[tauri::command]
 fn track_cancel(state: State<AppState>, job_id: String) {
-    if let Some(token) = state.jobs.lock().expect("jobs lock").get(&job_id) {
-        token.cancel();
+    let cancel = state.jobs.lock().expect("jobs lock").get(&job_id).cloned();
+    if let Some(cancel) = cancel {
+        cancel.cancel();
     }
 }
 
-/// Per-stem peaks of a split track (`waveform` module); raw bytes, so a long track crosses the bridge without JSON.
+/// The stems waveform in the layout the first deck bridge reads (u32 version 1, u32 bins, f32 bins per second, then the
+/// eight lanes): the header of waveform v2's detail section, which holds the same lanes.
+fn stems_waveform_v1(v2: &[u8]) -> Result<Vec<u8>, AnalysisFailure> {
+    let malformed = || AnalysisFailure { code: "cache_io_failed", message: "the stems waveform is malformed".into() };
+    let bins = u32::from_le_bytes(v2.get(8..12).ok_or_else(malformed)?.try_into().map_err(|_| malformed())?);
+    let detail = v2.get(32..32 + 8 * bins as usize).ok_or_else(malformed)?;
+    let mut out = Vec::with_capacity(12 + detail.len());
+    out.extend(1u32.to_le_bytes());
+    out.extend(bins.to_le_bytes());
+    out.extend(v2.get(12..16).ok_or_else(malformed)?);
+    out.extend(detail);
+    Ok(out)
+}
+
+/// Per-stem levels of a split track for the deck view, from the analysis cache's stems waveform.
 #[tauri::command]
-async fn track_waveform(state: State<'_, AppState>, track_hash: String, model_id: String) -> Result<tauri::ipc::Response, waveform::WaveformError> {
-    let (cache, store) = (state.paths.cache.clone(), state.paths.data.join("waveforms"));
-    tauri::async_runtime::spawn_blocking(move || waveform::waveform(&cache, &store, &track_hash, &model_id))
+async fn track_waveform(state: State<'_, AppState>, track_hash: String, model_id: String) -> Result<tauri::ipc::Response, AnalysisFailure> {
+    let analysis = state.analysis.clone();
+    tauri::async_runtime::spawn_blocking(move || analysis.analyzer().cache().waveform_stems(&track_hash, &model_id).map_err(AnalysisFailure::from).and_then(|v2| stems_waveform_v1(&v2)))
         .await
-        .map_err(|e| waveform::WaveformError { code: "io_error", message: e.to_string() })?
+        .map_err(|e| AnalysisFailure { code: "cache_io_failed", message: e.to_string() })?
+        .map(tauri::ipc::Response::new)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultInput {
+    track_hash: String,
+    #[serde(default)]
+    effective: bool,
+}
+
+/// The cached `analysis-result` of a track hash, `null` when never analysed; with `effective`, the library's overrides applied.
+#[tauri::command]
+async fn analysis_result(state: State<'_, AppState>, input: ResultInput) -> Result<Option<AnalysisResult>, AnalysisFailure> {
+    let (analysis, library) = (state.analysis.clone(), state.library.clone());
+    tauri::async_runtime::spawn_blocking(move || analysis.result(&input.track_hash, input.effective, library.as_ref())).await.map_err(|e| AnalysisFailure { code: "cache_io_failed", message: e.to_string() })?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubmitInput {
+    job_id: String,
+    track: String,
+    priority: Priority,
+    #[serde(default)]
+    force: bool,
+}
+
+/// Admits library tracks to the queue, then resolves and enqueues them one after the other in the background.
+fn feed(state: &AppState, admitted: Vec<(analysis_service::Admitted, mint_studio_library::Track)>, force: bool) {
+    let (analysis, plugins, library) = (state.analysis.clone(), state.plugins.clone(), state.library.clone());
+    tauri::async_runtime::spawn(async move {
+        for (job, track) in admitted {
+            let Some(location) = tracks::location(&track) else {
+                analysis.fail(job, AnalysisFailure { code: "decode_failed", message: format!("track {} has no available location", track.uid) });
+                continue;
+            };
+            match tracks::resolve(&plugins, library.as_ref(), &location.plugin_id, &location.track_id).await {
+                // A stale identity means the file changed since it was hashed: decode it rather than trust the old hash.
+                Ok(path) => {
+                    let known = track.content_hash.clone().filter(|_| track.identity == mint_studio_library::Identity::Content);
+                    analysis.enqueue(job, path, known, force, Some(track.uid.clone()));
+                }
+                Err(error) => analysis.fail(job, AnalysisFailure { code: "decode_failed", message: error["message"].as_str().unwrap_or("the audio could not be resolved").to_owned() }),
+            }
+        }
+    });
+}
+
+/// Queues one library track; `job_id` names it in every `analysis://event`.
+#[tauri::command]
+fn analysis_submit(state: State<AppState>, input: SubmitInput) -> Result<(), AnalysisFailure> {
+    let library = state.library()?;
+    let track = tracks::by_uid(library, std::slice::from_ref(&input.track)).map_err(|e| AnalysisFailure { code: "cache_io_failed", message: e })?.pop().ok_or_else(|| invalid(format!("no track {}", input.track)))?;
+    let job = state.analysis.admit(&input.job_id, input.priority)?;
+    feed(&state, vec![(job, track)], input.force);
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchInput {
+    tracks: Option<Vec<String>>,
+    #[serde(rename = "crate")]
+    crate_uid: Option<String>,
+    all: Option<bool>,
+    #[serde(default)]
+    force: bool,
+}
+
+/// Queues library tracks, a crate's tracks or the whole library at batch priority; answers the job id of each track.
+#[tauri::command]
+fn analysis_batch(state: State<AppState>, input: BatchInput) -> Result<Value, AnalysisFailure> {
+    let library = state.library()?;
+    let listed = match (&input.tracks, &input.crate_uid, input.all) {
+        (Some(uids), None, None) => tracks::by_uid(library, uids),
+        (None, Some(uid), None) => tracks::all(library, Some(uid)),
+        (None, None, Some(true)) => tracks::all(library, None),
+        _ => return Err(invalid("name exactly one of tracks, crate or all: true")),
+    }
+    .map_err(|message| AnalysisFailure { code: "cache_io_failed", message })?;
+    let batch = format!("batch-{}-{}", std::process::id(), state.batches.fetch_add(1, Ordering::Relaxed));
+    let mut admitted = Vec::with_capacity(listed.len());
+    let mut jobs = Vec::with_capacity(listed.len());
+    for (i, track) in listed.into_iter().enumerate() {
+        let job_id = format!("{batch}:{i}");
+        jobs.push(json!({"job_id": job_id, "track": track.uid}));
+        admitted.push((state.analysis.admit(&job_id, Priority::Batch)?, track));
+    }
+    feed(&state, admitted, input.force);
+    Ok(json!({"jobs": jobs}))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PriorityInput {
+    job_id: String,
+    priority: Priority,
+}
+
+#[tauri::command]
+fn analysis_set_priority(state: State<AppState>, input: PriorityInput) {
+    state.analysis.set_priority(&input.job_id, input.priority);
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JobInput {
+    job_id: String,
+}
+
+#[tauri::command]
+fn analysis_cancel(state: State<AppState>, input: JobInput) {
+    state.analysis.cancel(&input.job_id);
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MixWaveformInput {
+    track_hash: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StemsWaveformInput {
+    track_hash: String,
+    model_id: String,
+}
+
+/// `waveform-mix.v2.bin`, raw; `invalid_input` until the track's `analysis.waveform`.
+#[tauri::command]
+async fn analysis_waveform_mix(state: State<'_, AppState>, input: MixWaveformInput) -> Result<tauri::ipc::Response, AnalysisFailure> {
+    let analysis = state.analysis.clone();
+    tauri::async_runtime::spawn_blocking(move || analysis.analyzer().cache().waveform_mix(&input.track_hash).ok_or_else(|| invalid(format!("no mix waveform for {:?} yet", input.track_hash))))
+        .await
+        .map_err(|e| AnalysisFailure { code: "cache_io_failed", message: e.to_string() })?
+        .map(tauri::ipc::Response::new)
+}
+
+/// `waveform-stems.<model>.v2.bin`, raw, built from the stems entry on first call; `stems_not_ready` without a finished split.
+#[tauri::command]
+async fn analysis_waveform_stems(state: State<'_, AppState>, input: StemsWaveformInput) -> Result<tauri::ipc::Response, AnalysisFailure> {
+    let analysis = state.analysis.clone();
+    tauri::async_runtime::spawn_blocking(move || analysis.analyzer().cache().waveform_stems(&input.track_hash, &input.model_id).map_err(AnalysisFailure::from))
+        .await
+        .map_err(|e| AnalysisFailure { code: "cache_io_failed", message: e.to_string() })?
         .map(tauri::ipc::Response::new)
 }
 
@@ -323,9 +525,33 @@ fn document_remove(store: State<AppDocuments>, kind: Kind, name: String) -> Resu
     store.0.remove(kind, &name)
 }
 
+/// The beats model when its weights and a runtime are installed, else DSP only.
+fn analysis_models(paths: &Paths) -> ModelSet {
+    match mint_studio_stems::registry::Registry::open(&paths.models) {
+        Ok(registry) => ModelSet::installed(&registry, &paths.runtime, &mint_studio_stems::cache::Cache::new(&paths.cache).bench_path()),
+        Err(_) => ModelSet::none(),
+    }
+}
+
 fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     let paths = Paths::resolve(app)?;
     paths.seed_models()?;
+    let library_root = paths.data.join("library");
+    let opened = library_service::open(&library_root);
+    if let Err(e) = &opened {
+        eprintln!("library not opened: {e}");
+    }
+    let library = opened.as_ref().ok().cloned();
+    let analysis_events = app.clone();
+    let analysis = Arc::new(AnalysisService::start(
+        &paths.cache,
+        analysis_models(&paths),
+        AnalysisQueue::default_workers(),
+        library.clone(),
+        Arc::new(move |event| {
+            let _ = analysis_events.emit("analysis://event", event);
+        }),
+    ));
     let plugin_paths = PluginPaths { data_root: paths.data.join("plugin-data"), state_file: paths.data.join("plugins.json"), audio_cache: paths.cache.join("audio") };
     let plugins = Arc::new(PluginService::new(plugin_paths, plugins::node_runtime(app.path().resource_dir().ok().as_deref()))?);
     let notices = app.clone();
@@ -338,19 +564,74 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
             let _ = notices.emit("hardware://notice", notice);
         }),
     )?);
-    Ok(AppState { paths, engine: Mutex::new(None), plugins, hardware, automix: Automix::default(), jobs: Mutex::new(HashMap::new()), sample_rate: Arc::new(Mutex::new(44_100)) })
+    let library_events = app.clone();
+    let library_service = Arc::new(LibraryService::new(
+        opened,
+        library_root,
+        library_service::Deps {
+            plugins: plugins.clone(),
+            analysis: analysis.clone(),
+            cache_dir: paths.cache.clone(),
+            models_dir: paths.models.clone(),
+            runtime: tauri::async_runtime::handle().inner().clone(),
+        },
+        Arc::new(move |event| {
+            let _ = library_events.emit("library://event", event);
+        }),
+    ));
+    let splitter = Arc::new(Splitter::new(PrepContext { cache_dir: paths.cache.clone(), models_dir: paths.models.clone(), runtime_dir: paths.runtime.clone() }));
+    Ok(AppState {
+        paths,
+        engine: Mutex::new(None),
+        plugins,
+        hardware,
+        automix: Automix::default(),
+        library,
+        library_service,
+        analysis,
+        splitter,
+        jobs: Mutex::new(HashMap::new()),
+        mix_paths: Arc::default(),
+        batches: AtomicU64::new(0),
+        sample_rate: Arc::new(Mutex::new(44_100)),
+    })
+}
+
+/// Serves `<scheme>://localhost/<track uid>`: the track's cover from its source, or 404.
+fn serve_artwork(app: AppHandle, uid: String, responder: tauri::UriSchemeResponder) {
+    tauri::async_runtime::spawn(async move {
+        let service = app.state::<AppState>().library_service.clone();
+        let response = match service.artwork(&uid).await {
+            Ok((mime, bytes)) => tauri::http::Response::builder().status(200).header("Content-Type", mime).header("Cache-Control", "max-age=3600").body(bytes),
+            Err(e) => tauri::http::Response::builder().status(404).header("Content-Type", "text/plain").body(e.message.into_bytes()),
+        };
+        responder.respond(response.unwrap_or_default());
+    });
 }
 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol(ARTWORK_SCHEME, |ctx, request, responder| {
+            let uid = request.uri().path().trim_start_matches('/').to_owned();
+            serve_artwork(ctx.app_handle().clone(), uid, responder);
+        })
+        // A library recovered at open is announced again once the page (and its listeners) has loaded.
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Some(recovered) = webview.try_state::<AppState>().and_then(|state| state.library_service.recovered()) {
+                    let _ = webview.emit("library://event", recovered);
+                }
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(AppDocuments(Store::new(handle.path().app_data_dir()?)));
             let state = build_state(&handle)?;
             let (plugins, dirs) = (state.plugins.clone(), state.paths.plugins.clone());
             let mut changes = plugins.registry().subscribe();
+            tauri::async_runtime::spawn(state.library_service.clone().follow_sources(plugins.registry().subscribe()));
             let changed = handle.clone();
             tauri::async_runtime::spawn(async move {
                 for failure in plugins.load_dirs(&dirs).await {
@@ -371,11 +652,72 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             document_list, document_read, document_write, document_remove,
             engine_send, engine_status, engine_reconnect, track_prepare, track_cancel, track_waveform,
+            analysis_result, analysis_submit, analysis_batch, analysis_set_priority, analysis_cancel, analysis_waveform_mix, analysis_waveform_stems,
             plugins_list, plugins_set_enabled, plugins_configure, plugins_grant_folder, plugins_revoke_folder,
             plugins_auth_state, plugins_sign_in, plugins_sign_out, source_list, source_search,
             hardware_snapshot, hardware_pin, hardware_learn_start, hardware_learn_cancel, hardware_learn_assign,
-            automix_plan, automix_check, automix_apply, automix_stop, automix_status
+            automix_plan, automix_check, automix_apply, automix_stop, automix_status,
+            library_commands::library_tracks_query, library_commands::library_tracks_get, library_commands::library_tracks_lookup,
+            library_commands::library_tracks_ensure, library_commands::library_tracks_update, library_commands::library_tracks_tag,
+            library_commands::library_tracks_set_content_hash, library_commands::library_tracks_relocate, library_commands::library_tracks_remove,
+            library_commands::library_crates_tree, library_commands::library_crates_create, library_commands::library_crates_update,
+            library_commands::library_crates_delete, library_commands::library_crates_add, library_commands::library_crates_remove,
+            library_commands::library_crates_reorder,
+            library_commands::library_tags_catalog, library_commands::library_tags_create_category, library_commands::library_tags_create,
+            library_commands::library_tags_update, library_commands::library_tags_delete,
+            library_commands::library_cues_get, library_commands::library_cues_put, library_commands::library_cues_save_deck,
+            library_commands::library_cues_for_deck,
+            library_commands::library_grid_get, library_commands::library_grid_put, library_commands::library_grid_lock,
+            library_commands::library_grid_clear, library_commands::library_grid_save_deck,
+            library_commands::library_edits_list, library_commands::library_edits_put, library_commands::library_edits_delete,
+            library_commands::library_clips_list, library_commands::library_clips_import, library_commands::library_clips_incoming_path,
+            library_commands::library_clips_add_captured, library_commands::library_clips_update, library_commands::library_clips_delete,
+            library_commands::library_clip_ref,
+            library_commands::library_pads_list, library_commands::library_pads_put, library_commands::library_pads_delete,
+            library_commands::library_sets_list, library_commands::library_sets_get, library_commands::library_sets_put,
+            library_commands::library_sets_delete,
+            library_commands::library_history_sessions, library_commands::library_history_get, library_commands::library_history_record_play,
+            library_commands::library_history_end_session, library_commands::library_history_rename, library_commands::library_history_delete,
+            library_commands::library_scan_start, library_commands::library_job_cancel, library_commands::library_rekordbox_import,
+            library_commands::library_rekordbox_export, library_commands::library_club_export, library_commands::library_report_read,
+            library_commands::system_pick_file, library_commands::system_pick_folder, library_commands::system_pick_save_file,
+            library_commands::system_reveal
         ])
         .run(tauri::generate_context!())
         .expect("the Mint Studio window failed to start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mix_paths_are_found_live_and_in_export_scripts() {
+        let live = json!({"cmd": "deck.load", "deck": 1, "mix": {"path": "/music/a.wav", "track_hash": "h"}});
+        assert_eq!(mix_paths(&live), ["/music/a.wav"]);
+        let export = json!({"cmd": "export.start", "script": [{"cmd": "deck.load", "mix": {"path": "/music/b.flac"}}, {"cmd": "deck.play"}]});
+        assert_eq!(mix_paths(&export), ["/music/b.flac"]);
+        assert!(mix_paths(&json!({"cmd": "deck.load", "stems": {"track_hash": "h", "model_id": "m"}})).is_empty());
+    }
+
+    #[test]
+    fn the_first_deck_bridge_reads_the_detail_lanes_of_waveform_v2() {
+        let bins = 3u32;
+        let mut v2 = b"MSWF".to_vec();
+        v2.extend(2u16.to_le_bytes());
+        v2.extend([1u8, 8]);
+        v2.extend(bins.to_le_bytes());
+        v2.extend(100f32.to_le_bytes());
+        v2.extend(bins.to_le_bytes());
+        v2.extend(44_100u32.to_le_bytes());
+        v2.extend(1323u64.to_le_bytes());
+        v2.extend((0..8 * bins as u8).collect::<Vec<u8>>());
+        v2.extend([255u8; 8 * 3]);
+        let v1 = stems_waveform_v1(&v2).unwrap();
+        assert_eq!(&v1[..4], &1u32.to_le_bytes());
+        assert_eq!(&v1[4..8], &bins.to_le_bytes());
+        assert_eq!(&v1[8..12], &100f32.to_le_bytes());
+        assert_eq!(&v1[12..], (0..24u8).collect::<Vec<u8>>().as_slice());
+        assert_eq!(stems_waveform_v1(&v2[..40]).unwrap_err().code, "cache_io_failed");
+    }
 }

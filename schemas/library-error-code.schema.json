@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-error-code.schema.json",
+  "title": "Library error code",
+  "description": "Stable machine-readable error code of the library domain (docs/library.md, Errors).",
+  "type": "string",
+  "enum": [
+    "not_found",
+    "invalid_argument",
+    "invalid_rule",
+    "invalid_query",
+    "invalid_cursor",
+    "duplicate_name",
+    "cycle",
+    "not_a_folder",
+    "grid_locked",
+    "busy",
+    "read_only",
+    "schema_too_new",
+    "corrupt",
+    "io_failed",
+    "source_unavailable",
+    "not_resolvable",
+    "xml_invalid",
+    "no_space",
+    "target_invalid",
+    "cancelled"
+  ]
+}

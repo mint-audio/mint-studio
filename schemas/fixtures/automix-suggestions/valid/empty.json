@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "from": {
+    "plugin_id": "local-files",
+    "track_id": "out"
+  },
+  "master_bpm": 125,
+  "suggestions": [],
+  "skipped": []
+}

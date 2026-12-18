@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "licenses": [{ "asset": { "kind": "model", "id": "roformer" }, "spdx": "MIT", "accepted_at": "2026-12-17T10:00:00Z" }],
+  "local_packs": []
+}

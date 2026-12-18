@@ -1,0 +1,596 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-track.schema.json",
+  "title": "Library track",
+  "description": "One track in the library (docs/library.md, Tracks): identity, locations, effective metadata, analysis summary and user fields. Also holds the shared definitions of the library-* schemas.",
+  "type": "object",
+  "required": [
+    "uid",
+    "identity",
+    "content_hash",
+    "locations",
+    "meta",
+    "overrides",
+    "analysis",
+    "user",
+    "stats",
+    "flags",
+    "added_at",
+    "updated_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "$ref": "#/$defs/uid"
+    },
+    "identity": {
+      "enum": [
+        "provisional",
+        "content",
+        "stale"
+      ],
+      "description": "provisional: no content hash yet. content: content_hash matches the primary location as last seen. stale: hash known but the file's size or mtime changed; re-hash queued."
+    },
+    "content_hash": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/contentHash"
+        }
+      ]
+    },
+    "locations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/location"
+      },
+      "description": "Exactly one has primary: true."
+    },
+    "meta": {
+      "$ref": "#/$defs/meta"
+    },
+    "overrides": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "title",
+          "artist",
+          "album",
+          "genre",
+          "year",
+          "label",
+          "key"
+        ]
+      },
+      "description": "Fields of meta set by the user (or a rekordbox import) rather than the source or analysis."
+    },
+    "analysis": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/analysisSummary"
+        }
+      ]
+    },
+    "user": {
+      "type": "object",
+      "required": [
+        "rating",
+        "colour",
+        "comment",
+        "tags"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rating": {
+          "$ref": "#/$defs/rating"
+        },
+        "colour": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/colour"
+            }
+          ]
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/uid"
+          }
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": [
+        "play_count",
+        "last_played_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "play_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_played_at": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "format": "date-time"
+            }
+          ]
+        }
+      }
+    },
+    "flags": {
+      "type": "object",
+      "required": [
+        "has_stems",
+        "has_cues",
+        "has_edits",
+        "grid_locked",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "has_stems": {
+          "type": "boolean"
+        },
+        "has_cues": {
+          "type": "boolean"
+        },
+        "has_edits": {
+          "type": "boolean"
+        },
+        "grid_locked": {
+          "type": "boolean"
+        },
+        "missing": {
+          "type": "boolean",
+          "description": "No location has status ok."
+        }
+      }
+    },
+    "added_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "const": "provisional"
+          }
+        },
+        "required": [
+          "identity"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "content_hash": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "content_hash": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uid": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "ULID (Crockford base32, upper case). Library-wide unique; never reused."
+    },
+    "contentHash": {
+      "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash"
+    },
+    "pluginId": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+    },
+    "rating": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5
+    },
+    "colour": {
+      "enum": [
+        "pink",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "aqua",
+        "blue",
+        "purple"
+      ],
+      "description": "Fixed track palette, the rekordbox track colours: pink #FF007F, red #FF0000, orange #FFA500, yellow #FFFF00, green #00FF00, aqua #25FDE9, blue #0000FF, purple #660099."
+    },
+    "rgb": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+    },
+    "key": {
+      "type": "object",
+      "required": [
+        "tonic",
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tonic": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 11,
+          "description": "Pitch class, 0 = C (as automix-request)."
+        },
+        "mode": {
+          "enum": [
+            "major",
+            "minor"
+          ]
+        }
+      }
+    },
+    "stem": {
+      "enum": [
+        "voice",
+        "drums",
+        "bass",
+        "rest"
+      ]
+    },
+    "location": {
+      "type": "object",
+      "required": [
+        "plugin_id",
+        "track_id",
+        "status",
+        "primary",
+        "seen_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plugin_id": {
+          "$ref": "#/$defs/pluginId"
+        },
+        "track_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "missing",
+            "unavailable"
+          ],
+          "description": "missing: a complete scan of the source did not see it. unavailable: the source is disabled, signed out or offline."
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "change_token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The source's contentChangeToken as last indexed (plugin-api revision 1); absent when the source sends none."
+        },
+        "file": {
+          "type": "object",
+          "required": [
+            "path",
+            "size_bytes"
+          ],
+          "additionalProperties": false,
+          "description": "Local file facts, when known: from Track.fileSize and a file-kind track.resolve (Local files), or the path itself (app.mint.studio.file).",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "seen_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": [
+        "title",
+        "artist",
+        "bpm",
+        "key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "genre": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 4009
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "source_comment": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "The file's or source's comment, read-only; the user's comment is user.comment."
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bpm": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 400
+            }
+          ],
+          "description": "Effective tempo: the grid override's first marker, else analysis.bpm, else null. What search, sort, facets and rules use."
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/key"
+            }
+          ],
+          "description": "Effective key: the user's key override, else analysis.key, else null."
+        },
+        "artwork": {
+          "type": "string",
+          "minLength": 1,
+          "description": "As the source reports it (plugin-api Track.artwork)."
+        },
+        "bpm_hint": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Source-supplied tempo; a hint, never truth."
+        },
+        "key_hint": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "extra": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Kept for rekordbox round trips; not searchable.",
+          "properties": {
+            "composer": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "remixer": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "grouping": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "mix": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "track_number": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "disc_number": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "analysisSummary": {
+      "type": "object",
+      "required": [
+        "bpm",
+        "key",
+        "energy",
+        "loudness_lufs",
+        "grid_trust",
+        "beats_per_bar",
+        "downbeat_index",
+        "analyzed_at",
+        "analysis_version"
+      ],
+      "additionalProperties": false,
+      "description": "Copied from the analysis result for search and sort; the full result stays in the analysis cache.",
+      "properties": {
+        "bpm": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 400
+            }
+          ]
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/key"
+            }
+          ]
+        },
+        "energy": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          ]
+        },
+        "loudness_lufs": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": -70,
+              "maximum": 6
+            }
+          ]
+        },
+        "grid_trust": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          ]
+        },
+        "beats_per_bar": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 12
+            }
+          ],
+          "description": "analysis-result grid.beats_per_bar; null when grid is null (no grid)."
+        },
+        "downbeat_index": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ],
+          "description": "analysis-result grid.downbeat_index: the index into the grid's beats of the first downbeat (bars start at beats downbeat_index + k * beats_per_bar). Null exactly when beats_per_bar is null."
+        },
+        "analyzed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "analysis_version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "analysis-result analysis_version."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "beats_per_bar": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "beats_per_bar"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "downbeat_index": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "downbeat_index": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

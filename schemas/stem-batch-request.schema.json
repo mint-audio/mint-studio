@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-batch-request.schema.json",
+  "title": "Stem batch request",
+  "description": "Split many tracks without loading a deck. Runs below deck loads; items already cached finish as cached. Item ids are unique within the batch.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "batch_id",
+    "model_id",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "batch_id": {
+      "$ref": "#/$defs/id"
+    },
+    "model_id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+    },
+    "hop_percent": {
+      "enum": [
+        50,
+        75,
+        100
+      ]
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "input"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "$ref": "#/$defs/id"
+          },
+          "input": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Absolute path of a decodable audio file (a source plugin's resolved local file)."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    }
+  }
+}

@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "clip.captured", "seq": 13, "client": "ui", "deck": 2, "row": 2, "column": 1, "stems": [], "clip": { "path": "/home/dj/Music/Mint Studio/clips/capture-0002.wav", "bpm": 128, "beats": 16 }, "source_regions": [{ "source_beat": 32, "beats": 16 }], "frames": 330750 }

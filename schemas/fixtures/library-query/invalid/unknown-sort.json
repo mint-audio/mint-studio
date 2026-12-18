@@ -1,0 +1,9 @@
+{
+  "sort": [
+    {
+      "field": "mood",
+      "dir": "asc"
+    }
+  ],
+  "limit": 10
+}

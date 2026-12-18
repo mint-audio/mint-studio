@@ -11,9 +11,28 @@
     "seed": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/seed" },
     "options": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/options" },
     "tracks": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/track" } },
-    "base": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json", "description": "The arrangement to re-run. Its locked songs, parts and transitions are kept as they are, its excluded tracks stay out, and the new arrangement has revision base.revision + 1." }
+    "base": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json", "description": "The arrangement to re-run. Its locked songs, parts and transitions are kept as they are, its excluded tracks stay out, and the new arrangement has revision base.revision + 1." },
+    "preview": { "$ref": "#/$defs/preview" }
   },
+  "dependentSchemas": { "preview": { "properties": { "base": false } } },
   "$defs": {
+    "preview": {
+      "description": "Plan only the change from one track into the next: tracks must be exactly these two, in this order. The arrangement holds lead_bars of from, the transition, and tail_bars of to, and has preview true.",
+      "type": "object",
+      "required": ["from", "to", "lead_bars", "tail_bars"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/trackRef" },
+        "to": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/trackRef" },
+        "kind": { "enum": ["swap", "tease", "drop", "fade", "cut"], "description": "Absent: the kind automix::suggest gives this pair with the same bold." },
+        "from_beat": { "type": "number", "minimum": 0, "description": "Track beat of from where the change starts. Absent: chosen by the rule in docs/automix.md." },
+        "to_beat": { "type": "number", "minimum": 0, "description": "Track beat of to reached when the change ends (its landing). Absent: chosen as plan lands a song with stay short." },
+        "shift_semitones": { "type": "integer", "minimum": -2, "maximum": 2, "description": "deck.pitch of to. Absent: the shift suggest gives." },
+        "master_bpm": { "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/bpm", "description": "Mix tempo while from plays. Absent: from's own bpm." },
+        "lead_bars": { "type": "integer", "minimum": 1, "maximum": 16, "description": "Bars of from before the change. They must also cover load_lead_ms + margin_ms, or validate reports load_lead_short." },
+        "tail_bars": { "type": "integer", "minimum": 1, "maximum": 16 }
+      }
+    },
     "track": {
       "type": "object",
       "required": ["track", "track_hash", "duration_seconds", "bpm", "beats", "downbeat_index", "beats_per_bar", "key", "energy", "stems", "sections"],
@@ -56,14 +75,14 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["start_beat", "end_beat", "kind", "has_voice"],
+            "required": ["start_beat", "end_beat", "kind"],
             "additionalProperties": false,
             "properties": {
               "start_beat": { "type": "number", "minimum": 0 },
               "end_beat": { "type": "number", "minimum": 0 },
-              "kind": { "enum": ["intro", "verse", "chorus", "drop", "break", "bridge", "outro", "other"] },
+              "kind": { "enum": ["intro", "verse", "build", "chorus", "drop", "break", "bridge", "outro", "other"] },
               "energy": { "type": "number", "minimum": 0, "maximum": 1 },
-              "has_voice": { "type": "boolean" }
+              "has_voice": { "type": "boolean", "description": "Absent when the analysis had no voice stem: the stretch counts as 0.6 sung." }
             }
           }
         }

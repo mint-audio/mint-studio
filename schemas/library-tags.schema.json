@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-tags.schema.json",
+  "title": "Library tag catalog",
+  "description": "Tag categories and their tags, rekordbox My Tag style (docs/library.md, Tags). Ordered by position; names unique within their parent, case-insensitively.",
+  "type": "object",
+  "required": ["categories"],
+  "additionalProperties": false,
+  "properties": {
+    "categories": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": ["uid", "name", "position", "tags"],
+        "additionalProperties": false,
+        "properties": {
+          "uid": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "position": { "type": "integer", "minimum": 0 },
+          "tags": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "required": ["uid", "name", "position", "count"],
+              "additionalProperties": false,
+              "properties": {
+                "uid": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+                "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "position": { "type": "integer", "minimum": 0 },
+                "count": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -171,6 +171,11 @@ impl OidcSession {
         OidcSession { config, http, keychain, memory: Mutex::new(Memory::default()), changing: Mutex::new(()) }
     }
 
+    /// The server this session signs in to.
+    pub fn server_url(&self) -> &Url {
+        &self.config.server_url
+    }
+
     async fn call(&self, url: Url, payload: Option<FetchRequestBody>) -> Result<(u16, Vec<u8>), AuthError> {
         let mut request = FetchRequest::get(url);
         if let Some(payload) = payload {

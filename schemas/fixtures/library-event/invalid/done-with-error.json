@@ -1,0 +1,12 @@
+{
+  "type": "library.job",
+  "job": "01JF8Z3K7Q0000000000000901",
+  "kind": "scan",
+  "state": "done",
+  "done": 0,
+  "total": 0,
+  "error": {
+    "code": "io_failed",
+    "message": "x"
+  }
+}

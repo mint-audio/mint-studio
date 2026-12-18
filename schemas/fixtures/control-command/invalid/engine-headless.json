@@ -1,0 +1,1 @@
+{"id":"deck.play","label":"Play","scope":"engine","effect":"write","undoable":false,"headless":true,"heavy":false,"stops_music":false,"workspaces":["booth"],"params":{"type":"object","additionalProperties":false},"calls":["engine:deck.play"],"since":1}

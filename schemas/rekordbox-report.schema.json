@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/rekordbox-report.schema.json",
+  "title": "rekordbox XML import or export report",
+  "description": "Report of rekordbox_import or rekordbox_export (docs/library.md, rekordbox XML). Written next to the library as reports/rekordbox-<direction>-<timestamp>.json and returned.",
+  "type": "object",
+  "required": ["schema_version", "direction", "file", "started_at", "finished_at", "counts", "lost", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "direction": { "enum": ["import", "export"] },
+    "file": { "type": "string", "minLength": 1, "description": "Absolute path of the XML read or written." },
+    "product": { "type": "string", "description": "import: PRODUCT Name and Version from the file." },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "counts": {
+      "type": "object",
+      "required": ["tracks", "tracks_created", "tracks_matched", "tracks_file_missing", "folders", "playlists", "playlist_entries", "hot_cues", "memory_cues", "loops", "memory_cues_deduplicated", "grids"],
+      "additionalProperties": false,
+      "description": "import: what was read and applied. export: what was written (tracks_created and tracks_matched are 0).",
+      "properties": {
+        "tracks": { "type": "integer", "minimum": 0 },
+        "tracks_created": { "type": "integer", "minimum": 0 },
+        "tracks_matched": { "type": "integer", "minimum": 0 },
+        "tracks_file_missing": { "type": "integer", "minimum": 0 },
+        "folders": { "type": "integer", "minimum": 0 },
+        "playlists": { "type": "integer", "minimum": 0 },
+        "playlist_entries": { "type": "integer", "minimum": 0 },
+        "hot_cues": { "type": "integer", "minimum": 0 },
+        "memory_cues": { "type": "integer", "minimum": 0 },
+        "loops": { "type": "integer", "minimum": 0 },
+        "memory_cues_deduplicated": { "type": "integer", "minimum": 0 },
+        "grids": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "lost": {
+      "type": "array",
+      "description": "Information that could not be carried over, one entry per kind with a count.",
+      "items": {
+        "type": "object",
+        "required": ["what", "count"],
+        "additionalProperties": false,
+        "properties": {
+          "what": { "enum": ["fade_marks", "load_marks", "hot_cues_over_8", "tags", "smart_crate_rules", "edit_lists", "clips", "pad_presets", "sets", "history", "active_loop", "energy", "loudness", "sections", "stems", "cue_beats", "grid_lock", "non_4_4_meter", "unresolved_playlist_entries", "remote_tracks"] },
+          "count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "enum": ["location_unparsable", "file_missing", "duplicate_location", "grid_locked", "cue_out_of_range", "rating_nonstandard", "colour_nonstandard", "key_unparsable", "tempo_unordered", "playlist_entry_unknown", "duplicate_name_renamed", "hot_cue_index_conflict", "hot_cue_demoted", "meter_unsupported", "cue_point_conflict"] },
+          "message": { "type": "string" },
+          "xml_track_id": { "type": "string", "description": "TrackID in the XML." },
+          "track": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" }
+        }
+      }
+    },
+    "into_folder": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid", "description": "import: the folder the PLAYLISTS tree was placed under." }
+  }
+}

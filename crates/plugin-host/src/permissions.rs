@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use url::Url;
@@ -152,6 +152,58 @@ impl Permissions {
     }
 }
 
+impl Permissions {
+    /// Requires an absolute `path` to lie inside a granted user-selected root, as `track.locate` needs. The file need
+    /// not exist: the part that exists is resolved (symlinks included) and the rest may not climb out with `..`.
+    pub fn check_in_roots(&self, path: &Path) -> Result<(), PermissionDenied> {
+        let outside = || PermissionDenied(format!("{} is outside the folders granted to this plugin", path.display()));
+        if !path.is_absolute() {
+            return Err(PermissionDenied(format!("{} is not an absolute path", path.display())));
+        }
+        let resolved = resolve_existing(path).ok_or_else(outside)?;
+        let roots = self.user_folders.lock().expect("folder grants lock");
+        if roots.iter().any(|root| resolved.starts_with(root) || resolved.starts_with(plain_path(root))) {
+            Ok(())
+        } else {
+            Err(outside())
+        }
+    }
+}
+
+/// Canonicalizes the longest existing ancestor of `path` and appends the missing names. When nothing on the path
+/// resolves (a Windows volume that is offline), the path is taken as written. `None` when a missing part is `..`
+/// (it could climb out of the resolved directory).
+fn resolve_existing(path: &Path) -> Option<PathBuf> {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(base) = existing.canonicalize() {
+            return Some(missing.into_iter().rev().fold(base, |dir, name| dir.join(name)));
+        }
+        match (existing.file_name(), existing.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => break,
+        }
+    }
+    as_written(path)
+}
+
+/// `path` without `.` components; `None` if it has a `..`.
+fn as_written(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => return None,
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
+
 fn plain_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
@@ -165,5 +217,49 @@ impl PermissionRequest {
     pub fn exceeds(&self, granted: &PermissionRequest) -> bool {
         let more = |a: &[String], b: &[String]| a.iter().any(|x| !b.contains(x));
         more(&self.network, &granted.network) || more(&self.keychain, &granted.keychain) || self.folders.iter().any(|f| !granted.folders.contains(f))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder_plugin() -> Permissions {
+        let request = PermissionRequest { folders: vec![FolderGrant::UserSelected], ..Default::default() };
+        Permissions::resolve(&request, &Settings::new(), PathBuf::from("plugin-data"))
+    }
+
+    #[test]
+    fn a_granted_root_that_has_gone_away_still_holds_its_paths() {
+        let scratch = tempfile::tempdir().unwrap();
+        let music = scratch.path().join("Music");
+        std::fs::create_dir_all(music.join("House")).unwrap();
+        let permissions = folder_plugin();
+        permissions.grant_folder(&music).unwrap();
+        let music = music.canonicalize().unwrap();
+        std::fs::remove_dir_all(&music).unwrap();
+
+        assert_eq!(permissions.check_in_roots(&music.join("House/Night Drive.wav")), Ok(()), "an unplugged root is not outside itself");
+        assert!(permissions.check_in_roots(&music.join("House/../../Elsewhere/Pulse.wav")).is_err());
+        assert!(permissions.check_in_roots(&scratch.path().join("Elsewhere/Pulse.wav")).is_err());
+    }
+
+    #[test]
+    fn a_path_none_of_which_resolves_is_taken_as_written_without_climbing() {
+        let nowhere = Path::new("no-such-volume-7f3a/Music/./House/Night Drive.wav");
+        assert_eq!(resolve_existing(nowhere), Some(PathBuf::from("no-such-volume-7f3a/Music/House/Night Drive.wav")));
+        assert_eq!(resolve_existing(Path::new("no-such-volume-7f3a/Music/../Pulse.wav")), None);
+    }
+
+    /// A root on a drive that is not mounted: nothing of the path canonicalizes, not even the drive.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_an_offline_drive_under_a_granted_root_is_inside_it() {
+        let letter = ('D'..='Z').rev().find(|l| !Path::new(&format!("{l}:\\")).exists()).expect("a free drive letter");
+        let permissions = folder_plugin();
+        permissions.user_folders.lock().unwrap().push(PathBuf::from(format!(r"\\?\{letter}:\Music")));
+        assert_eq!(permissions.check_in_roots(Path::new(&format!(r"{letter}:\Music\House\Night Drive.wav"))), Ok(()));
+        assert!(permissions.check_in_roots(Path::new(&format!(r"{letter}:\Music\..\Pulse.wav"))).is_err());
+        assert!(permissions.check_in_roots(Path::new(&format!(r"{letter}:\Other\Pulse.wav"))).is_err());
     }
 }

@@ -19,13 +19,45 @@ pub enum Playback {
     Export,
 }
 
+/// Where the arrangement is heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Route {
+    /// The master output, as a set plays.
+    #[default]
+    Master,
+    /// The cue output only: every allocated deck's fader is held at 0 and routed to cue, then its fader, pfl and stem
+    /// gains are restored (a preview). Needs an explicit `decks` list.
+    CueOnly,
+}
+
+/// A deck `compile` may take, with the caller's current `deck.N.fader`, `deck.N.pfl` and `deck.N.stem.{stem}.gain`
+/// (in `Stem::ALL` order), restored after a cue-only run. Keylock and pitch need no restore: the run ends with
+/// `deck.eject`, which gives them the engine's defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeckSlot {
+    pub deck: u8,
+    pub fader: f64,
+    pub pfl: bool,
+    pub stem_gain: [f64; 4],
+}
+
+impl DeckSlot {
+    /// A deck at full fader, not routed to cue, every stem at gain 1.
+    pub fn new(deck: u8) -> Self {
+        Self { deck, fader: 1.0, pfl: false, stem_gain: [1.0; 4] }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CompileOptions {
     pub sample_rate: u32,
     pub mode: Playback,
     /// `output.state.load_lead_ms`: 3000 before the first measurement.
     pub load_lead_ms: f64,
     pub margin_ms: f64,
+    /// The decks compile may allocate; `None` is decks `1..=max_decks` at fader 1 without pfl.
+    pub decks: Option<Vec<DeckSlot>>,
+    pub route: Route,
 }
 
 impl CompileOptions {
@@ -33,7 +65,54 @@ impl CompileOptions {
     pub const DEFAULT_MARGIN_MS: f64 = 1000.0;
 
     pub fn new(sample_rate: u32, mode: Playback) -> Self {
-        Self { sample_rate, mode, load_lead_ms: Self::DEFAULT_LOAD_LEAD_MS, margin_ms: Self::DEFAULT_MARGIN_MS }
+        Self { sample_rate, mode, load_lead_ms: Self::DEFAULT_LOAD_LEAD_MS, margin_ms: Self::DEFAULT_MARGIN_MS, decks: None, route: Route::Master }
+    }
+
+    /// `Error::Options` when the deck list is empty, repeats a deck, names one outside 1–4, a fader outside 0–1 or a
+    /// stem gain outside 0–1.5, or when `cue_only` is asked of an export or without a deck list.
+    pub fn check(&self) -> Result<(), Error> {
+        let bad = |message: String| Err(Error::Options(message));
+        if self.route == Route::CueOnly && self.mode == Playback::Export {
+            return bad("an export cannot be routed to cue only".into());
+        }
+        let Some(decks) = &self.decks else {
+            return if self.route == Route::CueOnly { bad("cue_only needs the decks it may take".into()) } else { Ok(()) };
+        };
+        if decks.is_empty() {
+            return bad("the deck list is empty".into());
+        }
+        for (i, slot) in decks.iter().enumerate() {
+            if !(1..=4).contains(&slot.deck) {
+                return bad(format!("deck {} is outside 1–4", slot.deck));
+            }
+            if decks[..i].iter().any(|other| other.deck == slot.deck) {
+                return bad(format!("deck {} is listed twice", slot.deck));
+            }
+            if !(0.0..=1.0).contains(&slot.fader) {
+                return bad(format!("the fader of deck {} is outside 0–1", slot.deck));
+            }
+            if !slot.stem_gain.iter().all(|g| (0.0..=1.5).contains(g)) {
+                return bad(format!("a stem gain of deck {} is outside 0–1.5", slot.deck));
+            }
+        }
+        Ok(())
+    }
+
+    /// The decks allocation draws from, lowest first, at most `max_decks` of them. Entries `check` refuses are left out,
+    /// so `validate` reports what the rest allows.
+    pub(crate) fn slots(&self, max_decks: u8) -> Vec<DeckSlot> {
+        let mut slots: Vec<DeckSlot> = match &self.decks {
+            None => (1..=max_decks).map(DeckSlot::new).collect(),
+            Some(decks) => decks
+                .iter()
+                .copied()
+                .filter(|s| (1..=4).contains(&s.deck) && (0.0..=1.0).contains(&s.fader) && s.stem_gain.iter().all(|g| (0.0..=1.5).contains(g)))
+                .collect(),
+        };
+        slots.sort_by_key(|s| s.deck);
+        slots.dedup_by_key(|s| s.deck);
+        slots.truncate(usize::from(max_decks));
+        slots
     }
 }
 
@@ -94,6 +173,10 @@ pub enum Command {
     Eject { deck: u8 },
     #[serde(rename = "deck.stem.gain")]
     StemGain { deck: u8, stem: Stem, gain: f64 },
+    #[serde(rename = "mixer.deck.fader")]
+    Fader { deck: u8, value: f64 },
+    #[serde(rename = "mixer.cue.route")]
+    CueRoute { deck: u8, on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,14 +221,16 @@ impl ScheduledCommand {
 }
 
 // What happens first at one mix beat: a deck is freed before it is loaded, a song is set up before it plays, and the
-// song that was playing is paused after the next one has been timed against it.
+// song that was playing is paused after the next one has been timed against it. Cue only, a deck's fader, pfl and stem
+// gains come back last, after its final gain step, pause and eject.
 const PAUSE: u8 = 0;
 const EJECT: u8 = 1;
-const LOAD: u8 = 2;
-const SETUP: u8 = 3;
-const GAIN: u8 = 10;
-const TEMPO: u8 = 11;
-const PLAY: u8 = 12;
+const LOAD: u8 = 3;
+const SETUP: u8 = 4;
+const GAIN: u8 = 11;
+const TEMPO: u8 = 12;
+const PLAY: u8 = 13;
+const RESTORE: u8 = 14;
 
 struct Planned {
     beat: f64,
@@ -240,12 +325,18 @@ fn start_tempo(clock: &Clock, song: &Song, sample_rate: u32) -> (f64, Option<(f6
 /// For `Playback::Export` every command carries `at {frame}` and is meant for the `script` of `export.start`; the caller
 /// builds that command itself (`export_id`, `path`, `format`, `sample_rate`, `bit_depth`) with `duration_frames` equal to
 /// `Clock::frame` of the arrangement's last beat, and each `ScheduledCommand::wire` as a script entry.
+///
+/// With `Route::CueOnly` the commands start, without `at`, with `mixer.deck.fader 0` and `mixer.cue.route on` for every
+/// deck allocated, and each deck's fader, pfl and four stem gains from `options.decks` come back right after its last
+/// `deck.pause` and `deck.eject`.
 pub fn compile(a: &Arrangement, tracks: &[Track], options: &CompileOptions) -> Result<Vec<ScheduledCommand>, Error> {
+    options.check()?;
     let problems: Vec<Diagnostic> = validate(a, tracks, options).into_iter().filter(|d| d.severity == Severity::Error).collect();
     if !problems.is_empty() {
         return Err(Error::Unplayable(problems));
     }
     let clock = Clock::new(&a.tempo, options.sample_rate);
+    let slots = options.slots(a.options.max_decks);
     let scheduler = Scheduler { a, clock: &clock, options, decks: allocate(a, &clock, options).deck };
     let lead = (options.load_lead_ms + options.margin_ms) / 1000.0;
     let mut planned: Vec<Planned> = Vec::new();
@@ -292,9 +383,23 @@ pub fn compile(a: &Arrangement, tracks: &[Track], options: &CompileOptions) -> R
             }
         }
     }
+    let mut commands = Vec::new();
+    if options.route == Route::CueOnly {
+        for slot in &slots {
+            let songs = a.songs.iter().zip(&scheduler.decks).filter(|(_, d)| **d == Some(slot.deck));
+            let Some(last) = songs.map(|(s, _)| s.end_beat()).reduce(f64::max) else { continue };
+            let deck = slot.deck;
+            commands.push(ScheduledCommand { at: None, tag: None, command: Command::Fader { deck, value: 0.0 } });
+            commands.push(ScheduledCommand { at: None, tag: None, command: Command::CueRoute { deck, on: true } });
+            push(last, RESTORE, Command::Fader { deck, value: slot.fader });
+            push(last, RESTORE, Command::CueRoute { deck, on: slot.pfl });
+            for (stem, gain) in Stem::ALL.iter().zip(slot.stem_gain) {
+                push(last, RESTORE, Command::StemGain { deck, stem: *stem, gain });
+            }
+        }
+    }
     let mut order: Vec<usize> = (0..planned.len()).collect();
     order.sort_by(|x, y| planned[*x].beat.total_cmp(&planned[*y].beat).then(planned[*x].rank.cmp(&planned[*y].rank)).then(x.cmp(y)));
-    let mut commands = Vec::with_capacity(planned.len());
     for i in order {
         let at = scheduler.at(planned[i].beat)?;
         let tag = at.is_some().then(|| tag_of(&a.id));

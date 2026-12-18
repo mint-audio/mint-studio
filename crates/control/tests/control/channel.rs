@@ -1,0 +1,292 @@
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use mint_studio_control::channel::{
+    attach, port_file_path, read_port_file, serve_channel, write_port_file, AttachError, AuditEntry, ChannelError, ChannelHandle, CloseReason,
+    Hello, ServeOptions,
+};
+use mint_studio_control::mcp::{McpOptions, McpServer};
+use mint_studio_control::{
+    compile, contract_schema, ChannelEvent, ClientKind, ErrorCode, EventKind, Executor, Mode, Ran, Request, RequestId, Workspace,
+};
+use serde_json::{json, Value};
+
+use crate::support::{assert_contract, Fake, T1};
+
+struct App {
+    fake: Arc<Fake>,
+    exec: Arc<Executor>,
+    audit: Arc<Mutex<Vec<AuditEntry>>>,
+    handle: Option<ChannelHandle>,
+    dir: tempfile::TempDir,
+}
+
+fn app_with(fake: Fake, tweak: impl FnOnce(&mut ServeOptions)) -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(fake);
+    let exec = Arc::new(Executor::new(fake.clone(), Mode::Attached, "0.1.0-test"));
+    let audit: Arc<Mutex<Vec<AuditEntry>>> = Arc::default();
+    let sink = audit.clone();
+    let mut options = ServeOptions::new(dir.path(), Arc::new(move |e: &AuditEntry| sink.lock().unwrap().push(e.clone())));
+    tweak(&mut options);
+    let handle = serve_channel(exec.clone(), dir.path(), options).unwrap();
+    App { fake, exec, audit, handle: Some(handle), dir }
+}
+
+fn app() -> App {
+    app_with(Fake::new(), |_| {})
+}
+
+fn cli() -> Hello {
+    Hello { kind: ClientKind::Cli, name: "mint".into(), allow_write: None, allow_live: false, grants: None }
+}
+
+fn mcp_hello() -> Hello {
+    Hello { kind: ClientKind::Mcp, name: "mint mcp".into(), allow_write: None, allow_live: false, grants: None }
+}
+
+/// A raw connection for protocol-level tests.
+fn raw(dir: &Path) -> (TcpStream, BufReader<TcpStream>, String) {
+    let port_file = read_port_file(&port_file_path(dir)).unwrap().unwrap();
+    let stream = TcpStream::connect(("127.0.0.1", port_file.port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let reader = BufReader::new(stream.try_clone().unwrap());
+    (stream, reader, port_file.token)
+}
+
+fn read_message(reader: &mut BufReader<TcpStream>) -> Value {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line:?}: {e}"))
+}
+
+fn hello(token: &str, major: u32) -> String {
+    format!("{}\n", json!({"type": "hello", "channel": {"major": major, "minor": 0}, "token": token, "client": {"kind": "cli", "name": "raw"}}))
+}
+
+#[test]
+fn port_file_is_private_valid_and_removed_on_exit() {
+    let mut app = app();
+    let path = port_file_path(app.dir.path());
+    let text: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(compile(contract_schema("control-port-file.schema.json")).unwrap().is_valid(&text), "{text}");
+    let port_file = read_port_file(&path).unwrap().unwrap();
+    assert_eq!((port_file.pid, port_file.port), (std::process::id(), app.handle.as_ref().unwrap().port()));
+    assert_eq!(port_file.token.len(), 43);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let attached = attach(app.dir.path(), &cli()).unwrap();
+    drop(app.handle.take());
+    assert!(!path.exists());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while attached.closed().is_none() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(attached.closed(), Some(CloseReason::AppQuit));
+    assert!(matches!(attached.request(Request::new("app.version", json!({}))), Err(ChannelError::Closed(Some(CloseReason::AppQuit))) | Err(ChannelError::Io(_))));
+    assert!(matches!(attach(app.dir.path(), &cli()), Err(AttachError::NoApp)));
+}
+
+#[test]
+fn requests_round_trip_with_ids_and_audit() {
+    let app = app();
+    let attached = attach(app.dir.path(), &cli()).unwrap();
+    assert_eq!((attached.workspace(), attached.app_version(), attached.registry_revision()), (Workspace::Studio, "0.1.0-test", 1));
+    let request = Request { id: Some(RequestId::Text("rate-1".into())), ..Request::new("track.rate", json!({"uids": [T1], "rating": 4})) };
+    let response = attached.request(request).unwrap();
+    assert_contract(&response);
+    assert_eq!((response.id, response.ran, response.undo), (Some(RequestId::Text("rate-1".into())), Some(Ran::Attached), Some(true)));
+    assert_eq!(app.fake.rating(T1), 4);
+    let refused = attached.request(Request::new("deck.flip", json!({"secret": "/home/someone/private.wav"}))).unwrap();
+    assert_eq!(refused.code(), Some(ErrorCode::UnknownCommand));
+    let audit = app.audit.lock().unwrap().clone();
+    assert_eq!(
+        audit,
+        [
+            AuditEntry { client: ClientKind::Cli, name: "mint".into(), command: "track.rate".into(), outcome: "ok".into() },
+            AuditEntry { client: ClientKind::Cli, name: "mint".into(), command: "deck.flip".into(), outcome: "unknown_command".into() },
+        ]
+    );
+}
+
+#[test]
+fn hello_sets_permissions() {
+    let app = app_with(Fake::new().with_workspace(Workspace::Booth), |_| {});
+    let mcp = attach(app.dir.path(), &mcp_hello()).unwrap();
+    assert_eq!(mcp.workspace(), Workspace::Booth);
+    let r = mcp.request(Request::new("track.rate", json!({"uids": [T1], "rating": 4}))).unwrap();
+    assert_eq!(r.code(), Some(ErrorCode::RefusedReadOnly), "mcp is read-only by default");
+    let remote = attach(app.dir.path(), &cli()).unwrap();
+    assert_eq!(remote.request(Request::new("deck.play", json!({"deck": 1}))).unwrap().code(), Some(ErrorCode::RefusedLive));
+    assert!(remote.request(Request::new("track.rate", json!({"uids": [T1], "rating": 4}))).unwrap().ok);
+    let relative = remote.request(Request::new("export.track", json!({"track": T1, "path": "mix.wav"}))).unwrap();
+    assert_eq!(relative.code(), Some(ErrorCode::RefusedLive), "heavy work is refused in Booth");
+    let live = attach(app.dir.path(), &Hello { allow_live: true, ..cli() }).unwrap();
+    assert!(live.request(Request::new("deck.play", json!({"deck": 1}))).unwrap().ok);
+    let relative = live.request(Request::new("export.track", json!({"track": T1, "path": "mix.wav"}))).unwrap();
+    assert_eq!(relative.code(), Some(ErrorCode::RefusedPath), "relative paths are refused over the channel");
+    let grants = tempfile::tempdir().unwrap();
+    let granted = attach(app.dir.path(), &Hello { grants: Some(vec![grants.path().to_path_buf()]), allow_live: true, ..cli() }).unwrap();
+    let outside = granted.request(Request::new("export.record", json!({"on": true, "path": "/tmp/elsewhere.wav"}))).unwrap();
+    assert_eq!(outside.code(), Some(ErrorCode::RefusedPath));
+    let inside = grants.path().join("mix.wav");
+    assert!(granted.request(Request::new("export.record", json!({"on": true, "path": inside.to_str().unwrap()}))).unwrap().ok);
+}
+
+#[test]
+fn handshake_refusals() {
+    let app = app();
+    let (mut stream, mut reader, token) = raw(app.dir.path());
+    stream.write_all(hello(&"A".repeat(43), 1).as_bytes()).unwrap();
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "auth_failed"}));
+
+    let (mut stream, mut reader, _) = raw(app.dir.path());
+    stream.write_all(hello(&token, 2).as_bytes()).unwrap();
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "version_mismatch"}));
+
+    let (mut stream, mut reader, _) = raw(app.dir.path());
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "bad_message"}));
+
+    let (mut stream, mut reader, token) = raw(app.dir.path());
+    stream.write_all(hello(&token, 1).as_bytes()).unwrap();
+    let welcome = read_message(&mut reader);
+    assert!(compile(contract_schema("control-channel.schema.json")).unwrap().is_valid(&welcome));
+    assert_eq!(welcome["type"], json!("welcome"));
+    let request = json!({"type": "request", "request": {"command": "app.version"}});
+    stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "bad_message"}), "channel requests need an id");
+
+    // A wrong token in a copied port file is refused, not mistaken for a missing app.
+    let other = tempfile::tempdir().unwrap();
+    let mut forged = read_port_file(&port_file_path(app.dir.path())).unwrap().unwrap();
+    forged.token = "B".repeat(43);
+    write_port_file(&port_file_path(other.path()), &forged).unwrap();
+    assert!(matches!(attach(other.path(), &cli()), Err(AttachError::Refused(CloseReason::AuthFailed))));
+}
+
+#[test]
+fn limits_close_the_connection() {
+    let app = app_with(Fake::new(), |o| o.idle_timeout = Duration::from_millis(300));
+    let (mut stream, mut reader, token) = raw(app.dir.path());
+    stream.write_all(hello(&token, 1).as_bytes()).unwrap();
+    read_message(&mut reader);
+    let started = Instant::now();
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "timeout"}));
+    assert!(started.elapsed() >= Duration::from_millis(250));
+
+    let app = self::app();
+    let (mut stream, mut reader, token) = raw(app.dir.path());
+    stream.write_all(hello(&token, 1).as_bytes()).unwrap();
+    read_message(&mut reader);
+    let huge = vec![b' '; (1 << 20) + 16];
+    let _ = stream.write_all(&huge);
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "message_too_large"}));
+
+    drop((stream, reader));
+    // Connections closed above leave their slot as soon as their thread notices.
+    let clients: Vec<_> = (0..8).map(|_| attach_eventually(app.dir.path())).collect();
+    assert!(matches!(attach(app.dir.path(), &cli()), Err(AttachError::Refused(CloseReason::TooManyClients))));
+    drop(clients);
+    attach_eventually(app.dir.path());
+}
+
+fn attach_eventually(dir: &Path) -> mint_studio_control::channel::Attached {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match attach(dir, &cli()) {
+            Ok(attached) => return attached,
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(e) => panic!("no free slot: {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_second_app_does_not_start_a_channel_but_a_stale_file_is_replaced() {
+    let app = app();
+    let exec = app.exec.clone();
+    let audit = Arc::new(|_: &AuditEntry| {});
+    assert!(matches!(serve_channel(exec.clone(), app.dir.path(), ServeOptions::new(app.dir.path(), audit.clone())), Err(ChannelError::AlreadyRunning)));
+    let stale = tempfile::tempdir().unwrap();
+    let mut port_file = read_port_file(&port_file_path(app.dir.path())).unwrap().unwrap();
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    port_file.port = unused.local_addr().unwrap().port();
+    drop(unused);
+    write_port_file(&port_file_path(stale.path()), &port_file).unwrap();
+    assert!(matches!(attach(stale.path(), &cli()), Err(AttachError::NoApp)));
+    let fresh = serve_channel(exec, stale.path(), ServeOptions::new(stale.path(), audit)).unwrap();
+    assert_ne!(read_port_file(&port_file_path(stale.path())).unwrap().unwrap().token, port_file.token);
+    drop(fresh);
+}
+
+#[test]
+fn events_and_jobs_do_not_block_the_connection() {
+    let app = app();
+    let attached = Arc::new(attach(app.dir.path(), &cli()).unwrap());
+    attached.subscribe(&[EventKind::Jobs, EventKind::Decks]).unwrap();
+    // Let the subscription land before events flow.
+    assert!(attached.request(Request::new("app.version", json!({}))).unwrap().ok);
+
+    let waiting = {
+        let attached = attached.clone();
+        thread::spawn(move || attached.request(Request::new("analysis.run", json!({"all": true, "force": true}))).unwrap())
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let job = loop {
+        let jobs = attached.request(Request::new("app.jobs", json!({}))).unwrap().result.unwrap();
+        if let Some(job) = jobs["jobs"].as_array().unwrap().iter().find(|j| j["state"] == json!("running")) {
+            break job["job"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < deadline, "the job request blocked the connection");
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert!(attached.request(Request::new("app.job.cancel", json!({"job": job}))).unwrap().ok);
+    let cancelled = waiting.join().unwrap();
+    assert_eq!(cancelled.code(), Some(ErrorCode::Cancelled));
+
+    let done = loop {
+        let event = attached.next_event(Duration::from_secs(5)).expect("a job.done event");
+        if event.event == "job.done" {
+            break event;
+        }
+    };
+    assert_eq!(done.payload["state"], json!("cancelled"));
+
+    for frame in 0..20 {
+        app.exec.publish(ChannelEvent::new("deck.state", json!({"deck": 1, "frame": frame})));
+    }
+    app.exec.publish(ChannelEvent::new("library.changed", json!({"revision": 8})));
+    let first = attached.next_event(Duration::from_secs(5)).unwrap();
+    assert_eq!((first.event.as_str(), &first.payload), ("deck.state", &json!({"deck": 1, "frame": 0})));
+    assert!(attached.next_event(Duration::from_millis(200)).is_none(), "deck.state is throttled and library is not subscribed");
+}
+
+#[test]
+fn mcp_attaches_through_the_channel() {
+    let app = app();
+    let attached = attach(app.dir.path(), &mcp_hello()).unwrap();
+    let server = McpServer::new(attached, McpOptions { version: "0.1.0-test".into(), allow_write: false, has_grants: false });
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "inspect", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "execute", "arguments": {"command": "deck.play", "params": {"deck": 1}}}}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    let mut out = Vec::new();
+    server.serve(std::io::Cursor::new(input), &mut out).unwrap();
+    let replies: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(replies[0]["result"]["structuredContent"]["ran"], json!("attached"));
+    assert_eq!(replies[0]["result"]["structuredContent"]["decks"][0]["deck"], json!(1));
+    assert_eq!(replies[1]["result"]["structuredContent"]["error"]["code"], json!("refused_read_only"));
+    assert!(app.fake.state.lock().unwrap().engine_log.is_empty());
+}

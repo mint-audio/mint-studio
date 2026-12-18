@@ -162,6 +162,10 @@ pub enum SysexOut {
     Lit(u8),
     Value,
     Text,
+    /// `rr`, `gg`, `bb`: an `rgb` palette colour (1.1).
+    Red,
+    Green,
+    Blue,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +197,9 @@ impl OutMsg {
                 out.push(match *token {
                     "vv" => SysexOut::Value,
                     "tt" => SysexOut::Text,
+                    "rr" => SysexOut::Red,
+                    "gg" => SysexOut::Green,
+                    "bb" => SysexOut::Blue,
                     other => SysexOut::Lit(data_byte(other)?),
                 });
             }
@@ -234,12 +241,37 @@ impl OutMsg {
         }
     }
 
+    /// Number of `rr`, `gg` and `bb` tokens.
+    pub fn rgb_tokens(&self) -> [usize; 3] {
+        let OutKind::Sysex(bytes) = &self.kind else { return [0; 3] };
+        [SysexOut::Red, SysexOut::Green, SysexOut::Blue].map(|t| bytes.iter().filter(|b| **b == t).count())
+    }
+
+    /// The same message on another zero-based channel (native blink).
+    pub fn on_channel(&self, channel: u8) -> Self {
+        Self { channel, ..self.clone() }
+    }
+
+    /// Whether the message carries a value byte (`note-on`, `note-off`, `cc`, `pitch-bend`, or a sysex with `vv`).
+    pub fn has_value_byte(&self) -> bool {
+        !self.is_sysex() || self.placeholders().0 == 1
+    }
+
     pub fn is_sysex(&self) -> bool {
         matches!(self.kind, OutKind::Sysex(_))
     }
 
     /// Wire bytes for a 7-bit `value` and the ASCII `text` for a `tt` placeholder.
     pub fn encode(&self, value: u8, text: &[u8]) -> Vec<u8> {
+        self.encode_with(value, text, [0; 3])
+    }
+
+    /// Wire bytes for an `rgb` palette colour in `rr gg bb`.
+    pub fn encode_rgb(&self, rgb: [u8; 3]) -> Vec<u8> {
+        self.encode_with(0, &[], rgb)
+    }
+
+    fn encode_with(&self, value: u8, text: &[u8], rgb: [u8; 3]) -> Vec<u8> {
         let status = |base: u8| base | self.channel;
         match &self.kind {
             OutKind::NoteOn => vec![status(0x90), self.number, value],
@@ -253,6 +285,9 @@ impl OutMsg {
                         SysexOut::Lit(b) => out.push(*b),
                         SysexOut::Value => out.push(value),
                         SysexOut::Text => out.extend_from_slice(text),
+                        SysexOut::Red => out.push(rgb[0]),
+                        SysexOut::Green => out.push(rgb[1]),
+                        SysexOut::Blue => out.push(rgb[2]),
                     }
                 }
                 out

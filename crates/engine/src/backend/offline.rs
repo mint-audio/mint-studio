@@ -1,5 +1,5 @@
 use super::{BackendError, Device, OutputBackend, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
-use crate::protocol::Mode;
+use crate::protocol::{Host, OutputMode};
 
 /// Renders as fast as it is asked to, in callbacks of the requested size. Tests and export use it.
 pub struct Offline;
@@ -13,7 +13,8 @@ impl OutputBackend for Offline {
     fn open(&self, request: &StreamRequest, _device: Option<&str>, render: RenderFactory) -> Result<Box<dyn Stream>, BackendError> {
         let info = StreamInfo {
             host: None,
-            mode: Mode::Shared,
+            mode: OutputMode::None,
+            realtime: false,
             device_id: "offline".into(),
             name: "Offline renderer".into(),
             sample_rate: request.sample_rate,
@@ -28,6 +29,10 @@ impl OutputBackend for Offline {
 
     fn devices(&self) -> Vec<Device> {
         Vec::new()
+    }
+
+    fn host(&self) -> Option<Host> {
+        None
     }
 }
 

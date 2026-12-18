@@ -1,0 +1,18 @@
+{
+  "type": "library.job",
+  "job": "01JF8Z3K7Q0000000000000901",
+  "kind": "scan",
+  "state": "running",
+  "source": "org.mint.source.local-files",
+  "done": 5120,
+  "total": null,
+  "counts": {
+    "seen": 5120,
+    "added": 12,
+    "updated": 3,
+    "unchanged": 5105,
+    "missing": 0,
+    "relinked": 1,
+    "failed": 0
+  }
+}

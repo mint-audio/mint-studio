@@ -32,6 +32,9 @@ impl Engine {
         let Some(entry) = index.by_path.get(path.as_str()).map(|at| &index.entries[*at]) else {
             return self.fail(command, ErrorCode::UnknownControl, format!("there is no control {}", path.as_str()));
         };
+        if !served(entry.kind) {
+            return self.refuse(command, path.as_str());
+        }
         match entry.command(value) {
             Ok(body) => self.handle(Command { seq: command.seq, client: command.client, at: command.at, tag: command.tag.clone(), body }),
             Err((code, message)) => self.fail(command, code, message),
@@ -66,6 +69,14 @@ impl Engine {
             CommandBody::MixerCueMix { value } => Some(((Kind::CueMix, 0, 0, 0), number(value.get()))),
             CommandBody::MixerCueGain { gain } => Some(((Kind::CueGain, 0, 0, 0), number(gain.get()))),
             CommandBody::MixerMasterGain { gain } => Some(((Kind::MasterGain, 0, 0, 0), number(gain.get()))),
+            CommandBody::DeckTrim { deck, gain_db } => Some(((Kind::Trim, deck.get() as usize - 1, 0, 0), number(gain_db.get()))),
+            CommandBody::FxMasterOn { slot, on } => Some(((Kind::MasterFxOn, 0, slot.get() as usize - 1, 0), ControlValue::Bool(*on))),
+            CommandBody::FxMasterMix { slot, mix } => Some(((Kind::MasterFxMix, 0, slot.get() as usize - 1, 0), number(mix.get()))),
+            CommandBody::FxMasterParam { slot, param, value } => Some((mixing::param_setting(crate::mixer::Rack::Master, slot.get() as usize - 1, param.get() as usize - 1), number(value.get()))),
+            CommandBody::RowGain { row, gain } => Some(((Kind::RowGain, 0, row.get() as usize - 1, 0), number(gain.get()))),
+            CommandBody::RowMute { row, on } => Some(((Kind::RowMute, 0, row.get() as usize - 1, 0), ControlValue::Bool(*on))),
+            CommandBody::RowFilter { row, value } => Some(((Kind::RowFilter, 0, row.get() as usize - 1, 0), number(value.get()))),
+            CommandBody::RowCue { row, on } => Some(((Kind::RowCue, 0, row.get() as usize - 1, 0), ControlValue::Bool(*on))),
             _ => None,
         }
     }
@@ -78,6 +89,7 @@ impl Engine {
         let loaded = slot.worker.is_some();
         let position = slot.position();
         let looping = slot.worker.as_ref().and_then(|w| w.shared.looping());
+        let clock = self.snapshot();
         Some(match entry.kind {
             Kind::Play => Bool(self.telemetry.playing[index].load(Relaxed)),
             Kind::Cue => Bool(slot.preview.is_some()),
@@ -91,7 +103,12 @@ impl Engine {
             Kind::HotcueActive => Bool(slot.hotcues[entry.a].is_some()),
             Kind::Loaded => Bool(loaded),
             Kind::Ready => Bool(loaded && slot.waiting.is_none()),
-            Kind::Bpm => number(if loaded { slot.bpm * slot.ratio() } else { 120.0 }),
+            // A gridless deck has no bpm and reads 0, as its beat phase does.
+            Kind::Bpm => number(if !loaded { 120.0 } else if slot.grid.is_some() { slot.bpm * slot.ratio() } else { 0.0 }),
+            Kind::Quantize => Bool(slot.quantize),
+            Kind::Slip => Bool(slot.slip),
+            Kind::Reverse => Bool(slot.reverse),
+            Kind::SavedPresent => Bool(slot.saved_loops[entry.a].is_some()),
             Kind::Position => number(if slot.frames() > 0.0 { position / slot.frames() } else { 0.0 }),
             Kind::BeatPhase => number(slot.beat(position).rem_euclid(1.0)),
             Kind::Level => number(self.levels.deck[index] as f64),
@@ -99,7 +116,42 @@ impl Engine {
             Kind::MasterLevel => number(self.levels.master as f64),
             Kind::CueLevel => number(self.levels.cue as f64),
             Kind::RecordActive => Bool(self.recording()),
-            Kind::CueSet | Kind::SeekBeats | Kind::Jog | Kind::JogSearch | Kind::JogTouch | Kind::BeatgridShift | Kind::BeatgridTap | Kind::BeatgridSetDownbeat | Kind::LoopHalve | Kind::LoopDouble | Kind::LoopMove | Kind::HotcueTrigger | Kind::HotcueSet | Kind::HotcueClear => return None,
+            Kind::Master => Bool(clock.master == Some(index)),
+            Kind::ClockBpm => number(clock.bpm),
+            Kind::ClockSource => name(&if clock.internal { ClockSource::Internal } else { ClockSource::Deck }),
+            Kind::ClockMasterDeck => number(clock.master.map_or(0.0, |master| master as f64 + 1.0)),
+            Kind::ClockBeatPhase => number(clock.beat.rem_euclid(1.0)),
+            Kind::ClockBarPhase => number(clock.bar_beat() / clock.beats_per_bar as f64),
+            Kind::ClipState => name(&self.pads.state(entry.a, entry.b)),
+            Kind::RowLevel => number(self.levels.row[entry.a] as f64),
+            Kind::GridQuantize => name(&self.pads.quantize),
+            Kind::FxParam => number(self.fx_param(Rack::Deck(index), entry.a, entry.b)),
+            Kind::MasterFxParam => number(self.fx_param(Rack::Master, entry.a, entry.b)),
+            Kind::CueSet
+            | Kind::SeekBeats
+            | Kind::Jog
+            | Kind::JogSearch
+            | Kind::JogTouch
+            | Kind::BeatgridShift
+            | Kind::BeatgridTap
+            | Kind::BeatgridSetDownbeat
+            | Kind::LoopHalve
+            | Kind::LoopDouble
+            | Kind::LoopMove
+            | Kind::HotcueTrigger
+            | Kind::HotcueSet
+            | Kind::HotcueClear
+            | Kind::BeatJump
+            | Kind::Censor
+            | Kind::LoopRoll
+            | Kind::SavedRecall
+            | Kind::FxRelease
+            | Kind::ClockTap
+            | Kind::ClockNudge
+            | Kind::ClipLaunch
+            | Kind::RowStop
+            | Kind::ColumnLaunch
+            | Kind::GridStop => return None,
             kind => self.settings.get(&(kind, entry.deck, entry.a, entry.b)).cloned().unwrap_or_else(|| controls::default(kind)),
         })
     }
@@ -110,7 +162,7 @@ impl Engine {
         if !replaces && self.session.subscriptions.iter().filter(|((client, _), _)| *client == command.client).count() >= MAX_SUBSCRIPTIONS {
             return self.fail(command, ErrorCode::TooManySubscriptions, format!("a client has at most {MAX_SUBSCRIPTIONS} subscriptions"));
         }
-        let matched: Vec<usize> = controls::index().entries.iter().enumerate().filter(|(_, entry)| patterns.iter().any(|pattern| pattern.matches(&entry.path))).map(|(at, _)| at).collect();
+        let matched: Vec<usize> = controls::index().entries.iter().enumerate().filter(|(_, entry)| served(entry.kind) && patterns.iter().any(|pattern| pattern.matches(&entry.path))).map(|(at, _)| at).collect();
         let mut subscription = Subscription { every: Duration::from_secs_f64(1.0 / rate_hz.max(1) as f64), last: Some(Instant::now()), sent: HashMap::new(), matched };
         self.session.subscriptions.retain(|(k, _)| *k != key);
         self.ack(command);
@@ -160,6 +212,11 @@ impl Engine {
         }
         self.session.subscriptions = subscriptions;
     }
+}
+
+/// Whether the engine serves the feature a control belongs to; the controls of the others answer `unsupported_command`.
+fn served(kind: Kind) -> bool {
+    kind.feature().is_none_or(serves)
 }
 
 /// Meters and positions jitter in the last digits; a change is anything a UI could show.

@@ -1,0 +1,311 @@
+/* Pad grid (DESIGN.md, Pad grid). Tokens only; clip colours are the library's eight names mixed from the theme. Studio: 32 px targets;
+   Booth: 56 px pads, 44 px controls, nothing that edits. */
+.pad-panel {
+  --pad-gap: 3px;
+  --pad-ctl: 2rem;
+  --pad-min-w: 2.75rem;
+  --pad-min-h: 2.75rem;
+  --pad-stop-w: 2.25rem;
+  --pad-toggle-w: 2rem;
+  --pad-gain-w: 2.5rem;
+  --pad-radius: calc(var(--studio-radius-control) * 0.55);
+  display: flex;
+  flex-direction: column;
+  padding: var(--studio-space-2);
+}
+.pad-panel-booth {
+  --pad-gap: 4px;
+  --pad-ctl: var(--studio-target-booth);
+  --pad-min-w: var(--studio-target-pad);
+  --pad-min-h: var(--studio-target-pad);
+  --pad-stop-w: 3rem;
+  --pad-toggle-w: var(--studio-target-booth);
+  padding: var(--studio-space-1);
+}
+
+.pad-layout { position: relative; display: flex; gap: var(--studio-space-2); flex: 1; min-height: 0; container: pad-layout / inline-size; }
+.pad-main { position: relative; display: flex; flex-direction: column; gap: var(--pad-gap); flex: 1; min-width: 0; min-height: 0; overflow-x: auto; }
+
+/* Clip colours: the library's eight names, mixed from the theme so a theme switch moves them too. */
+[data-colour] { --pad-colour: var(--studio-muted); }
+[data-colour="pink"] { --pad-colour: color-mix(in srgb, var(--studio-danger) 60%, var(--studio-stem-bass)); }
+[data-colour="red"] { --pad-colour: var(--studio-danger); }
+[data-colour="orange"] { --pad-colour: var(--studio-stem-drums); }
+[data-colour="yellow"] { --pad-colour: color-mix(in srgb, var(--studio-stem-drums) 55%, var(--studio-text)); }
+[data-colour="green"] { --pad-colour: var(--studio-accent); }
+[data-colour="aqua"] { --pad-colour: color-mix(in srgb, var(--studio-accent) 50%, var(--studio-stem-bass)); }
+[data-colour="blue"] { --pad-colour: var(--studio-stem-bass); }
+[data-colour="purple"] { --pad-colour: color-mix(in srgb, var(--studio-stem-bass) 55%, var(--studio-danger)); }
+
+/* Header: quantize, stop all, capture, the empty note, keys, and in Studio pad settings, presets and the clip drawer. */
+.pad-header { display: flex; align-items: center; gap: var(--studio-space-2); flex: none; height: var(--pad-ctl); min-width: 0; }
+.pad-header-space { flex: 1; min-width: 0; }
+.pad-empty-note {
+  position: absolute; z-index: 1; left: 50%; top: 55%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: var(--studio-space-2);
+  max-width: 90%; padding: var(--studio-space-2) var(--studio-space-3); pointer-events: none; font-size: var(--studio-text-sm); color: var(--studio-muted);
+  background: color-mix(in srgb, var(--studio-surface) 88%, transparent); border: 1px dashed var(--studio-line); border-radius: var(--studio-radius-control);
+}
+.pad-empty-note strong { color: var(--studio-text); font-weight: 600; }
+.pad-tool {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--studio-space-1); flex: none;
+  min-width: var(--pad-ctl); height: var(--pad-ctl); padding: 0 var(--studio-space-2);
+  font: 600 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-text); white-space: nowrap;
+  background: var(--studio-elevated); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer;
+  transition: background var(--studio-motion-fast) var(--studio-ease);
+}
+.pad-tool:hover { background: var(--studio-hover); }
+.pad-tool[aria-pressed="true"], .pad-tool[aria-expanded="true"] { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
+.pad-tool[aria-disabled="true"] { color: var(--studio-muted); background: transparent; cursor: not-allowed; }
+.pad-tool-danger { color: var(--studio-danger); }
+.pad-stop-all { color: var(--studio-text); border-color: color-mix(in srgb, var(--studio-danger) 45%, var(--panel-edge)); }
+.pad-stop-all .pad-icon { color: var(--studio-danger); }
+
+.pad-seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; background: var(--well); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); }
+.pad-seg-item {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--studio-space-1); min-width: calc(var(--pad-ctl) - 6px); height: calc(var(--pad-ctl) - 6px);
+  padding: 0 var(--studio-space-2); font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); white-space: nowrap;
+  background: transparent; border: 0; border-radius: calc(var(--pad-radius) * 0.75); cursor: pointer;
+}
+.pad-seg-item:hover { color: var(--studio-text); background: var(--studio-hover); }
+.pad-seg-item[aria-checked="true"], .pad-seg-item[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-accent); }
+.pad-seg-item:disabled { color: color-mix(in srgb, var(--studio-muted) 60%, transparent); background: transparent; cursor: not-allowed; }
+.pad-panel-booth .pad-seg-item { min-width: var(--studio-target-booth); height: var(--studio-target-booth); font-size: var(--studio-text-sm); }
+.pad-panel-booth .pad-seg { padding: 0; gap: 0; }
+
+/* Narrow panels keep every tool and drop their words (each has an accessible name). */
+@container pad-layout (max-width: 48rem) {
+  .pad-header .pad-tool:not(.pad-stop-all, .pad-capture-tool, .pad-keys) > span { display: none; }
+}
+@container pad-layout (max-width: 34rem) {
+  .pad-header .pad-tool:not(.pad-keys) > span { display: none; }
+}
+
+/* The grid: row controls, then eight pad columns; every row is a subgrid so columns line up. */
+.pad-grid {
+  display: grid; flex: 1; min-height: 0; gap: var(--pad-gap);
+  grid-template-columns: var(--pad-stop-w) var(--pad-toggle-w) var(--pad-toggle-w) repeat(8, minmax(var(--pad-min-w), 1fr));
+  grid-template-rows: var(--pad-ctl) repeat(8, minmax(var(--pad-min-h), 1fr));
+}
+.pad-grid[data-variant="studio"] { grid-template-columns: var(--pad-stop-w) var(--pad-toggle-w) var(--pad-toggle-w) var(--pad-gain-w) repeat(8, minmax(var(--pad-min-w), 1fr)); }
+.pad-grid-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: var(--pad-gap); min-height: 0; }
+.pad-grid[data-capturing] .pad-grid-head { visibility: hidden; }
+.pad-corner, .pad-column-head, .pad-row-cell { display: flex; min-width: 0; min-height: 0; }
+
+.pad-column-launch {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--studio-space-1); width: 100%; height: 100%;
+  font: 700 var(--studio-text-sm)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
+  background: var(--studio-elevated); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer;
+}
+.pad-column-launch .pad-icon { color: var(--studio-accent); }
+.pad-column-launch:hover { background: var(--studio-hover); }
+.pad-column-launch[data-empty] { color: var(--studio-muted); background: transparent; }
+.pad-column-launch[data-empty] .pad-icon { color: var(--studio-muted); }
+
+.pad-row-stop {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%;
+  font: 700 var(--studio-text-md)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted);
+  background: var(--studio-elevated); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer; overflow: hidden;
+}
+.pad-row-stop .pad-icon { color: var(--studio-danger); }
+.pad-row-stop:hover { background: var(--studio-hover); color: var(--studio-text); }
+.pad-grid-row[data-playing] .pad-row-stop { color: var(--studio-text); border-color: color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); }
+.pad-row-meter { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 3px; background: color-mix(in srgb, var(--studio-line) 40%, transparent); border-radius: 2px; overflow: hidden; }
+.pad-row-meter > span { display: block; height: 100%; background: var(--studio-accent); transform: scaleX(0); transform-origin: left; }
+.pad-row-meter > span[data-clip="true"] { background: var(--studio-danger); }
+
+.pad-row-button {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 100%; height: 100%; padding: 0;
+  color: var(--studio-muted); background: transparent; border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer;
+}
+.pad-row-button:hover { color: var(--studio-text); background: var(--studio-hover); }
+.pad-row-letter { font: 700 var(--studio-text-xs)/1 var(--studio-font); }
+.pad-row-mute[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-danger); border-color: var(--studio-danger); }
+.pad-row-cue[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
+.pad-panel-studio .pad-row-button .pad-icon { display: none; }
+.pad-panel-studio .pad-row-letter { font-size: var(--studio-text-sm); }
+
+.pad-gain {
+  position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden;
+  background: var(--well); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: ns-resize; touch-action: none;
+}
+.pad-gain-fill { position: absolute; left: 3px; width: 3px; bottom: 3px; max-height: calc(100% - 6px); border-radius: 2px; background: var(--studio-accent); }
+.pad-gain-text { position: relative; padding-left: 4px; font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted); }
+.pad-gain:hover .pad-gain-text, .pad-gain:focus-visible .pad-gain-text { color: var(--studio-text); }
+
+/* Pads. The look comes from `data-look`; each look also has its icon and words (colour is never the only signal). */
+.pad {
+  position: relative; display: grid; grid-template-rows: 1fr auto; gap: 2px; min-width: 0; min-height: 0; padding: 4px 4px 3px 5px;
+  --pad-bg: var(--well);
+  color: var(--studio-text); background: var(--pad-bg); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius);
+  cursor: pointer; touch-action: none; user-select: none; overflow: hidden; outline-offset: 1px; container-type: inline-size;
+}
+.pad:hover { border-color: var(--studio-line); }
+.pad:focus-visible { z-index: 1; }
+.pad-name {
+  min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  font: 600 var(--studio-text-xs)/1.15 var(--studio-font); overflow-wrap: anywhere; hyphens: auto;
+}
+.pad-name-skeleton { display: block; width: 80%; height: 0.6rem; margin-top: 2px; }
+.pad-band { position: relative; display: flex; align-items: center; min-width: 0; height: 0.875rem; }
+.pad-panel-booth .pad-band { height: 1.125rem; }
+.pad-wave {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0.5;
+  color: color-mix(in srgb, var(--pad-colour, var(--studio-muted)) 70%, var(--studio-text));
+}
+.pad-wave path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.pad-wave-pending { top: auto; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--studio-line) 40%, transparent); }
+.pad-wave-ticks { display: flex; align-items: flex-end; gap: 1px; padding-bottom: 1px; }
+.pad-wave-ticks i { flex: 1; height: 3px; border-radius: 1px; background: currentColor; opacity: 0.6; }
+.pad-wave-ticks i[data-bar] { height: 6px; opacity: 1; }
+.pad-foot {
+  position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding-right: 3px; background: var(--pad-bg); border-radius: 0 3px 3px 0;
+  font: 700 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); white-space: nowrap;
+}
+.pad-mode { flex: none; line-height: 0; color: var(--studio-muted); }
+.pad-status { overflow: hidden; text-overflow: ellipsis; }
+.pad-flag { color: var(--studio-muted); font-weight: 600; }
+@container (max-width: 4.25rem) { .pad-unit { display: none; } }
+.pad-key { position: absolute; z-index: 1; right: 2px; bottom: 2px; min-width: 1rem; padding: 0 0.15em; font-size: var(--studio-text-xs); line-height: 1.25; pointer-events: none; }
+.pad[data-look="loaded"] .pad-key, .pad[data-look="empty"] .pad-key { opacity: 0.85; }
+.pad-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pad-ring rect { fill: none; stroke: transparent; stroke-width: 3px; vector-effect: non-scaling-stroke; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.pad-count { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; pointer-events: none; }
+.pad-count > span { display: none; height: 100%; background: var(--studio-accent); transform: scaleX(0); transform-origin: left; }
+
+.pad[data-look="empty"], .pad[data-look="failed"]:not([data-colour]) { --pad-bg: transparent; display: flex; align-items: center; justify-content: center; border: 1px dashed color-mix(in srgb, var(--studio-line) 75%, transparent); }
+.pad-empty { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; color: color-mix(in srgb, var(--studio-muted) 70%, transparent); }
+.pad-empty-label { font: 600 var(--studio-text-xs)/1 var(--studio-font); white-space: nowrap; }
+@container (max-width: 3.75rem) { .pad-empty-label { display: none; } }
+
+.pad[data-look="loaded"], .pad[data-look="queued"], .pad[data-look="failed"] {
+  --pad-bg: color-mix(in srgb, var(--pad-colour, var(--studio-elevated)) 35%, var(--studio-surface));
+  border-color: color-mix(in srgb, var(--pad-colour, var(--studio-line)) 55%, var(--studio-line));
+}
+.pad:not([data-colour])[data-look="loaded"], .pad:not([data-colour])[data-look="queued"] { --pad-bg: var(--studio-elevated); }
+
+.pad[data-look="queued"] { box-shadow: inset 0 0 0 2px var(--studio-accent); }
+.pad[data-look="queued"] .pad-foot { color: var(--studio-accent); }
+.pad[data-look="queued"] .pad-count > span { display: block; }
+.pad-grid[data-blink="off"] .pad[data-look="queued"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--studio-accent) 25%, transparent); }
+
+.pad[data-look="playing"], .pad[data-look="stopping"] { --pad-bg: var(--studio-accent); color: var(--studio-ink); border-color: var(--studio-accent); }
+.pad[data-look="playing"] :is(.pad-mode, .pad-foot, .pad-wave, .pad-flag), .pad[data-look="stopping"] :is(.pad-mode, .pad-foot, .pad-wave, .pad-flag) { color: var(--studio-ink); }
+.pad[data-look="playing"] .pad-ring rect { stroke: var(--studio-ink); }
+.pad[data-look="stopping"] { box-shadow: inset 0 0 0 3px var(--studio-ink); }
+.pad[data-look="stopping"] .pad-count > span { display: block; background: var(--studio-ink); }
+.pad-grid[data-blink="off"] .pad[data-look="stopping"] { box-shadow: none; }
+
+.pad[data-look="pending"] { --pad-bg: var(--studio-elevated); display: flex; flex-direction: column; justify-content: center; }
+.pad-pending { display: grid; gap: 4px; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); }
+.pad-skeleton { display: block; height: 0.5rem; }
+
+.pad[data-look="failed"] { box-shadow: inset 0 0 0 2px var(--studio-danger); }
+.pad[data-look="failed"] .pad-foot, .pad[data-look="failed"] .pad-empty { color: var(--studio-danger); }
+.pad[data-look="failed"][data-colour] { --pad-bg: color-mix(in srgb, var(--studio-danger) 12%, var(--studio-surface)); }
+
+/* Capture armed: empty pads are the targets and glow; loaded ones can be replaced with a hold. */
+.pad[data-armed="empty"] { --pad-bg: var(--studio-accent-soft); border: 1px dashed var(--studio-accent); }
+.pad[data-armed="empty"] .pad-empty { color: var(--studio-accent); }
+.pad[data-armed="loaded"] { opacity: 0.75; }
+.pad[data-staged] { opacity: 1; box-shadow: inset 0 0 0 2px var(--studio-accent); }
+.pad[data-staged]::after {
+  content: "Hold"; position: absolute; inset: auto 3px 3px auto; padding: 1px 4px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font);
+  color: var(--studio-ink); background: var(--studio-accent); border-radius: 3px;
+}
+
+/* Capture strip: over the header and the column launch row (their reserved space), two lines. */
+.pad-capture {
+  position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: calc(var(--pad-ctl) * 2 + var(--pad-gap)); min-width: max-content;
+  display: grid; grid-template-rows: 1fr 1fr; gap: var(--pad-gap); padding: 0 var(--studio-space-1);
+  background: var(--studio-elevated); border: 1px solid color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); border-radius: var(--pad-radius);
+}
+.pad-capture-line { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
+.pad-capture-title { display: inline-flex; align-items: center; gap: var(--studio-space-1); font: 700 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-accent); }
+.pad-capture-cancel { margin-left: auto; }
+.pad-capture-unit { font-size: var(--studio-text-xs); color: var(--studio-muted); }
+.pad-capture-pass { font: 600 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-text); }
+.pad-capture-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-sm); color: var(--studio-text); }
+.pad-capture-prompt[data-blocked] { color: var(--studio-danger); }
+.pad-capture .pad-seg, .pad-capture .pad-tool { height: calc(var(--pad-ctl) - 4px); }
+.pad-capture .pad-seg-item { height: calc(var(--pad-ctl) - 8px); }
+.pad-panel-booth .pad-capture .pad-seg, .pad-panel-booth .pad-capture .pad-tool, .pad-panel-booth .pad-capture .pad-seg-item { height: var(--studio-target-booth); }
+.pad-panel-booth .pad-capture-title { font-size: 0; gap: 0; }
+.pad-deck-choice { font-size: var(--studio-text-sm); }
+.pad-stem-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--stem-colour); }
+.pad-stem-choice[data-stem="voice"] { --stem-colour: var(--studio-stem-voice); }
+.pad-stem-choice[data-stem="drums"] { --stem-colour: var(--studio-stem-drums); }
+.pad-stem-choice[data-stem="bass"] { --stem-colour: var(--studio-stem-bass); }
+.pad-stem-choice[data-stem="rest"] { --stem-colour: var(--studio-stem-rest); }
+.pad-stem-choice[aria-pressed="false"] .pad-stem-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--stem-colour); }
+.pad-stem-choice[aria-pressed="true"] { color: var(--studio-text); background: var(--studio-hover); }
+
+/* Clip drawer (Studio). */
+.pad-drawer { display: flex; flex-direction: column; gap: var(--studio-space-2); flex: none; width: 15rem; min-height: 0; padding-left: var(--studio-space-2); border-left: 1px solid var(--panel-edge); }
+.pad-drawer-head { display: flex; align-items: center; gap: var(--studio-space-2); color: var(--studio-muted); }
+.pad-drawer-search { flex: 1; min-width: 0; height: 2rem; }
+.pad-drawer-list { display: flex; flex: 1; min-height: 0; }
+.pad-drawer-list > .studio-state { flex: 1; }
+.pad-drawer-skeleton { flex: 1; display: grid; align-content: start; gap: var(--studio-space-2); }
+.pad-clip-row { display: grid; grid-template-columns: 0.625rem 1fr; grid-template-rows: auto auto; column-gap: var(--studio-space-2); align-items: center; width: 100%; min-width: 0; padding: 2px 0; cursor: grab; }
+.pad-clip-swatch { grid-row: 1 / 3; width: 0.625rem; height: 1.5rem; border-radius: 2px; background: var(--pad-colour, var(--studio-line)); }
+.pad-clip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--studio-text-sm)/1.25 var(--studio-font); }
+.pad-clip-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-xs); line-height: 1.2; color: var(--studio-muted); font-variant-numeric: tabular-nums; }
+.pad-drawer-foot { display: flex; align-items: center; gap: var(--studio-space-2); }
+.pad-drawer-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-sm); color: var(--studio-muted); }
+
+/* Popovers: settings beside the pad, presets under their button. Non-modal. */
+.pad-popover-anchor { position: absolute; z-index: 5; }
+.pad-menu { position: relative; flex: none; }
+.pad-popover {
+  display: grid; gap: var(--studio-space-3); padding: var(--studio-space-3); color: var(--studio-text);
+  background: var(--studio-elevated); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-surface); box-shadow: var(--studio-elevation-1);
+}
+.pad-popover-title { margin: 0; font: 600 var(--studio-text-md)/1.2 var(--studio-font-heading); }
+.pad-settings { width: 17.5rem; }
+.pad-settings-note { margin: 0; font-size: var(--studio-text-sm); color: var(--studio-muted); }
+.pad-settings-group { display: grid; gap: var(--studio-space-1); min-width: 0; margin: 0; padding: 0; border: 0; }
+.pad-settings-group legend { padding: 0; margin-bottom: var(--studio-space-1); font-size: var(--studio-text-sm); color: var(--studio-muted); }
+.pad-settings-why { color: var(--studio-text); }
+.pad-settings-group .pad-seg { display: flex; }
+.pad-settings-group .pad-seg-item { flex: 1; min-width: 0; height: 1.75rem; padding: 0 var(--studio-space-1); }
+.pad-swatches { display: flex; flex-wrap: wrap; gap: var(--studio-space-1); }
+.pad-swatch {
+  width: 2rem; height: 2rem; padding: 0; border: 2px solid transparent; border-radius: 50%; cursor: pointer;
+  background: var(--pad-colour, transparent); box-shadow: inset 0 0 0 1px var(--studio-line);
+}
+.pad-swatch:not([data-colour]) { background: linear-gradient(135deg, transparent 45%, var(--studio-muted) 45%, var(--studio-muted) 55%, transparent 55%); }
+.pad-swatch[aria-checked="true"] { border-color: var(--studio-text); box-shadow: inset 0 0 0 2px var(--studio-elevated); }
+.pad-settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-3); }
+.pad-check { display: inline-flex; align-items: center; gap: var(--studio-space-2); min-height: 2rem; font-size: var(--studio-text-sm); cursor: pointer; }
+.pad-check input { width: 1.125rem; height: 1.125rem; accent-color: var(--studio-accent); }
+.pad-settings-gain { display: inline-flex; align-items: center; gap: var(--studio-space-2); }
+.pad-settings-value { min-width: 4.5rem; font: 600 var(--studio-text-sm)/1 var(--studio-font); font-variant-numeric: tabular-nums; }
+.pad-settings-actions { display: flex; justify-content: space-between; gap: var(--studio-space-2); }
+
+.pad-presets-popover { position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; width: 21rem; }
+.pad-presets { display: grid; gap: 2px; max-height: 16rem; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.pad-preset { display: flex; align-items: center; gap: var(--studio-space-1); padding: 2px; border-radius: var(--pad-radius); }
+.pad-preset[data-current] { background: var(--studio-accent-soft); }
+.pad-preset-load { display: grid; flex: 1; min-width: 0; min-height: 2rem; padding: 2px var(--studio-space-2); text-align: left; color: var(--studio-text); background: transparent; border: 0; border-radius: var(--pad-radius); cursor: pointer; }
+.pad-preset-load:hover { background: var(--studio-hover); }
+.pad-preset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--studio-text-sm)/1.3 var(--studio-font); }
+.pad-preset-meta { font-size: var(--studio-text-xs); color: var(--studio-muted); }
+.pad-preset-name-input { flex: 1; min-width: 0; }
+.pad-preset .pad-tool { height: 2rem; font-size: var(--studio-text-xs); }
+.pad-preset-save { display: flex; gap: var(--studio-space-2); }
+.pad-preset-save .studio-input { flex: 1; min-width: 0; }
+.pad-preset-skeleton { display: grid; gap: var(--studio-space-2); }
+
+/* Booth: the dimmer lowers the non-critical layer; pads, stops and anything focused stay at full strength. */
+.pad-panel-booth :is(.pad-empty-note, .pad-quantize, .pad-keys, .pad-column-launch, .pad-row-button[aria-pressed="false"]):not(:focus-visible) { opacity: var(--studio-dim, 1); }
+
+/* Reduced motion (Studio's setting, which follows the system unless set): queued and stopping hold a steady outline. */
+:root[data-reduced-motion="true"] .pad-grid[data-blink="off"] .pad[data-look="queued"] { box-shadow: inset 0 0 0 2px var(--studio-accent); }
+:root[data-reduced-motion="true"] .pad-grid[data-blink="off"] .pad[data-look="stopping"] { box-shadow: inset 0 0 0 3px var(--studio-ink); }
+
+@media (forced-colors: active) {
+  .pad, .pad-tool, .pad-seg, .pad-column-launch, .pad-row-stop, .pad-row-button, .pad-gain { border: 1px solid CanvasText; }
+  .pad[data-look="playing"], .pad[data-look="queued"], .pad[data-look="stopping"] { outline: 3px solid Highlight; outline-offset: -3px; }
+  .pad[data-look="failed"] { outline: 3px dashed CanvasText; outline-offset: -3px; }
+  .pad-ring rect { stroke: Highlight; }
+}

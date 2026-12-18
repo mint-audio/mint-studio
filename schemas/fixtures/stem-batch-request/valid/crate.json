@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "batch_id": "crate-7",
+  "model_id": "htdemucs",
+  "hop_percent": 75,
+  "items": [
+    { "item_id": "t1", "input": "/music/generated/sine-120bpm.flac" },
+    { "item_id": "t2", "input": "C:\\Music\\generated\\noise-128bpm.wav" }
+  ]
+}

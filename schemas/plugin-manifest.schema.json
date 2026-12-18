@@ -156,10 +156,12 @@
         "capabilities": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["browse", "search", "metadata", "resolve", "likes.read"] }
+          "items": { "enum": ["browse", "search", "metadata", "resolve", "likes.read", "index", "locate"] }
         },
         "auth": { "$ref": "#/$defs/sourceAuth" }
-      }
+      },
+      "if": { "type": "object", "required": ["capabilities"], "properties": { "capabilities": { "type": "array", "contains": { "const": "locate" } } } },
+      "then": { "type": "object", "properties": { "auth": { "type": "object", "properties": { "kind": { "const": "folder" } } } } }
     },
     "mappingSection": {
       "type": "object",
@@ -218,7 +220,14 @@
               "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
               "title": { "type": "string", "minLength": 1 },
               "html": { "$ref": "#/$defs/relativePath" },
-              "defaultDock": { "enum": ["left", "right", "bottom", "center"] }
+              "defaultDock": { "enum": ["left", "right", "bottom", "center"] },
+              "workspaces": {
+                "description": "Revision 1. Workspaces the panel may be placed in; absent means [\"studio\"]. Listing booth marks the panel Booth-capable (it must then follow the Booth rules of DESIGN.md).",
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "enum": ["studio", "booth"] }
+              }
             }
           }
         }

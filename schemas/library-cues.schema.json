@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-cues.schema.json",
+  "title": "Library saved cues and loops",
+  "description": "All saved cues and loops of one track (docs/library.md, Saved cues and loops). position_ms is the truth; *_beats are derived from the effective beat grid and recomputed when it changes.",
+  "type": "object",
+  "required": [
+    "track",
+    "cues"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "track": {
+      "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+    },
+    "cues": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/cue"
+      },
+      "description": "The cue point first, then hot cues by index, saved loops by index, then memory cues by position. (kind, index) unique; at most one cue and at most one active_loop.",
+      "contains": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "cue"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "minContains": 0,
+      "maxContains": 1
+    }
+  },
+  "$defs": {
+    "cue": {
+      "type": "object",
+      "required": [
+        "uid",
+        "kind",
+        "name",
+        "colour",
+        "position_ms",
+        "position_beats",
+        "loop",
+        "active_loop"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "uid": {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+        },
+        "kind": {
+          "enum": [
+            "cue",
+            "hot",
+            "loop",
+            "memory"
+          ],
+          "description": "cue: the track's cue point (engine cue_point), no index, no loop, at most one per track. hot: hot cue 1-16 (engine hot_cues). loop: saved loop 1-8 (engine saved_loops). memory: memory cue or memory loop, no index."
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "hot: 1-16; loop: 1-8; absent for cue and memory."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "colour": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/rgb"
+            }
+          ],
+          "description": "Any sRGB colour (the UI offers the 16 rekordbox hot cue colours); null is the theme default."
+        },
+        "position_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "position_beats": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "Track beats at position_ms; null without a grid."
+        },
+        "loop": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "length_ms",
+                "length_beats"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "length_ms": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "length_beats": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0.0625,
+                      "maximum": 512
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "active_loop": {
+          "type": "boolean",
+          "description": "Engage this loop when the track loads (rekordbox active loop). Requires loop; at most one per track."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "cue"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "not": {
+              "type": "object",
+              "required": [
+                "index"
+              ],
+              "properties": {
+                "index": true
+              }
+            },
+            "properties": {
+              "loop": {
+                "type": "null"
+              },
+              "active_loop": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "hot"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "index"
+            ],
+            "properties": {
+              "index": true,
+              "loop": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "loop"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "index"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "maximum": 8
+              },
+              "loop": {
+                "type": "object",
+                "required": [
+                  "length_ms",
+                  "length_beats"
+                ],
+                "properties": {
+                  "length_ms": true,
+                  "length_beats": {
+                    "type": "number",
+                    "maximum": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "memory"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "not": {
+              "type": "object",
+              "required": [
+                "index"
+              ],
+              "properties": {
+                "index": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "active_loop": {
+                "const": true
+              }
+            },
+            "required": [
+              "active_loop"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "loop": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

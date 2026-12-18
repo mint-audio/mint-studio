@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/analysis-result.schema.json",
+  "title": "Analysis result",
+  "description": "result.json in <cache>/analysis/<track-hash>/ and the value analyse() returns (docs/analysis.md). The cached file never contains source user; the effective result (with the library's overrides applied) may.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "analysis_version",
+    "track_hash",
+    "decode_sample_rate",
+    "duration_seconds",
+    "analysed_at",
+    "bpm",
+    "grid",
+    "key",
+    "energy",
+    "sections",
+    "loudness",
+    "models"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "analysis_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Generation of the crate's algorithms; bumped whenever any output for the same PCM and models changes. Results with a lower value are stale."
+    },
+    "track_hash": {
+      "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash"
+    },
+    "decode_sample_rate": {
+      "type": "integer",
+      "minimum": 8000,
+      "maximum": 384000
+    },
+    "duration_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "analysed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "bpm": {
+      "description": "Tempo of the grid; null exactly when grid is null.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/bpm"
+        }
+      ]
+    },
+    "grid": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/grid"
+        }
+      ]
+    },
+    "key": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/key"
+        }
+      ]
+    },
+    "energy": {
+      "$ref": "#/$defs/unit"
+    },
+    "sections": {
+      "description": "Bar-snapped, in order, non-overlapping and contiguous from the first section's start; empty when grid is null.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/section"
+      }
+    },
+    "loudness": {
+      "$ref": "#/$defs/loudness"
+    },
+    "models": {
+      "description": "Neural models used for this result; null where the part came from DSP.",
+      "type": "object",
+      "required": [
+        "beats",
+        "key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "beats": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/modelRef"
+            }
+          ]
+        },
+        "key": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/modelRef"
+            }
+          ],
+          "description": "Always null while the neural key is not built (docs/analysis.md, DSP now, neural when installed); the shape stays for when it is."
+        }
+      }
+    },
+    "voice_model_id": {
+      "description": "Stem cache entry whose voice stem set sections[].has_voice. Absent when no stems were available; has_voice is then absent on every section.",
+      "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "grid": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "bpm": {
+            "type": "null"
+          },
+          "sections": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "bpm": {
+            "$ref": "#/$defs/bpm"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "grid": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "const": "neural"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "models": {
+            "properties": {
+              "beats": {
+                "$ref": "#/$defs/modelRef"
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "key": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "const": "neural"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "models": {
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/modelRef"
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "bpm": {
+      "type": "number",
+      "minimum": 20,
+      "maximum": 400
+    },
+    "source": {
+      "enum": [
+        "dsp",
+        "neural",
+        "user"
+      ]
+    },
+    "modelRef": {
+      "type": "object",
+      "required": [
+        "id",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "grid": {
+      "type": "object",
+      "required": [
+        "beats",
+        "downbeat_index",
+        "beats_per_bar",
+        "trust",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "beats": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "description": "Beat times in seconds from the start of the decoded PCM, strictly ascending; the engine's beat_grid.beats."
+        },
+        "downbeat_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index into beats of the first downbeat; less than beats.length."
+        },
+        "beats_per_bar": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 12
+        },
+        "trust": {
+          "$ref": "#/$defs/unit",
+          "description": "How well a steady grid fits the drum hits (mix::grid::fit). 1 for source user."
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      }
+    },
+    "key": {
+      "type": "object",
+      "required": [
+        "tonic",
+        "mode",
+        "confidence",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tonic": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 11,
+          "description": "Pitch class, 0 = C."
+        },
+        "mode": {
+          "enum": [
+            "major",
+            "minor"
+          ]
+        },
+        "confidence": {
+          "$ref": "#/$defs/unit"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "start_beat",
+        "beats",
+        "kind",
+        "energy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "start_beat": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index into grid.beats of the section's first beat, a downbeat: (start_beat - downbeat_index) is a multiple of beats_per_bar."
+        },
+        "beats": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Length in beats, a multiple of beats_per_bar except for the last section, which may end at the last beat."
+        },
+        "kind": {
+          "enum": [
+            "intro",
+            "verse",
+            "build",
+            "chorus",
+            "drop",
+            "break",
+            "bridge",
+            "outro",
+            "other"
+          ]
+        },
+        "energy": {
+          "$ref": "#/$defs/unit"
+        },
+        "has_voice": {
+          "type": "boolean"
+        }
+      }
+    },
+    "loudness": {
+      "type": "object",
+      "required": [
+        "integrated_lufs",
+        "true_peak_db",
+        "target_lufs",
+        "gain_db"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "integrated_lufs": {
+          "description": "ITU-R BS.1770-4 gated integrated loudness; null when no 400 ms block passes the gate (silence, or shorter than 400 ms).",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": -70,
+              "maximum": 10
+            }
+          ]
+        },
+        "true_peak_db": {
+          "type": "number",
+          "minimum": -200,
+          "maximum": 30,
+          "description": "dBTP, 4x oversampled per BS.1770-4 Annex 2; -200 for digital silence."
+        },
+        "target_lufs": {
+          "type": "number",
+          "minimum": -30,
+          "maximum": -5
+        },
+        "gain_db": {
+          "description": "Suggested deck gain to reach target_lufs (formula in docs/analysis.md); null when integrated_lufs is null.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": -24,
+              "maximum": 12
+            }
+          ]
+        }
+      }
+    }
+  }
+}

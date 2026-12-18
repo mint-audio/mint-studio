@@ -1,0 +1,1758 @@
+{
+  "schema": 1.1,
+  "id": "org.mint.mapping.launchpad-mini-mk3",
+  "name": "Novation Launchpad Mini [MK3] (pad grid)",
+  "version": "0.1.0",
+  "author": "Mint Studio",
+  "description": "Programmer mode. 8x8 pads launch the pad grid (top row = row 1), top row CC 91-98 launch columns, right column CC 89-19 stop rows. Numbers from Novation's Launchpad Mini [MK3] Programmer's Reference Manual.",
+  "match": {
+    "midi": {
+      "in": "LPMiniMK3 MIDI",
+      "out": "LPMiniMK3 MIDI"
+    }
+  },
+  "grid": {
+    "rows": 8,
+    "columns": 8
+  },
+  "palettes": {
+    "lp": {
+      "type": "index",
+      "colors": {
+        "off": 0,
+        "red": 5,
+        "yellow": 13,
+        "green": 21,
+        "green-dim": 23,
+        "turquoise": 37,
+        "blue": 45
+      },
+      "native": {
+        "flash": {
+          "channel": "ch2"
+        },
+        "pulse": {
+          "channel": "ch3"
+        }
+      }
+    }
+  },
+  "init": [
+    {
+      "to": "midi:sysex:F0 00 20 29 02 0D 0E 01 F7"
+    }
+  ],
+  "reset": [
+    {
+      "to": "midi:sysex:F0 00 20 29 02 0D 0E 00 F7"
+    }
+  ],
+  "inputs": [
+    {
+      "on": "midi:note:ch1:81",
+      "control": "clip.view.1.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:82",
+      "control": "clip.view.1.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:83",
+      "control": "clip.view.1.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:84",
+      "control": "clip.view.1.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:85",
+      "control": "clip.view.1.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:86",
+      "control": "clip.view.1.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:87",
+      "control": "clip.view.1.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:88",
+      "control": "clip.view.1.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:71",
+      "control": "clip.view.2.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:72",
+      "control": "clip.view.2.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:73",
+      "control": "clip.view.2.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:74",
+      "control": "clip.view.2.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:75",
+      "control": "clip.view.2.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:76",
+      "control": "clip.view.2.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:77",
+      "control": "clip.view.2.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:78",
+      "control": "clip.view.2.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:61",
+      "control": "clip.view.3.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:62",
+      "control": "clip.view.3.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:63",
+      "control": "clip.view.3.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:64",
+      "control": "clip.view.3.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:65",
+      "control": "clip.view.3.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:66",
+      "control": "clip.view.3.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:67",
+      "control": "clip.view.3.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:68",
+      "control": "clip.view.3.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:51",
+      "control": "clip.view.4.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:52",
+      "control": "clip.view.4.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:53",
+      "control": "clip.view.4.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:54",
+      "control": "clip.view.4.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:55",
+      "control": "clip.view.4.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:56",
+      "control": "clip.view.4.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:57",
+      "control": "clip.view.4.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:58",
+      "control": "clip.view.4.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:41",
+      "control": "clip.view.5.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:42",
+      "control": "clip.view.5.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:43",
+      "control": "clip.view.5.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:44",
+      "control": "clip.view.5.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:45",
+      "control": "clip.view.5.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:46",
+      "control": "clip.view.5.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:47",
+      "control": "clip.view.5.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:48",
+      "control": "clip.view.5.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:31",
+      "control": "clip.view.6.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:32",
+      "control": "clip.view.6.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:33",
+      "control": "clip.view.6.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:34",
+      "control": "clip.view.6.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:35",
+      "control": "clip.view.6.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:36",
+      "control": "clip.view.6.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:37",
+      "control": "clip.view.6.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:38",
+      "control": "clip.view.6.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:21",
+      "control": "clip.view.7.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:22",
+      "control": "clip.view.7.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:23",
+      "control": "clip.view.7.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:24",
+      "control": "clip.view.7.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:25",
+      "control": "clip.view.7.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:26",
+      "control": "clip.view.7.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:27",
+      "control": "clip.view.7.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:28",
+      "control": "clip.view.7.8.launch"
+    },
+    {
+      "on": "midi:note:ch1:11",
+      "control": "clip.view.8.1.launch"
+    },
+    {
+      "on": "midi:note:ch1:12",
+      "control": "clip.view.8.2.launch"
+    },
+    {
+      "on": "midi:note:ch1:13",
+      "control": "clip.view.8.3.launch"
+    },
+    {
+      "on": "midi:note:ch1:14",
+      "control": "clip.view.8.4.launch"
+    },
+    {
+      "on": "midi:note:ch1:15",
+      "control": "clip.view.8.5.launch"
+    },
+    {
+      "on": "midi:note:ch1:16",
+      "control": "clip.view.8.6.launch"
+    },
+    {
+      "on": "midi:note:ch1:17",
+      "control": "clip.view.8.7.launch"
+    },
+    {
+      "on": "midi:note:ch1:18",
+      "control": "clip.view.8.8.launch"
+    },
+    {
+      "on": "midi:cc:ch1:91",
+      "control": "column.view.1.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:92",
+      "control": "column.view.2.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:93",
+      "control": "column.view.3.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:94",
+      "control": "column.view.4.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:95",
+      "control": "column.view.5.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:96",
+      "control": "column.view.6.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:97",
+      "control": "column.view.7.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:98",
+      "control": "column.view.8.launch",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:89",
+      "control": "row.view.1.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:79",
+      "control": "row.view.2.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:69",
+      "control": "row.view.3.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:59",
+      "control": "row.view.4.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:49",
+      "control": "row.view.5.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:39",
+      "control": "row.view.6.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:29",
+      "control": "row.view.7.stop",
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:19",
+      "control": "row.view.8.stop",
+      "button": "press"
+    }
+  ],
+  "outputs": [
+    {
+      "state": "clip.view.1.1.state",
+      "to": "midi:note-on:ch1:81",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.2.state",
+      "to": "midi:note-on:ch1:82",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.3.state",
+      "to": "midi:note-on:ch1:83",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.4.state",
+      "to": "midi:note-on:ch1:84",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.5.state",
+      "to": "midi:note-on:ch1:85",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.6.state",
+      "to": "midi:note-on:ch1:86",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.7.state",
+      "to": "midi:note-on:ch1:87",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.8.state",
+      "to": "midi:note-on:ch1:88",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.1.state",
+      "to": "midi:note-on:ch1:71",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.2.state",
+      "to": "midi:note-on:ch1:72",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.3.state",
+      "to": "midi:note-on:ch1:73",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.4.state",
+      "to": "midi:note-on:ch1:74",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.5.state",
+      "to": "midi:note-on:ch1:75",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.6.state",
+      "to": "midi:note-on:ch1:76",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.7.state",
+      "to": "midi:note-on:ch1:77",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.2.8.state",
+      "to": "midi:note-on:ch1:78",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.1.state",
+      "to": "midi:note-on:ch1:61",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.2.state",
+      "to": "midi:note-on:ch1:62",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.3.state",
+      "to": "midi:note-on:ch1:63",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.4.state",
+      "to": "midi:note-on:ch1:64",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.5.state",
+      "to": "midi:note-on:ch1:65",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.6.state",
+      "to": "midi:note-on:ch1:66",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.7.state",
+      "to": "midi:note-on:ch1:67",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.3.8.state",
+      "to": "midi:note-on:ch1:68",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.1.state",
+      "to": "midi:note-on:ch1:51",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.2.state",
+      "to": "midi:note-on:ch1:52",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.3.state",
+      "to": "midi:note-on:ch1:53",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.4.state",
+      "to": "midi:note-on:ch1:54",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.5.state",
+      "to": "midi:note-on:ch1:55",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.6.state",
+      "to": "midi:note-on:ch1:56",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.7.state",
+      "to": "midi:note-on:ch1:57",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.4.8.state",
+      "to": "midi:note-on:ch1:58",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.1.state",
+      "to": "midi:note-on:ch1:41",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.2.state",
+      "to": "midi:note-on:ch1:42",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.3.state",
+      "to": "midi:note-on:ch1:43",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.4.state",
+      "to": "midi:note-on:ch1:44",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.5.state",
+      "to": "midi:note-on:ch1:45",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.6.state",
+      "to": "midi:note-on:ch1:46",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.7.state",
+      "to": "midi:note-on:ch1:47",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.5.8.state",
+      "to": "midi:note-on:ch1:48",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.1.state",
+      "to": "midi:note-on:ch1:31",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.2.state",
+      "to": "midi:note-on:ch1:32",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.3.state",
+      "to": "midi:note-on:ch1:33",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.4.state",
+      "to": "midi:note-on:ch1:34",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.5.state",
+      "to": "midi:note-on:ch1:35",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.6.state",
+      "to": "midi:note-on:ch1:36",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.7.state",
+      "to": "midi:note-on:ch1:37",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.6.8.state",
+      "to": "midi:note-on:ch1:38",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.1.state",
+      "to": "midi:note-on:ch1:21",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.2.state",
+      "to": "midi:note-on:ch1:22",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.3.state",
+      "to": "midi:note-on:ch1:23",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.4.state",
+      "to": "midi:note-on:ch1:24",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.5.state",
+      "to": "midi:note-on:ch1:25",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.6.state",
+      "to": "midi:note-on:ch1:26",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.7.state",
+      "to": "midi:note-on:ch1:27",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.7.8.state",
+      "to": "midi:note-on:ch1:28",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.1.state",
+      "to": "midi:note-on:ch1:11",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.2.state",
+      "to": "midi:note-on:ch1:12",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.3.state",
+      "to": "midi:note-on:ch1:13",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.4.state",
+      "to": "midi:note-on:ch1:14",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.5.state",
+      "to": "midi:note-on:ch1:15",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.6.state",
+      "to": "midi:note-on:ch1:16",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.7.state",
+      "to": "midi:note-on:ch1:17",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "clip.view.8.8.state",
+      "to": "midi:note-on:ch1:18",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "empty": "off",
+          "loaded": "yellow",
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "green",
+            "blink": "pulse"
+          }
+        }
+      }
+    },
+    {
+      "state": "row.view.1.mute",
+      "to": "midi:cc:ch1:89",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.2.mute",
+      "to": "midi:cc:ch1:79",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.3.mute",
+      "to": "midi:cc:ch1:69",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.4.mute",
+      "to": "midi:cc:ch1:59",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.5.mute",
+      "to": "midi:cc:ch1:49",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.6.mute",
+      "to": "midi:cc:ch1:39",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.7.mute",
+      "to": "midi:cc:ch1:29",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    },
+    {
+      "state": "row.view.8.mute",
+      "to": "midi:cc:ch1:19",
+      "color": {
+        "palette": "lp",
+        "map": {
+          "true": "red",
+          "false": "green-dim"
+        }
+      }
+    }
+  ]
+}

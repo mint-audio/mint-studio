@@ -1,0 +1,1 @@
+{ "schema_version": 1, "track_hash": "abababababababababababababababababababababababababababababababab", "grid": { "kind": "steady", "bpm": 124, "anchor_seconds": 0.1, "beats_per_bar": 4 }, "key": { "tonic": 4, "mode": "minor" } }

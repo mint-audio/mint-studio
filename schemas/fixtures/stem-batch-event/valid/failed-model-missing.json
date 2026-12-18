@@ -1,0 +1,1 @@
+{ "type": "batch.failed", "batch_id": "crate-7", "total": 40, "split": 0, "cached": 0, "failed": 0, "error_code": "model_missing", "message": "htdemucs: weights not installed" }

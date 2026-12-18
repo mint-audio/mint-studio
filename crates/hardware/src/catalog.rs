@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
+use crate::commands::Commands;
 use crate::value::ControlValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -66,14 +68,17 @@ struct RawControl {
     default: Option<serde_json::Value>,
 }
 
-/// The engine's control path catalog with every placeholder expanded to concrete paths.
+/// What the loader validates a mapping against: the engine's control path catalog with every
+/// placeholder expanded to concrete paths, and the control registry's commands.
 pub struct Catalog {
     controls: HashMap<String, Control>,
     entries: usize,
+    commands: Arc<Commands>,
 }
 
 impl Catalog {
-    /// Parses the machine-readable catalog (`engine-control-paths.schema.json`).
+    /// Parses the machine-readable catalog (`engine-control-paths.schema.json`), with the shipped
+    /// command registry ([`Commands::shipped`]); [`Catalog::with_commands`] swaps in another.
     pub fn from_json(text: &str) -> Result<Self, String> {
         let raw: RawCatalog = serde_json::from_str(text).map_err(|e| format!("catalog: {e}"))?;
         let mut controls = HashMap::new();
@@ -89,7 +94,16 @@ impl Catalog {
                 controls.insert(path, control.clone());
             }
         }
-        Ok(Self { controls, entries: raw.controls.len() })
+        Ok(Self { controls, entries: raw.controls.len(), commands: Arc::new(Commands::shipped()?) })
+    }
+
+    /// Validates command bindings against `commands` (the running registry) instead.
+    pub fn with_commands(self, commands: Arc<Commands>) -> Self {
+        Self { commands, ..self }
+    }
+
+    pub fn commands(&self) -> &Commands {
+        &self.commands
     }
 
     pub fn get(&self, path: &str) -> Option<&Control> {

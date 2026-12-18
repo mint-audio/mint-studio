@@ -2,14 +2,15 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
-use mint_studio_engine::protocol::Event;
+use mint_studio_engine::protocol::{Event, EventBody, Feature};
 use mint_studio_hardware::engine_link::{link, state_changes, EngineEnd};
 use mint_studio_hardware::learn::{add_input, fork, infer_relative_mode, replace_input, save_user_copy, AddOutcome, Captured};
 use mint_studio_hardware::ports::{MidiBackend, MidirBackend};
 use mint_studio_hardware::registry::{load_dir, LoadedMapping, Origin};
 use mint_studio_hardware::runtime::DeviceId;
+use mint_studio_hardware::state::GridSize;
 use mint_studio_hardware::{Catalog, Command, Hardware, Notice, Settings};
 use serde_json::{json, Value};
 
@@ -27,18 +28,34 @@ struct Active {
 
 type Slot = Arc<Mutex<Option<Active>>>;
 
-/// Runs on the engine thread: hands the hardware thread's control writes to the engine and its state back.
-pub struct HardwarePump(Slot);
+/// Runs on the engine thread: hands the hardware thread's control writes to the engine and its state back, and restarts the
+/// hardware layer (off the engine thread) when the engine's `hello` announces another pad grid.
+pub struct HardwarePump {
+    slot: Slot,
+    service: Weak<HardwareService>,
+}
+
+/// The pad grid a `hello` announces: its `grid` when `features` lists `pad_grid`, else none.
+fn hello_grid(event: &Event) -> Option<Option<GridSize>> {
+    let EventBody::Hello { features, grid, .. } = &event.body else { return None };
+    let served = features.as_ref().is_some_and(|f| f.contains(&Feature::PadGrid));
+    Some(grid.as_ref().filter(|_| served).map(|g| GridSize { rows: g.rows.get(), columns: g.columns.get() }))
+}
 
 impl Pump for HardwarePump {
     fn before(&mut self, engine: &mut mint_studio_engine::Engine) {
-        if let Some(active) = self.0.lock().expect("hardware slot").as_mut() {
+        if let Some(active) = self.slot.lock().expect("hardware slot").as_mut() {
             active.end.apply(engine);
         }
     }
 
     fn after(&mut self, events: &[Event]) {
-        if let Some(active) = self.0.lock().expect("hardware slot").as_ref() {
+        if let Some(grid) = events.iter().filter_map(hello_grid).last() {
+            if let Some(service) = self.service.upgrade() {
+                service.engine_grid_changed(grid);
+            }
+        }
+        if let Some(active) = self.slot.lock().expect("hardware slot").as_ref() {
             for change in state_changes(events) {
                 active.hardware.send(Command::State(change));
             }
@@ -66,6 +83,8 @@ pub struct HardwareService {
     slot: Slot,
     observed: Arc<Mutex<Observed>>,
     emit: Emit,
+    /// The engine's pad grid from its last `hello`; the hardware thread starts with it.
+    engine_grid: Mutex<Option<GridSize>>,
 }
 
 fn describe(mapping: &LoadedMapping) -> Value {
@@ -87,6 +106,14 @@ fn notice_json(notice: &Notice) -> Value {
         Notice::OpenFailed { port, error } => json!({"type": "open_failed", "port": port, "message": error}),
         Notice::OutputError { device, error } => json!({"type": "output_error", "device": device, "message": error}),
         Notice::Learned { device, captured } => json!({"type": "learned", "device": device, "on": captured.on(), "kind": match captured { Captured::Button { .. } => "button", Captured::Continuous { .. } => "continuous", Captured::Relative { .. } => "relative" }}),
+        Notice::Command { device, fire } => json!({"type": "command", "device": device, "mapping": fire.mapping, "binding": fire.binding, "command": fire.command}),
+        Notice::CommandFailed { device, mapping, binding, command, code } => {
+            json!({"type": "command_failed", "device": device, "mapping": mapping, "binding": binding, "command": command, "code": code, "message": format!("{command} from {mapping} failed: {code}")})
+        }
+        Notice::InstanceState { device, focus, pad_modes, row_offset, column_offset } => {
+            json!({"type": "instance_state", "device": device, "focus": focus, "padModes": pad_modes, "rowOffset": row_offset, "columnOffset": column_offset})
+        }
+        Notice::MappingWarning { mapping, warning } => json!({"type": "mapping_warning", "mapping": mapping, "message": warning.to_string()}),
     }
 }
 
@@ -102,6 +129,7 @@ impl HardwareService {
             slot: Arc::new(Mutex::new(None)),
             observed: Arc::default(),
             emit,
+            engine_grid: Mutex::new(None),
         })
     }
 
@@ -109,8 +137,23 @@ impl HardwareService {
         move || Box::new(MidirBackend::new(client))
     }
 
-    pub fn pump(&self) -> Box<dyn Pump> {
-        Box::new(HardwarePump(self.slot.clone()))
+    pub fn pump(self: &Arc<Self>) -> Box<dyn Pump> {
+        Box::new(HardwarePump { slot: self.slot.clone(), service: Arc::downgrade(self) })
+    }
+
+    /// Mapping state is built for one grid, so a running hardware layer restarts on its own thread when the grid changes.
+    fn engine_grid_changed(self: Arc<Self>, grid: Option<GridSize>) {
+        let mut current = self.engine_grid.lock().expect("grid lock");
+        if *current == grid {
+            return;
+        }
+        *current = grid;
+        drop(current);
+        let _ = std::thread::Builder::new().name("mint-hardware-restart".into()).spawn(move || {
+            if self.slot.lock().expect("hardware slot").take().is_some() {
+                self.start();
+            }
+        });
     }
 
     fn pins(&self) -> HashMap<String, String> {
@@ -135,12 +178,14 @@ impl HardwareService {
         let (bridge, end) = link();
         let (notices, incoming) = channel();
         let backend = (self.backend.lock().expect("backend lock"))();
-        let hardware = Arc::new(Hardware::start(backend, Box::new(bridge.clone()), Box::new(bridge), registry, Settings { pins: self.pins(), ..Settings::default() }, notices));
-        self.watch(incoming);
+        let hardware = Arc::new(Hardware::start(backend, Box::new(bridge.clone()), Box::new(bridge), registry, Settings { pins: self.pins(), engine_grid: *self.engine_grid.lock().expect("grid lock"), ..Settings::default() }, notices));
+        self.watch(incoming, hardware.clone());
         *self.slot.lock().expect("hardware slot") = Some(Active { end, hardware });
     }
 
-    fn watch(&self, incoming: Receiver<Notice>) {
+    /// Notices of one hardware run. The shell has no control executor for bound registry commands, so each is answered
+    /// `unknown_command` (logged once per binding by the hardware layer).
+    fn watch(&self, incoming: Receiver<Notice>, hardware: Arc<Hardware>) {
         let (observed, emit) = (self.observed.clone(), self.emit.clone());
         observed.lock().expect("observed lock").devices.clear();
         let _ = std::thread::Builder::new().name("mint-hardware-notices".into()).spawn(move || {
@@ -154,6 +199,9 @@ impl HardwareService {
                         Notice::Learned { device, captured } => {
                             seen.captured.insert(*device, captured.clone());
                             seen.learning.retain(|d| d != device);
+                        }
+                        Notice::Command { device, fire } => {
+                            hardware.send(Command::CommandFailed { device: *device, binding: fire.binding.clone(), command: fire.command.clone(), code: "unknown_command".into() });
                         }
                         _ => {}
                     }
@@ -329,5 +377,12 @@ mod tests {
         assert_eq!(hardware.snapshot()["pins"]["Virtual Controller"], "org.mint.mapping.virtual-controller");
         hardware.pin("Virtual Controller", None).unwrap();
         assert!(hardware.snapshot()["pins"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_pad_grid_comes_from_hello_only_with_its_feature() {
+        let hello = |features: &str| Event::parse(&format!(r#"{{"v":1,"event":"hello","frame":0,"engine_version":"t","protocol":{{"major":1,"minor":2}},"sample_rate":48000,"features":{features},"grid":{{"rows":8,"columns":8}}}}"#)).unwrap();
+        assert_eq!(hello_grid(&hello(r#"["pad_grid"]"#)), Some(Some(GridSize { rows: 8, columns: 8 })));
+        assert_eq!(hello_grid(&hello("[]")), Some(None));
     }
 }

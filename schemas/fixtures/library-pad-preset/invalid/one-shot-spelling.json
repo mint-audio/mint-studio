@@ -1,0 +1,15 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000601",
+  "name": "x",
+  "quantize": "bar",
+  "pads": [
+    {
+      "row": 1,
+      "column": 1,
+      "clip": "01JF8Z3K7Q0000000000000501",
+      "launch_mode": "one_shot"
+    }
+  ],
+  "created_at": "2026-12-17T10:00:00Z",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

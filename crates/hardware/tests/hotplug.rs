@@ -92,8 +92,23 @@ fn hot_plug_connects_initialises_and_releases_held_controls_on_disconnect() {
     assert!(has_output);
     assert!(world.subs.lock().unwrap().iter().any(|s| s.starts_with("+mapping.org.mint.mapping.virtual-controller")));
 
-    rt.handle(now, Command::Midi { device, at: now, bytes: vec![0x90, 0x20, 0x7F] });
-    assert_eq!(world.writes.lock().unwrap().last().unwrap(), &("deck.1.jog.touch".to_string(), ControlValue::Bool(true)));
+    let lights = world.sent.lock().unwrap().clone();
+    assert!(lights.contains(&vec![0x92, 0x20, 127]), "1.1 mapping state lights on connect: {lights:02X?}");
+    assert!(matches!(rx.try_recv().unwrap(), Notice::InstanceState { focus: Some(1), .. }));
+
+    rt.handle(now, Command::Midi { device, at: now, bytes: vec![0x90, 0x01, 0x7F] });
+    assert_eq!(world.writes.lock().unwrap().last().unwrap(), &("deck.1.cue".to_string(), ControlValue::Bool(true)));
+    rt.handle(now, Command::Midi { device, at: now, bytes: vec![0x92, 0x30, 0x7F] });
+    rt.handle(now, Command::Midi { device, at: now, bytes: vec![0x82, 0x30, 0x00] });
+    assert!(matches!(rx.try_recv().unwrap(), Notice::InstanceState { focus: Some(2), .. }));
+    rt.handle(now, Command::Midi { device, at: now, bytes: vec![0x9F, 0x20, 0x7F] });
+    let Notice::Command { fire, .. } = rx.try_recv().unwrap() else { panic!("expected a command notice") };
+    assert_eq!((fire.mapping.as_str(), fire.command.as_str(), fire.params.clone()), ("org.mint.mapping.virtual-controller", "deck.load_selected", serde_json::json!({"deck": 2})));
+    for _ in 0..2 {
+        rt.handle(now, Command::CommandFailed { device, binding: fire.binding.clone(), command: fire.command.clone(), code: "failed".into() });
+    }
+    assert!(matches!(rx.try_recv().unwrap(), Notice::CommandFailed { .. }));
+    assert!(rx.try_recv().is_err(), "a failure is reported once per binding and code");
 
     world.ports.lock().unwrap().clear();
     for _ in 0..2 {
@@ -101,7 +116,7 @@ fn hot_plug_connects_initialises_and_releases_held_controls_on_disconnect() {
         rt.poll_ports(now);
     }
     assert_eq!(rt.device_count(), 0);
-    assert_eq!(world.writes.lock().unwrap().last().unwrap(), &("deck.1.jog.touch".to_string(), ControlValue::Bool(false)));
+    assert_eq!(world.writes.lock().unwrap().last().unwrap(), &("deck.1.cue".to_string(), ControlValue::Bool(false)));
     assert!(matches!(rx.try_recv().unwrap(), Notice::DeviceDisconnected { .. }));
     assert!(world.subs.lock().unwrap().iter().any(|s| s.starts_with("-mapping.")));
 
@@ -111,4 +126,6 @@ fn hot_plug_connects_initialises_and_releases_held_controls_on_disconnect() {
         rt.poll_ports(now);
     }
     assert_eq!(rt.device_count(), 1, "the controller reconnects");
+    let focus = rx.try_iter().find_map(|n| if let Notice::InstanceState { focus, .. } = n { Some(focus) } else { None });
+    assert_eq!(focus, Some(Some(2)), "the focused deck survives a reconnect");
 }

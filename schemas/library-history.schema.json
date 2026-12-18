@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-history.schema.json",
+  "title": "Library history session",
+  "description": "One history session and its plays (docs/library.md, History).",
+  "type": "object",
+  "required": ["uid", "name", "started_at", "ended_at", "plays"],
+  "additionalProperties": false,
+  "properties": {
+    "uid": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+    "name": { "type": "string", "maxLength": 128, "description": "Empty until the user names it; the UI shows the start date." },
+    "started_at": { "type": "string", "format": "date-time" },
+    "ended_at": { "anyOf": [{ "type": "null" }, { "type": "string", "format": "date-time" }], "description": "null while open." },
+    "plays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["uid", "track", "deck", "started_at", "played_ms", "counted"],
+        "additionalProperties": false,
+        "properties": {
+          "uid": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+          "track": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+          "deck": { "type": "integer", "minimum": 1, "maximum": 4 },
+          "started_at": { "type": "string", "format": "date-time" },
+          "played_ms": { "type": "integer", "minimum": 0, "description": "Audible play time on that deck (playing, not muted by the crossfader or fader)." },
+          "counted": { "type": "boolean", "description": "Reached 30 s or the track end; only counted plays raise play_count." },
+          "edit_list": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid", "description": "The edit list that played, if any." }
+        }
+      }
+    }
+  }
+}

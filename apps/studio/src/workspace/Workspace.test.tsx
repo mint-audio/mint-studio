@@ -1,29 +1,149 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { MockEngine } from "../bridge/mockEngine";
-import { MockHost } from "../bridge/mockHost";
-import { ServicesProvider, type Services } from "../services";
-import { Studio } from "../state/studio";
-import { browserDocumentStore } from "../storage/documentStore";
-import { ThemeController } from "../theme/themeController";
-import { ProfileController } from "./profiles";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ServicesProvider } from "../services";
+import type { AppWindow } from "../shell/appWindow";
+import type { StudioState } from "../state/studio";
+import { testServices } from "../testServices";
 import { Workspace } from "./Workspace";
 
+let disposers: (() => void)[] = [];
+afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
+
+function fakeWindow() {
+  let guard: (() => boolean) | null = null;
+  const appWindow: AppWindow = {
+    quit: vi.fn(async () => undefined),
+    onCloseRequested: (mayClose) => {
+      guard = mayClose;
+      return () => { guard = null; };
+    },
+  };
+  return { appWindow, close: () => guard?.() ?? true };
+}
+
+async function mount() {
+  const services = testServices();
+  disposers.push(services.dispose);
+  await services.profiles.init();
+  services.studio.start();
+  services.commands.start();
+  const window = fakeWindow();
+  render(<ServicesProvider services={services}><Workspace appWindow={window.appWindow} /></ServicesProvider>);
+  await screen.findAllByRole("region", { name: "Mixer" });
+  await waitFor(() => expect(services.studio.state.get().connection).toBe("connected"));
+  const sent: string[] = [];
+  const send = services.engine.send.bind(services.engine);
+  services.engine.send = (command) => {
+    sent.push(command.cmd);
+    return send(command);
+  };
+  return { services, sent, window };
+}
+
+const withDeck = (state: StudioState, deck: 1 | 3, change: { playing?: boolean; loaded?: boolean }): StudioState => ({
+  ...state,
+  decks: {
+    ...state.decks,
+    [deck]: {
+      ...state.decks[deck], stage: change.loaded ? "ready" : state.decks[deck].stage,
+      track: change.loaded ? { id: "t", title: "Fictional Song", artist: "Test Cards" } as StudioState["decks"][1]["track"] : state.decks[deck].track,
+      transport: { ...state.decks[deck].transport, playing: change.playing ?? state.decks[deck].transport.playing },
+    },
+  },
+});
+
 describe("Workspace", () => {
-  it("lays out the default panels", async () => {
-    const engine = new MockEngine();
-    const host = new MockHost();
-    const data = new Map<string, string>();
-    const documents = browserDocumentStore({ getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k), key: (at) => [...data.keys()][at] ?? null, get length() { return data.size; } });
-    const services: Services = {
-      studio: new Studio({ engine, host }), engine, host, documents, mock: null,
-      theme: new ThemeController(documents, document.documentElement, { matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }),
-      profiles: new ProfileController(documents),
-    };
-    render(<ServicesProvider services={services}><Workspace /></ServicesProvider>);
-    expect((await screen.findAllByRole("region", { name: "Mixer" })).length).toBeGreaterThan(0);
+  it("lays out the default panels with the top bar and the hint bar", async () => {
+    await mount();
     expect(screen.getAllByRole("region", { name: "Deck A" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("region", { name: "Browser" }).length).toBeGreaterThan(0);
-    engine.dispose();
+    expect(screen.getAllByRole("region", { name: "Library" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("group", { name: "Master clock" })).toBeInTheDocument();
+    expect(screen.getByRole("contentinfo", { name: "Hint bar" })).toBeInTheDocument();
+  });
+
+  it("switches workspace and deck count without a word to the engine", async () => {
+    const { services, sent } = await mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "4 decks" }));
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "Deck C" }).length).toBeGreaterThan(0));
+    await user.click(screen.getByRole("radio", { name: "Booth" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Booth" })).toHaveAttribute("aria-checked", "true"));
+    expect(services.profiles.state.get().settings).toMatchObject({ workspace: "booth", decks: 4 });
+    expect(screen.queryAllByRole("region", { name: "Stem rack" })).toHaveLength(0);
+    await user.keyboard("{Control>}b{/Control}");
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("studio"));
+    expect(sent).toEqual([]);
+  });
+
+  it("keeps a layout per workspace and deck count", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "Booth" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
+    await user.click(screen.getByRole("radio", { name: "Studio" }));
+    await waitFor(() => expect(services.profiles.layout("booth-2")).not.toBeNull());
+    expect(services.profiles.layout("studio-2")).not.toBeNull();
+    expect(services.profiles.layout("studio-4")).toBeNull();
+  });
+
+  it("closes Studio sheets on the switch to Booth and keeps them closed", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "Settings" }).length).toBeGreaterThan(0));
+    await user.click(screen.getByRole("radio", { name: "Booth" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
+    await user.click(screen.getByRole("radio", { name: "Studio" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("studio"));
+    expect(screen.queryAllByRole("region", { name: "Settings" })).toHaveLength(0);
+  });
+
+  it("opens the command palette with its registry key; help in Booth is not a dialog", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(await screen.findByRole("combobox", { name: "Search commands" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: "Search commands" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(screen.getByRole("dialog", { name: /Keyboard shortcuts/ })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await act(() => services.profiles.update({ workspace: "booth" }));
+    await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(screen.getByRole("region", { name: /Keyboard shortcuts · Booth/ })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("quits at once when nothing is audible, and asks for a hold while music plays", async () => {
+    const { services, window } = await mount();
+    await act(() => services.commands.run("app.quit"));
+    expect(window.appWindow.quit).toHaveBeenCalledTimes(1);
+    act(() => services.studio.state.update((state) => withDeck(state, 1, { playing: true })));
+    expect(window.close()).toBe(false);
+    const hold = await screen.findByRole("button", { name: "Hold to quit" });
+    expect(screen.getByText("Music is playing")).toBeInTheDocument();
+    fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(window.appWindow.quit).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses two decks while deck C plays and asks for a hold while it is only loaded", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "4 decks" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.decks).toBe(4));
+    act(() => services.studio.state.update((state) => withDeck(state, 3, { loaded: true, playing: true })));
+    const response = await services.commands.run("view.decks", { count: 2 });
+    expect(response).toMatchObject({ ok: false, error: { domain: "app", domain_code: "decks_playing" } });
+    act(() => services.studio.state.update((state) => withDeck(state, 3, { playing: false })));
+    const two = screen.getByRole("radio", { name: "2 decks" });
+    expect(two).toHaveAttribute("aria-description", "Hold to confirm");
+    await user.click(two);
+    expect(services.profiles.state.get().settings.decks).toBe(4);
+    fireEvent.pointerDown(two, { button: 0, pointerId: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    await waitFor(() => expect(services.profiles.state.get().settings.decks).toBe(2));
+    expect(await screen.findByRole("button", { name: /Fictional Song/ })).toBeInTheDocument();
   });
 });

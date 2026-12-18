@@ -85,22 +85,33 @@ fn run(app: &AppHandle, wav: &std::path::Path, log: &Observer) {
         }
     };
     log.line(&format!("SMOKE engine stream: {stream}"));
-    let ctx = prep::PrepContext { cache_dir: state.paths.cache.clone(), models_dir: state.paths.models.clone(), runtime_dir: state.paths.runtime.clone() };
     let started = Instant::now();
-    let prepared = match prep::prepare(&ctx, "smoke", wav, prep::DEFAULT_MODEL, &Default::default(), &mut |event| log.line(&format!("prep {event}"))) {
+    let services = prep::Services { analysis: &state.analysis, splitter: &state.splitter, library: state.library.as_ref() };
+    let request = prep::Request { job_id: "smoke", input: wav, track: None, model_id: prep::DEFAULT_MODEL };
+    let prepared = match prep::prepare(&services, &request, &Default::default(), &mut |event| log.line(&format!("prep {event}"))) {
         Ok(prepared) => prepared,
         Err(e) => return log.line(&format!("SMOKE FAILED: prep {}: {}", e.code, e.message)),
     };
     log.line(&format!(
-        "SMOKE prep ok in {:.2}s cached={} provider={} device={} bpm={:.2} beats={} trust={:?}",
-        started.elapsed().as_secs_f64(), prepared.cached, prepared.provider, prepared.device, prepared.beat_grid.bpm, prepared.beat_grid.beats.len(), prepared.grid_trust
+        "SMOKE prep ok in {:.2}s cached={} provider={} device={} bpm={:?} beats={} trust={:?}",
+        started.elapsed().as_secs_f64(),
+        prepared.cached,
+        prepared.provider,
+        prepared.device,
+        prepared.analysis.bpm,
+        prepared.beat_grid.as_ref().map_or(0, |g| g.beats.len()),
+        prepared.grid_trust
     ));
     let send = |seq: u64, body: Value| {
         let mut command = json!({"v": 1, "seq": SEQ + seq, "client": "ui"});
         command.as_object_mut().expect("object").extend(body.as_object().expect("object").clone());
         let _ = state.engine.lock().expect("engine lock").as_ref().map(|e| e.send(command.to_string()));
     };
-    send(1, json!({"cmd": "deck.load", "deck": 1, "track": {"plugin_id": "smoke", "track_id": "smoke"}, "stems": {"track_hash": prepared.track_hash, "model_id": prepared.model_id}, "prepare": true, "beat_grid": {"beats": prepared.beat_grid.beats, "bpm": prepared.beat_grid.bpm, "downbeat_index": prepared.beat_grid.downbeat_index}}));
+    let mut load = json!({"cmd": "deck.load", "deck": 1, "track": {"plugin_id": "smoke", "track_id": "smoke"}, "stems": {"track_hash": prepared.track_hash, "model_id": prepared.model_id}, "prepare": true});
+    if let Some(grid) = &prepared.beat_grid {
+        load["beat_grid"] = json!(grid);
+    }
+    send(1, load);
     let until = Instant::now() + Duration::from_secs(20);
     while log.ready.load(Ordering::SeqCst) == 0 {
         if Instant::now() > until {

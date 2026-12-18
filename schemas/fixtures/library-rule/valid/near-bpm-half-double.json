@@ -1,0 +1,31 @@
+{
+  "match": "any",
+  "rules": [
+    {
+      "field": "bpm",
+      "op": "near",
+      "value": {
+        "bpm": 128,
+        "pct": 4,
+        "half_double": true
+      }
+    },
+    {
+      "field": "colour",
+      "op": "in",
+      "value": [
+        "red",
+        "orange"
+      ]
+    },
+    {
+      "field": "last_played",
+      "op": "before",
+      "value": "2026-01-01"
+    },
+    {
+      "field": "comment",
+      "op": "is_empty"
+    }
+  ]
+}

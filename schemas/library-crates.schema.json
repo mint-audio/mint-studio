@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-crates.schema.json",
+  "title": "Library crate tree",
+  "description": "Folders, crates and smart crates as a flat list of nodes (docs/library.md, Crates and folders). Siblings are ordered by position (0..n-1, no gaps). Only folders have children.",
+  "type": "object",
+  "required": [
+    "revision",
+    "nodes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": [
+        "uid",
+        "parent",
+        "kind",
+        "name",
+        "position",
+        "count"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "uid": {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+            }
+          ],
+          "description": "A folder, or null for the top level."
+        },
+        "kind": {
+          "enum": [
+            "folder",
+            "crate",
+            "smart"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Unique among siblings, case-insensitively (duplicate_name)."
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Tracks: entries of a crate, matches of a smart crate, distinct tracks below a folder."
+        },
+        "smart": {
+          "$ref": "#/$defs/smart"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "smart"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "smart"
+            ],
+            "properties": {
+              "smart": true
+            }
+          },
+          "else": {
+            "not": {
+              "type": "object",
+              "required": [
+                "smart"
+              ],
+              "properties": {
+                "smart": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "smart": {
+      "type": "object",
+      "required": [
+        "rules"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "$ref": "https://mint-studio.dev/schemas/library-rule.schema.json#/$defs/group"
+        },
+        "limit": {
+          "type": "object",
+          "required": [
+            "count",
+            "sort"
+          ],
+          "additionalProperties": false,
+          "description": "Keep only the first count matches in this order.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "sort": {
+              "$ref": "https://mint-studio.dev/schemas/library-query.schema.json#/properties/sort"
+            }
+          }
+        }
+      }
+    }
+  }
+}

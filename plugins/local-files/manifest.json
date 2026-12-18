@@ -1,6 +1,6 @@
 {
   "id": "org.mint.source.local-files",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Local files",
   "apiVersion": "1",
   "description": "Audio files in folders you choose.",
@@ -8,8 +8,8 @@
   "entry": { "transport": "stdio", "command": ["node", "dist/server.mjs"] },
   "extensionPoints": ["source"],
   "source": {
-    "capabilities": ["browse", "search", "metadata", "resolve"],
+    "capabilities": ["browse", "search", "metadata", "resolve", "index", "locate"],
     "auth": { "kind": "folder", "multiple": true }
   },
-  "permissions": { "folders": ["user-selected"] }
+  "permissions": { "folders": ["user-selected", "plugin-data"] }
 }

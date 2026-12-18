@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "clip.captured", "seq": 1, "client": "ui", "deck": 1, "row": 1, "column": 1, "stems": ["drums"], "source_regions": [{ "source_beat": 0, "beats": 4 }], "frames": 1000 }

@@ -162,7 +162,8 @@
         "manifest_invalid",
         "install_busy",
         "install_io_failed",
-        "cancelled"
+        "cancelled",
+        "pack_unconfirmed"
       ]
     }
   }

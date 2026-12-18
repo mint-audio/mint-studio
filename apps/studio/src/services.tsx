@@ -1,28 +1,24 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
-import type { EngineBridge } from "./bridge/engine";
-import type { HostBridge } from "./bridge/host";
-import type { MockEngine } from "./bridge/mockEngine";
-import type { MockHost } from "./bridge/mockHost";
+import type { Bridges, MockBridges } from "./bridge";
+import type { Commands } from "./commands/executor";
 import { Studio, type StudioState } from "./state/studio";
 import type { Store } from "./state/store";
+import type { ViewState } from "./state/view";
 import type { DocumentStore } from "./storage/documentStore";
 import type { ThemeController } from "./theme/themeController";
 import type { ProfileController } from "./workspace/profiles";
 
-/** Demo controls that exist only while the bridges are the mocks. */
-export interface MockControls {
-  readonly engine: MockEngine;
-  readonly host: MockHost;
-}
-
-export interface Services {
+/** Everything panels reach: the bridges, the stores, and the command executor. */
+export interface Services extends Bridges {
   readonly studio: Studio;
-  readonly engine: EngineBridge;
-  readonly host: HostBridge;
+  readonly commands: Commands;
+  /** Selection, focused deck and zoom: view state panels share, never sent to the engine. */
+  readonly view: Store<ViewState>;
   readonly documents: DocumentStore;
   readonly theme: ThemeController;
   readonly profiles: ProfileController;
-  readonly mock: MockControls | null;
+  /** Demo controls that exist only while the bridges are the mocks. */
+  readonly mock: MockBridges | null;
 }
 
 const ServicesContext = createContext<Services | null>(null);

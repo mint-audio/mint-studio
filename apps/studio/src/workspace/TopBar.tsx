@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { HoldButton, useHold, HoldRing } from "@mint-studio/ui";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { DeckId } from "../bridge/engine";
+import { isMac } from "../commands/keymap";
+import { commandSpec, shortcutLabel } from "../commands/registry";
 import { DECK_LETTER, formatClock } from "../components/format";
 import { Icon } from "../components/Icon";
-import { useFrame } from "../components/useFrame";
-import { beatAt } from "../components/waveDraw";
+import { PANELS, panelFits } from "../panels/registry";
 import { useServices, useStudio } from "../services";
-import { DECK_IDS, masterDeck } from "../state/studio";
-import { PANELS } from "./layout";
+import { ClockDisplay } from "../shell/ClockDisplay";
+import { EngineHealth } from "../shell/EngineHealth";
+import { useHint } from "../shell/hints";
+import type { DimLevel } from "./profiles";
+import { useProfileSettings } from "./useProfile";
 import { useWorkspace } from "./WorkspaceContext";
 
 function Logo() {
@@ -18,101 +23,41 @@ function Logo() {
   );
 }
 
-function DeckSummary({ deck }: { deck: DeckId }) {
-  const { studio } = useServices();
-  const slot = useStudio((state) => state.decks[deck]);
-  const time = useRef<HTMLSpanElement>(null);
-  useFrame(() => {
-    const { transport, stage } = studio.state.get().decks[deck];
-    if (!time.current) return;
-    time.current.textContent = stage === "ready" ? `−${formatClock(Math.max(0, transport.durationFrames / transport.sampleRate - studio.livePosition(deck)))}` : "";
-  });
-  const ready = slot.stage === "ready";
-  return (
-    <div className="summary" data-deck={deck} data-playing={slot.transport.playing || undefined}>
-      <span className="deck-chip" data-deck={deck}>{DECK_LETTER[deck]}</span>
-      <span className="summary-text">
-        <span className="summary-title">{slot.track?.title ?? "Empty"}</span>
-        <span className="summary-meta">{ready ? `${slot.transport.bpm.toFixed(1)} BPM` : slot.stage === "empty" ? "No song" : slot.stage}</span>
-      </span>
-      <span className="summary-time" ref={time} />
-    </div>
-  );
-}
-
-function MasterTempo() {
-  const { studio } = useServices();
-  const master = useStudio(masterDeck);
-  const bpm = useStudio((state) => (master ? state.decks[master].transport.bpm : null));
-  const dots = useRef<HTMLSpanElement>(null);
-  useFrame(() => {
-    if (!dots.current) return;
-    const slot = master ? studio.state.get().decks[master] : null;
-    if (!master || !slot?.grid || !slot.transport.playing) {
-      dots.current.dataset.beat = "";
-      return;
-    }
-    const beat = Math.floor(beatAt(slot.grid, studio.livePosition(master)) - slot.grid.downbeat_index);
-    const perBar = slot.grid.beats_per_bar ?? 4;
-    dots.current.dataset.beat = String(((beat % perBar) + perBar) % perBar);
-  });
-  return (
-    <div className="master-tempo" title={master ? `Tempo of deck ${DECK_LETTER[master]}, the deck the others follow` : "No deck is playing"}>
-      <span className="master-bpm">{bpm ? bpm.toFixed(2) : "—.—"}</span>
-      <span className="master-unit">BPM {master ? DECK_LETTER[master] : ""}</span>
-      <span className="lane-beats" ref={dots} aria-hidden="true"><i /><i /><i /><i /></span>
-    </div>
-  );
-}
-
-function OutputStatus() {
-  const { engine } = useServices();
-  const connection = useStudio((state) => state.connection);
-  const output = useStudio((state) => state.output);
-  const available = useStudio((state) => state.outputAvailable);
-  const xruns = useStudio((state) => state.xruns);
-  const reason = useStudio((state) => state.disconnectReason);
-  const text = connection === "connecting" ? "Connecting…"
-    : connection === "disconnected" ? "Audio engine off"
-    : !available || !output ? "No output device"
-    : `${output.host.toUpperCase()} · ${Math.round(output.sampleRate / 100) / 10} kHz · ${output.bufferFrames} · ${output.reportedLatencyMs.toFixed(1)} ms`;
-  const state = connection !== "connected" ? connection : available ? "ok" : "unavailable";
-  return (
-    <div className="status-pill" data-state={state} title={`${engine.label}${output?.fallback ? ` · fell back: ${output.fallback}` : ""}`}>
-      <span className="status-dot" aria-hidden="true" />
-      <span>{text}</span>
-      {connection === "disconnected" && reason ? <span className="status-reason" title={reason}>{reason}</span> : null}
-      {connection === "disconnected" ? <button type="button" className="studio-button studio-button-ghost" onClick={() => engine.reconnect()}>Retry</button> : null}
-      {xruns > 0 ? <span className="studio-badge studio-badge-danger" title="Audio dropouts since the output opened">{xruns} dropout{xruns === 1 ? "" : "s"}</span> : null}
-    </div>
-  );
-}
+const keyOf = (command: string): string => {
+  const shortcut = commandSpec(command)?.shortcuts?.[0];
+  return shortcut ? shortcutLabel(shortcut, isMac()) : "";
+};
 
 function RecordButton() {
-  const { studio } = useServices();
+  const { studio, commands } = useServices();
   const active = useStudio((state) => state.controls["record.active"] === true);
   const recording = useStudio((state) => state.recording);
   const connected = useStudio((state) => state.connection === "connected");
   const seconds = recording && active ? recording.frames / (studio.state.get().output?.sampleRate ?? 48000) : 0;
   return (
     <button
-      type="button"
-      className="record-button"
-      aria-pressed={active}
-      disabled={!connected}
+      type="button" className="record-button" aria-pressed={active} aria-disabled={!connected || undefined}
       aria-label={active ? `Stop recording, ${Math.floor(seconds)} seconds so far` : "Record the master output"}
-      title={recording?.path ? `${active ? "Recording to" : "Last recording:"} ${recording.path}` : "Record the master output to a WAV file"}
-      onClick={() => void studio.toggleRecord()}
+      data-command="export.record.toggle"
+      data-hint={recording?.path ? `${active ? "Recording to" : "Last recording:"} ${recording.path}` : "Record the master output to a WAV file"}
+      data-hint-disabled="The audio engine is off"
+      onClick={() => {
+        if (!connected) return;
+        void commands.run("export.record.toggle").then((response) => { if (!response.ok) studio.fail("Recorder", response.error.message); });
+      }}
     >
       <Icon name="record" size={12} />
       <span>{active ? formatClock(seconds).slice(0, -2) : "REC"}</span>
-      {recording?.state === "failed" ? <span className="visually-hidden">The last recording failed.</span> : null}
+      {recording?.state === "failed" ? <span className="record-failed">Failed</span> : null}
     </button>
   );
 }
 
 function PanelsMenu() {
   const workspace = useWorkspace();
+  const { workspace: mode, decks, boothLocked } = useProfileSettings();
+  const panels = PANELS.filter((panel) => panelFits(panel, mode, decks));
+  const locked = mode === "booth" && boothLocked;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -133,47 +78,250 @@ function PanelsMenu() {
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
+  const moveFocus = (event: ReactKeyboardEvent) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const items = [...(root.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  };
   const choose = (run: () => void) => {
     setOpen(false);
     run();
   };
   return (
     <div className="menu" ref={root}>
-      <button ref={trigger} type="button" className="studio-button studio-button-ghost" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="layout" size={16} /> Panels
+      <button
+        ref={trigger} type="button" className="studio-button studio-button-ghost icon-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={open}
+        data-hint={`Open a panel in ${mode === "booth" ? "Booth" : "Studio"}`} onClick={() => setOpen(!open)}
+      >
+        <Icon name="layout" size={18} />
       </button>
       {open ? (
-        <div className="menu-popover" role="menu" aria-label="Panels">
-          {PANELS.map((panel) => (
-            <button key={panel.id} type="button" role="menuitem" className="menu-item" onClick={() => choose(() => workspace.openPanel(panel.id))}>{panel.title}</button>
+        <div className="menu-popover" role="menu" aria-label={`${mode === "booth" ? "Booth" : "Studio"} panels`} onKeyDown={moveFocus}>
+          {panels.map((panel) => (
+            <button key={panel.id} type="button" role="menuitem" className="menu-item" onClick={() => choose(() => workspace.openPanel(panel.id))}>
+              {panel.title}{panel.sheet ? <span className="menu-item-note">Sheet</span> : null}
+            </button>
           ))}
           <hr className="menu-rule" />
-          <button type="button" role="menuitem" className="menu-item" onClick={() => choose(() => workspace.resetLayout())}>Reset layout</button>
+          <button
+            type="button" role="menuitem" className="menu-item" disabled={locked} data-hint="Restore this workspace's default layout"
+            data-hint-disabled="Unlock the Booth layout first" onClick={() => choose(() => workspace.resetLayout())}
+          >Reset layout</button>
         </div>
       ) : null}
     </div>
   );
 }
 
-export function TopBar({ onHelp }: { onHelp: () => void }) {
+interface SegmentedOption<T> {
+  readonly value: T;
+  readonly label: string;
+  readonly hint?: string;
+}
+
+/** A segmented control of radio buttons (arrow keys move the choice, as a radio group does). */
+function Segmented<T extends string | number>({ label, value, options, onChange, hint, command, className }: {
+  label: string; value: T; options: readonly SegmentedOption<T>[]; onChange: (value: T) => void; hint: string; command?: string; className?: string;
+}) {
+  const move = (event: ReactKeyboardEvent, at: number) => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = (at + step + options.length) % options.length;
+    onChange(options[next]!.value);
+    (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+  };
+  return (
+    <div className={`segmented${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={label}>
+      {options.map((option, at) => (
+        <button
+          key={option.value} type="button" role="radio" className="segmented-option" aria-checked={option.value === value} tabIndex={option.value === value ? 0 : -1}
+          data-hint={option.hint ?? hint} {...(command ? { "data-command": command } : {})}
+          onClick={() => onChange(option.value)} onKeyDown={(event) => move(event, at)}
+        >{option.label}</button>
+      ))}
+    </div>
+  );
+}
+
+const DIMS: readonly SegmentedOption<DimLevel>[] = [
+  { value: 100, label: "100", hint: "Dimmer off: chrome at full brightness" }, { value: 70, label: "70", hint: "Dim chrome and labels to 70 %" },
+  { value: 45, label: "45", hint: "Dim chrome and labels to 45 %; decks stay bright" },
+];
+
+/** The decks the two-deck layout hides. */
+const HIDDEN: readonly DeckId[] = [3, 4];
+const toDecks = (ids: string): readonly DeckId[] => [...ids].map((id) => Number(id) as DeckId);
+
+/**
+ * `Decks 2 | 4`. Going to two is refused while deck C or D plays and needs a hold while one is loaded (DESIGN.md, Decks); it never
+ * touches the engine, which always has four decks.
+ */
+function DeckCountSwitch() {
   const workspace = useWorkspace();
+  const say = useHint();
+  const { decks } = useProfileSettings();
+  // Selectors answer strings ("34"), so an unchanged answer keeps its identity.
+  const playing = toDecks(useStudio((state) => HIDDEN.filter((deck) => state.decks[deck].transport.playing).join("")));
+  const loaded = toDecks(useStudio((state) => HIDDEN.filter((deck) => state.decks[deck].stage !== "empty").join("")));
+  const names = (list: readonly DeckId[]) => list.map((deck) => DECK_LETTER[deck]).join(" and ");
+  const needsHold = decks === 4 && playing.length === 0 && loaded.length > 0;
+  const two = useHold({
+    required: needsHold,
+    onConfirm: () => {
+      if (playing.length > 0) return say(`Deck ${names(playing)} is playing. Stop it before showing two decks.`);
+      if (decks !== 2) workspace.setDecks(2);
+    },
+    onCancel: () => say(`Hold to hide deck ${names(loaded)}: it stays loaded`),
+  });
+  const twoHint = playing.length > 0 ? `Deck ${names(playing)} is playing: stop it to show two decks`
+    : needsHold ? `Hold to show two decks; deck ${names(loaded)} stays loaded` : "Show decks A and B";
+  const onKey = (event: ReactKeyboardEvent<HTMLButtonElement>, to: 2 | 4) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const other = to === 2 ? 4 : 2;
+    (event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-count="${other}"]`))?.focus();
+    if (other === 4) workspace.setDecks(4);
+    else if (needsHold) say(`Hold 2 to hide deck ${names(loaded)}`);
+    else if (playing.length > 0) say(twoHint);
+    else workspace.setDecks(2);
+  };
+  return (
+    <div className="segmented" role="radiogroup" aria-label="Decks shown">
+      <button
+        type="button" role="radio" className="segmented-option studio-hold" data-count="2" aria-label="2 decks" aria-checked={decks === 2} tabIndex={decks === 2 ? 0 : -1}
+        aria-description={needsHold ? "Hold to confirm" : undefined} data-hint={twoHint} data-command="view.decks" data-holding={two.holding || undefined}
+        {...two.props} onKeyDown={(event) => { two.props.onKeyDown(event); onKey(event, 2); }}
+      >2{needsHold ? <HoldRing /> : null}</button>
+      <button
+        type="button" role="radio" className="segmented-option" data-count="4" aria-label="4 decks" aria-checked={decks === 4} tabIndex={decks === 4 ? 0 : -1}
+        data-hint="Show decks C, A, B and D" data-command="view.decks" onClick={() => workspace.setDecks(4)} onKeyDown={(event) => onKey(event, 4)}
+      >4</button>
+    </div>
+  );
+}
+
+/** With two decks shown, a loaded deck C or D stays loaded and shows here; a click shows four decks again. */
+function HiddenDecks() {
+  const workspace = useWorkspace();
+  const { decks } = useProfileSettings();
+  const deckC = useStudio((state) => state.decks[3]);
+  const deckD = useStudio((state) => state.decks[4]);
+  if (decks === 4) return null;
+  const hidden = ([[3, deckC], [4, deckD]] as const).filter(([, slot]) => slot.stage !== "empty");
+  if (hidden.length === 0) return null;
+  return (
+    <div className="hidden-decks">
+      {hidden.map(([deck, slot]) => (
+        <button
+          key={deck} type="button" className="hidden-deck" data-deck={deck} data-playing={slot.transport.playing || undefined}
+          data-hint={`Deck ${DECK_LETTER[deck]} is loaded but hidden: show four decks`} onClick={() => workspace.setDecks(4)}
+        >
+          <span className="deck-chip" data-deck={deck}>{DECK_LETTER[deck]}</span>
+          <span className="hidden-deck-title">{slot.track?.title ?? "Loading"}</span>
+          {slot.transport.playing ? <Icon name="play" size={10} /> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** "Music is playing · Hold to quit", in place of the bar's right side for five seconds (DESIGN.md, Booth rules: Quit). */
+function QuitAsk({ onQuit, onCancel }: { onQuit: () => void; onCancel: () => void }) {
+  const say = useHint();
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), []);
+  return (
+    <div className="quit-ask" role="alert">
+      <Icon name="warning" size={16} />
+      <span className="quit-ask-text">Music is playing</span>
+      <HoldButton
+        ref={button} required className="studio-button quit-hold" onConfirm={onQuit} onCancel={() => say("Hold to quit: music is playing")}
+        data-hint="Hold to quit while music is playing"
+      >Hold to quit</HoldButton>
+      <button type="button" className="studio-button studio-button-ghost" onClick={onCancel}>Keep playing</button>
+    </div>
+  );
+}
+
+/** A quit waiting for a hold: the bar's right side asks for it in place of its controls. */
+export interface QuitPrompt {
+  readonly onQuit: () => void;
+  readonly onCancel: () => void;
+}
+
+export interface TopBarProps {
+  readonly onHelp: () => void;
+  readonly quit?: QuitPrompt | null;
+}
+
+/**
+ * The 48 px bar over every layout: workspace switch, the clock in the middle, then the deck count, Booth's dimmer and lock, engine health,
+ * record, the palette, panels, help and settings.
+ */
+export function TopBar({ onHelp, quit = null }: TopBarProps) {
+  const workspace = useWorkspace();
+  const { commands } = useServices();
+  const settings = useProfileSettings();
+  const booth = settings.workspace === "booth";
   return (
     <header className="topbar">
-      <div className="brand">
-        <Logo />
-        <h1 className="brand-name">Mint <span>Studio</span></h1>
+      <div className="topbar-start">
+        <div className="brand" aria-label="Mint Studio">
+          <Logo />
+          <span className="brand-name" aria-hidden="true">Mint</span>
+        </div>
+        <Segmented
+          label="Workspace" value={settings.workspace} command="view.workspace.toggle" className="workspace-switch"
+          hint="Switch workspace; audio keeps playing"
+          options={[{ value: "studio", label: "Studio", hint: "Studio: prepare your library, grids, cues and sets" }, { value: "booth", label: "Booth", hint: "Booth: perform with large fixed decks" }]}
+          onChange={workspace.setWorkspace}
+        />
+        <HiddenDecks />
       </div>
-      <div className="topbar-decks">
-        <DeckSummary deck={DECK_IDS[0]!} />
-        <MasterTempo />
-        <DeckSummary deck={DECK_IDS[1]!} />
-      </div>
-      <div className="topbar-tools">
-        <OutputStatus />
-        <RecordButton />
-        <PanelsMenu />
-        <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={onHelp}><Icon name="help" size={18} /></button>
-        <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Settings" title="Settings" onClick={() => workspace.openPanel("settings")}><Icon name="settings" size={18} /></button>
+      <ClockDisplay />
+      <div className="topbar-end">
+        {quit ? <QuitAsk onQuit={quit.onQuit} onCancel={quit.onCancel} /> : (
+          <>
+            <span className="topbar-field">
+              <span className="topbar-label" aria-hidden="true">Decks</span>
+              <DeckCountSwitch />
+            </span>
+            {booth ? (
+              <>
+                <span className="topbar-field">
+                  <span className="topbar-label" aria-hidden="true">Dim</span>
+                  <Segmented label="Dimmer, percent" value={settings.dim} options={DIMS} onChange={workspace.setDim} hint="Booth dimmer" command="view.dim" />
+                </span>
+                <button
+                  type="button" className="studio-button studio-button-ghost icon-button lock-button" aria-pressed={settings.boothLocked}
+                  aria-label="Lock Booth layout" data-command="view.booth.lock"
+                  data-hint={settings.boothLocked ? "Booth layout locked: unlock to move, resize or close panels" : "Booth layout unlocked: lock it so nothing moves"}
+                  onClick={() => workspace.setBoothLocked(!settings.boothLocked)}
+                ><Icon name={settings.boothLocked ? "lock" : "unlock"} size={16} /></button>
+              </>
+            ) : null}
+            <span className="topbar-divider" aria-hidden="true" />
+            <EngineHealth />
+            <RecordButton />
+            <span className="topbar-divider" aria-hidden="true" />
+            <button
+              type="button" className="studio-button studio-button-ghost topbar-button" aria-label="Commands" data-command="view.palette" data-hint="Find and run any command"
+              onClick={() => void commands.run("view.palette")}
+            >
+              <Icon name="search" size={16} /><kbd className="topbar-kbd" aria-hidden="true">{keyOf("view.palette")}</kbd>
+            </button>
+            <PanelsMenu />
+            <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Keyboard shortcuts" data-command="view.help" data-hint="Keyboard shortcuts" onClick={onHelp}><Icon name="help" size={18} /></button>
+            {booth ? null : (
+              <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Settings" data-command="view.settings" data-hint="Settings" onClick={() => workspace.openPanel("settings")}>
+                <Icon name="settings" size={18} />
+              </button>
+            )}
+          </>
+        )}
       </div>
     </header>
   );

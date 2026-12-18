@@ -1,0 +1,1 @@
+{"id":"analysis.run","label":"Analyse","scope":"library","effect":"write","undoable":true,"headless":true,"heavy":true,"stops_music":false,"workspaces":["studio"],"params":{"type":"object","additionalProperties":false},"job":true,"calls":["analysis:Queue::submit"],"since":1}

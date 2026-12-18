@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-edit-list.schema.json",
+  "title": "Library edit list",
+  "description": "One named, non-destructive version of a track (docs/library.md, Edit lists): an ordered list of bar-snapped regions (the engine's edit-list regions) of the source that a deck plays instead of start to end. Cut = leave a region out, repeat/extend = list a region again, reorder = change the order.",
+  "type": "object",
+  "required": [
+    "uid",
+    "track",
+    "name",
+    "position",
+    "beats_per_bar",
+    "regions",
+    "created_at",
+    "updated_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+    },
+    "track": {
+      "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "position": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Order among the track's edit lists."
+    },
+    "beats_per_bar": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 12,
+      "description": "Of the grid the regions were snapped to; the regions are re-validated against the effective grid when loaded."
+    },
+    "regions": {
+      "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/editList",
+      "description": "The engine protocol's deck.edit.set regions verbatim: [{source_beat, beats}], integer beats from the first grid beat, source_beat a downbeat, beats a whole number of bars, 1-512 regions."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

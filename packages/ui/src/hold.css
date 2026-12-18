@@ -1,0 +1,12 @@
+/* Hold to confirm (DESIGN.md, Booth rules): a ring fills around the control over 800 ms; reduced motion fills it in four steps. */
+.studio-hold { position: relative; }
+.studio-hold-ring { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); overflow: visible; pointer-events: none; }
+.studio-hold-ring rect {
+  fill: none; stroke: var(--studio-accent); stroke-width: 3px; vector-effect: non-scaling-stroke;
+  stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0;
+}
+[data-holding] > .studio-hold-ring rect { opacity: 1; animation: studio-hold-fill var(--studio-hold-ms, 800ms) linear forwards; }
+@keyframes studio-hold-fill { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { [data-holding] > .studio-hold-ring rect { animation-timing-function: steps(4, end); } }
+:root[data-reduced-motion="true"] [data-holding] > .studio-hold-ring rect { animation-timing-function: steps(4, end); }
+@media (forced-colors: active) { .studio-hold-ring rect { stroke: Highlight; } }

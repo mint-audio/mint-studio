@@ -1,0 +1,1 @@
+{"id":"org.example.source.locate","version":"1.0.0","name":"Locate without folders","apiVersion":"1","entry":{"transport":"stdio","command":["node","server.mjs"]},"extensionPoints":["source"],"source":{"capabilities":["browse","metadata","resolve","locate"],"auth":{"kind":"token"}},"permissions":{"keychain":["token"]}}

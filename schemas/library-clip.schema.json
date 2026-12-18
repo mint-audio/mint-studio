@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-clip.schema.json",
+  "title": "Library clip",
+  "description": "A clip in the library's clip store (docs/library.md, Clips): captured from a deck or imported. The audio file is <library>/clips/<file>, owned by the library. Sent to the engine as engine-clip-ref {path, bpm, beats, start_ms, gain_db}.",
+  "type": "object",
+  "required": [
+    "uid",
+    "name",
+    "colour",
+    "file",
+    "format",
+    "sample_rate",
+    "channels",
+    "frames",
+    "bpm",
+    "beats",
+    "beats_per_bar",
+    "key",
+    "origin",
+    "gain_db",
+    "created_at",
+    "start_ms"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "colour": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/colour"
+        }
+      ]
+    },
+    "file": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}\\.(flac|wav)$",
+      "description": "<uid>.<format>, relative to the clip store."
+    },
+    "format": {
+      "enum": [
+        "flac",
+        "wav"
+      ]
+    },
+    "sample_rate": {
+      "type": "integer",
+      "minimum": 8000
+    },
+    "channels": {
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "frames": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "bpm": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 400
+        }
+      ],
+      "description": "Null, like beats, while the tempo is unknown (a clip re-registered after recovery, until clips_update sets it); such a clip cannot be sent to the engine."
+    },
+    "beats": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 256,
+          "multipleOf": 0.25
+        }
+      ],
+      "description": "Musical length at bpm (engine-clip-ref beats); null exactly when bpm is."
+    },
+    "start_ms": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Where beat 0 of the clip is in the file (engine-clip-ref start_ms); 0 for captures."
+    },
+    "beats_per_bar": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 12
+    },
+    "key": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/key"
+        }
+      ]
+    },
+    "origin": {
+      "enum": [
+        "captured",
+        "imported"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "track",
+        "content_hash",
+        "stems",
+        "source_regions"
+      ],
+      "additionalProperties": false,
+      "description": "Required when captured (from clip.captured); absent when imported.",
+      "properties": {
+        "track": {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+        },
+        "content_hash": {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/contentHash"
+        },
+        "stems": {
+          "anyOf": [
+            {
+              "const": "mix"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/stem"
+              }
+            }
+          ]
+        },
+        "source_regions": {
+          "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/editList",
+          "description": "clip.captured source_regions verbatim."
+        }
+      }
+    },
+    "imported_name": {
+      "type": "string",
+      "maxLength": 255,
+      "description": "Imported only: the original file name (no directory)."
+    },
+    "gain_db": {
+      "type": "number",
+      "minimum": -24,
+      "maximum": 24
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "const": "captured"
+          }
+        },
+        "required": [
+          "origin"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "not": {
+          "type": "object",
+          "required": [
+            "imported_name"
+          ],
+          "properties": {
+            "imported_name": true
+          }
+        },
+        "properties": {
+          "source": true
+        }
+      },
+      "else": {
+        "not": {
+          "type": "object",
+          "required": [
+            "source"
+          ],
+          "properties": {
+            "source": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "bpm": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "bpm"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "beats": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "beats": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  ]
+}

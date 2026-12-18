@@ -22,7 +22,7 @@
       "properties": {
         "cmd": { "const": "output.configure" },
         "host": { "enum": ["wasapi", "asio", "coreaudio", "alsa", "jack", "pipewire", "pulse"] },
-        "mode": { "enum": ["exclusive", "shared", "asio"] },
+        "mode": { "enum": ["exclusive", "shared", "asio", "none"], "description": "none (1.2) closes the device and runs the engine on the null backend; nothing else may be given with it." },
         "buffer_frames": { "type": "integer", "minimum": 32, "maximum": 4096 },
         "sample_rate": { "enum": [44100, 48000, 88200, 96000] },
         "sample_format": { "enum": ["i16", "i24", "i32", "f32"] },
@@ -30,7 +30,9 @@
         "master": { "$ref": "#/$defs/route" },
         "cue": { "oneOf": [{ "$ref": "#/$defs/route" }, { "type": "null" }] }
       },
-      "anyOf": [{ "properties": { "host": true }, "required": ["host"] }, { "properties": { "mode": true }, "required": ["mode"] }, { "properties": { "buffer_frames": true }, "required": ["buffer_frames"] }, { "properties": { "sample_rate": true }, "required": ["sample_rate"] }, { "properties": { "master": true }, "required": ["master"] }, { "properties": { "cue": true }, "required": ["cue"] }]
+      "anyOf": [{ "properties": { "host": true }, "required": ["host"] }, { "properties": { "mode": true }, "required": ["mode"] }, { "properties": { "buffer_frames": true }, "required": ["buffer_frames"] }, { "properties": { "sample_rate": true }, "required": ["sample_rate"] }, { "properties": { "master": true }, "required": ["master"] }, { "properties": { "cue": true }, "required": ["cue"] }],
+      "if": { "properties": { "mode": { "const": "none" } }, "required": ["mode"] },
+      "then": { "propertyNames": { "enum": ["v", "seq", "client", "cmd", "mode", "at", "tag"] } }
     },
     { "properties": { "cmd": { "const": "output.calibrate" }, "action": { "enum": ["start", "cancel"] } }, "required": ["action"] },
     {
@@ -39,11 +41,18 @@
         "deck": { "$ref": "#/$defs/deck" },
         "track": { "$ref": "#/$defs/trackRef" },
         "stems": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json" },
-        "beat_grid": { "$ref": "#/$defs/beatGrid" },
+        "mix": { "$ref": "#/$defs/mixSource", "description": "1.2 (feature mix_load): load the unsplit track from a decoded file instead of a stem cache entry; exactly one of stems or mix." },
+        "beat_grid": { "$ref": "#/$defs/beatGrid", "description": "Optional since 1.2 (feature gridless): without it the deck is gridless and beat-based commands answer invalid_value (docs/engine-protocol.md, Gridless decks)." },
         "start": { "$ref": "#/$defs/position" },
-        "prepare": { "type": "boolean", "description": "Load paused and prime render-ahead at `start`; `deck.ready` follows. A load onto a deck that is playing never interrupts it until the new deck is ready and the command that swaps it (deck.play with `at`) fires." }
+        "prepare": { "type": "boolean", "description": "Load paused and prime render-ahead at `start`; `deck.ready` follows. A load onto a deck that is playing never interrupts it until the new deck is ready and the command that swaps it (deck.play with `at`) fires." },
+        "gain_db": { "$ref": "#/$defs/trimDb", "description": "1.2: initial trim (auto-gain from loudness); default 0." },
+        "cue_point": { "$ref": "#/$defs/position", "description": "1.2: the cue point; default the start of the track." },
+        "hot_cues": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/savedCue" }, "description": "1.2: hot cues to set; indices unique." },
+        "saved_loops": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/savedLoopSlot" }, "description": "1.2: saved loops to set; indices unique." },
+        "edit": { "$ref": "#/$defs/editList", "description": "1.2: load with this edit list." }
       },
-      "required": ["deck", "track", "stems", "beat_grid"]
+      "required": ["deck", "track"],
+      "oneOf": [{ "properties": { "stems": true }, "required": ["stems"] }, { "properties": { "mix": true }, "required": ["mix"] }]
     },
     { "properties": { "cmd": { "const": "deck.eject" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
     { "properties": { "cmd": { "const": "deck.play" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
@@ -55,7 +64,8 @@
         "deck": { "$ref": "#/$defs/deck" },
         "to": { "$ref": "#/$defs/signedPosition" },
         "relative": { "type": "boolean", "description": "true: `to` is a signed offset from the playhead; otherwise it is absolute and must not be negative." },
-        "quantize": { "type": "boolean" }
+        "quantize": { "type": "boolean" },
+        "timeline": { "type": "boolean", "description": "1.2: an absolute `to` is a position on the deck's edit-list timeline instead of the source track." }
       },
       "required": ["deck", "to"],
       "if": { "properties": { "relative": { "const": true } }, "required": ["relative"] },
@@ -125,6 +135,115 @@
     { "properties": { "cmd": { "const": "deck.fx.on" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" }, "on": { "type": "boolean" } }, "required": ["deck", "slot", "on"] },
     { "properties": { "cmd": { "const": "deck.fx.mix" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" }, "mix": { "$ref": "#/$defs/unit" } }, "required": ["deck", "slot", "mix"] },
     { "properties": { "cmd": { "const": "deck.fx.param" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" }, "param": { "type": "integer", "minimum": 1, "maximum": 8 }, "value": { "$ref": "#/$defs/unit" } }, "required": ["deck", "slot", "param", "value"] },
+    { "properties": { "cmd": { "const": "deck.quantize" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "deck.slip" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "deck.reverse" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "deck.censor" }, "deck": { "$ref": "#/$defs/deck" }, "on": { "type": "boolean" } }, "required": ["deck", "on"] },
+    { "properties": { "cmd": { "const": "deck.trim" }, "deck": { "$ref": "#/$defs/deck" }, "gain_db": { "$ref": "#/$defs/trimDb" } }, "required": ["deck", "gain_db"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.loop.saved.set" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "index": { "$ref": "#/$defs/savedLoopIndex" },
+        "loop": { "oneOf": [{ "$ref": "#/$defs/savedLoop" }, { "type": "null" }] }
+      },
+      "required": ["deck", "index", "loop"]
+    },
+    { "properties": { "cmd": { "const": "deck.loop.recall" }, "deck": { "$ref": "#/$defs/deck" }, "index": { "$ref": "#/$defs/savedLoopIndex" } }, "required": ["deck", "index"] },
+    {
+      "properties": {
+        "cmd": { "const": "deck.edit.set" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "regions": { "oneOf": [{ "$ref": "#/$defs/editList" }, { "type": "null" }], "description": "null clears the edit list." }
+      },
+      "required": ["deck", "regions"]
+    },
+    { "properties": { "cmd": { "const": "deck.fx.release" }, "deck": { "$ref": "#/$defs/deck" }, "slot": { "$ref": "#/$defs/fxSlot" } }, "required": ["deck", "slot"] },
+    { "properties": { "cmd": { "const": "fx.catalog.query" } } },
+    {
+      "properties": {
+        "cmd": { "const": "fx.master.unit" },
+        "slot": { "$ref": "#/$defs/masterSlot" },
+        "unit": { "oneOf": [{ "$ref": "#/$defs/unitId" }, { "type": "null" }] }
+      },
+      "required": ["slot", "unit"]
+    },
+    { "properties": { "cmd": { "const": "fx.master.on" }, "slot": { "$ref": "#/$defs/masterSlot" }, "on": { "type": "boolean" } }, "required": ["slot", "on"] },
+    { "properties": { "cmd": { "const": "fx.master.mix" }, "slot": { "$ref": "#/$defs/masterSlot" }, "mix": { "$ref": "#/$defs/unit" } }, "required": ["slot", "mix"] },
+    { "properties": { "cmd": { "const": "fx.master.param" }, "slot": { "$ref": "#/$defs/masterSlot" }, "param": { "type": "integer", "minimum": 1, "maximum": 8 }, "value": { "$ref": "#/$defs/unit" } }, "required": ["slot", "param", "value"] },
+    {
+      "properties": {
+        "cmd": { "const": "clock.set_tempo" },
+        "bpm": { "type": "number", "minimum": 20, "maximum": 400 },
+        "beats_per_bar": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "ramp": { "$ref": "#/$defs/ramp" }
+      },
+      "anyOf": [{ "properties": { "bpm": true }, "required": ["bpm"] }, { "properties": { "beats_per_bar": true }, "required": ["beats_per_bar"] }],
+      "dependentRequired": { "ramp": ["bpm"] }
+    },
+    { "properties": { "cmd": { "const": "clock.tap" } } },
+    { "properties": { "cmd": { "const": "clock.nudge" }, "beats": { "type": "number", "minimum": -1, "maximum": 1, "not": { "const": 0 } } }, "required": ["beats"] },
+    {
+      "properties": {
+        "cmd": { "const": "clock.source" },
+        "source": { "enum": ["deck", "internal"] },
+        "deck": { "$ref": "#/$defs/deck", "description": "Only with source deck: follow this deck; omitted, the engine picks the master deck." }
+      },
+      "required": ["source"],
+      "if": { "properties": { "source": { "const": "internal" } }, "required": ["source"] },
+      "then": { "not": { "properties": { "deck": true }, "required": ["deck"] } }
+    },
+    {
+      "properties": {
+        "cmd": { "const": "clip.load" },
+        "row": { "$ref": "#/$defs/row" },
+        "column": { "$ref": "#/$defs/column" },
+        "clip": { "$ref": "https://mint-studio.dev/schemas/engine-clip-ref.schema.json" },
+        "mode": { "$ref": "#/$defs/launchMode" },
+        "follow_tempo": { "type": "boolean", "description": "Default true: stretch the clip to the master clock (pitch kept)." }
+      },
+      "required": ["row", "column", "clip"]
+    },
+    { "properties": { "cmd": { "const": "clip.unload" }, "row": { "$ref": "#/$defs/row" }, "column": { "$ref": "#/$defs/column" } }, "required": ["row", "column"] },
+    {
+      "properties": {
+        "cmd": { "const": "clip.launch" },
+        "row": { "$ref": "#/$defs/row" },
+        "column": { "$ref": "#/$defs/column" },
+        "quantize": { "$ref": "#/$defs/quantize" },
+        "action": { "enum": ["press", "release"], "description": "Default press; release only acts on gate pads." }
+      },
+      "required": ["row", "column"]
+    },
+    {
+      "properties": {
+        "cmd": { "const": "clip.stop" },
+        "row": { "$ref": "#/$defs/row" },
+        "all": { "const": true },
+        "quantize": { "$ref": "#/$defs/quantize" }
+      },
+      "oneOf": [{ "properties": { "row": true }, "required": ["row"] }, { "properties": { "all": true }, "required": ["all"] }]
+    },
+    { "properties": { "cmd": { "const": "column.launch" }, "column": { "$ref": "#/$defs/column" }, "quantize": { "$ref": "#/$defs/quantize" } }, "required": ["column"] },
+    { "properties": { "cmd": { "const": "grid.quantize" }, "value": { "$ref": "#/$defs/quantize" } }, "required": ["value"] },
+    { "properties": { "cmd": { "const": "row.gain" }, "row": { "$ref": "#/$defs/row" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["row", "gain"] },
+    { "properties": { "cmd": { "const": "row.mute" }, "row": { "$ref": "#/$defs/row" }, "on": { "type": "boolean" } }, "required": ["row", "on"] },
+    { "properties": { "cmd": { "const": "row.filter" }, "row": { "$ref": "#/$defs/row" }, "value": { "$ref": "#/$defs/bipolar" } }, "required": ["row", "value"] },
+    { "properties": { "cmd": { "const": "row.cue" }, "row": { "$ref": "#/$defs/row" }, "on": { "type": "boolean" } }, "required": ["row", "on"] },
+    {
+      "properties": {
+        "cmd": { "const": "clip.capture" },
+        "deck": { "$ref": "#/$defs/deck" },
+        "stems": { "type": "array", "items": { "$ref": "#/$defs/stem" }, "minItems": 1, "maxItems": 4, "uniqueItems": true, "description": "Default all four." },
+        "bars": { "enum": [1, 2, 4, 8, 16] },
+        "row": { "$ref": "#/$defs/row" },
+        "column": { "$ref": "#/$defs/column" },
+        "path": { "type": "string", "minLength": 1, "pattern": "\\.[Ww][Aa][Vv]$", "description": "Where the wav is written; the caller (library) chooses it." },
+        "mode": { "$ref": "#/$defs/launchMode" },
+        "launch": { "type": "boolean", "description": "Default false: launch the pad at the grid quantize once captured." }
+      },
+      "required": ["deck", "bars", "row", "column", "path"]
+    },
     { "properties": { "cmd": { "const": "deck.eq" }, "deck": { "$ref": "#/$defs/deck" }, "band": { "$ref": "#/$defs/band" }, "gain": { "$ref": "#/$defs/gain" } }, "required": ["deck", "band", "gain"] },
     { "properties": { "cmd": { "const": "deck.eq.kill" }, "deck": { "$ref": "#/$defs/deck" }, "band": { "$ref": "#/$defs/band" }, "on": { "type": "boolean" } }, "required": ["deck", "band", "on"] },
     { "properties": { "cmd": { "const": "deck.filter" }, "deck": { "$ref": "#/$defs/deck" }, "value": { "$ref": "#/$defs/bipolar" } }, "required": ["deck", "value"] },
@@ -205,6 +324,71 @@
     "gain": { "type": "number", "minimum": 0, "maximum": 1.5 },
     "unit": { "type": "number", "minimum": 0, "maximum": 1 },
     "bipolar": { "type": "number", "minimum": -1, "maximum": 1 },
+    "row": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "column": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "masterSlot": { "type": "integer", "minimum": 1, "maximum": 2 },
+    "unitId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+    "launchMode": { "enum": ["loop", "retrigger", "oneshot", "gate"], "description": "Default loop." },
+    "quantize": { "enum": ["off", "beat", "bar", "2bars", "4bars"] },
+    "trimDb": { "type": "number", "minimum": -24, "maximum": 24 },
+    "savedLoopIndex": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "savedCue": {
+      "type": "object",
+      "required": ["index", "position"],
+      "additionalProperties": false,
+      "properties": { "index": { "$ref": "#/$defs/cueIndex" }, "position": { "$ref": "#/$defs/position" } }
+    },
+    "savedLoop": {
+      "type": "object",
+      "required": ["start", "beats"],
+      "additionalProperties": false,
+      "properties": { "start": { "$ref": "#/$defs/position" }, "beats": { "type": "number", "minimum": 0.0625, "maximum": 64 } }
+    },
+    "savedLoopSlot": {
+      "type": "object",
+      "required": ["index", "start", "beats"],
+      "additionalProperties": false,
+      "properties": { "index": { "$ref": "#/$defs/savedLoopIndex" }, "start": { "$ref": "#/$defs/position" }, "beats": { "type": "number", "minimum": 0.0625, "maximum": 64 } }
+    },
+    "editList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "required": ["source_beat", "beats"],
+        "additionalProperties": false,
+        "properties": {
+          "source_beat": { "type": "integer", "minimum": 0, "description": "A downbeat of the deck's beat grid, as a beat index from the first grid beat." },
+          "beats": { "type": "integer", "minimum": 1, "description": "A whole number of bars (a multiple of beats_per_bar)." }
+        }
+      },
+      "description": "Ordered bar-snapped source regions the deck plays instead of the linear track; regions may repeat, overlap and come in any order."
+    },
+    "sourceSpans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["source_beat", "beats"],
+        "additionalProperties": false,
+        "properties": {
+          "source_beat": { "type": "integer", "minimum": 0, "description": "A grid beat index from the first grid beat (any beat, not only a downbeat)." },
+          "beats": { "type": "integer", "minimum": 1, "description": "Whole beats." }
+        }
+      },
+      "description": "The source track spans a clip capture copied, in order (clip.captured.source_regions). Unlike editList, spans need not start on a downbeat or be whole bars: a captured loop may be any whole number of beats starting on any grid beat."
+    },
+    "mixSource": {
+      "type": "object",
+      "required": ["path", "track_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "pattern": "\\.([Ww][Aa][Vv]|[Ff][Ll][Aa][Cc]|[Mm][Pp]3|[Oo][Gg][Gg]|[Mm]4[Aa])$", "description": "A decoded-on-load audio file the caller (source plugin, library) resolved; relative to the engine process's working directory." },
+        "track_hash": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash" }
+      },
+      "description": "1.2: an unsplit track. The deck plays the mix as one part; stem commands answer stems_not_ready."
+    },
     "subscriptionId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Chosen by the client, unique per client; subscribing again with the same id replaces that subscription only." },
     "jobId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
     "client": { "enum": ["ui", "hardware", "automix", "plugin", "test"] },
@@ -237,7 +421,22 @@
     "at": {
       "oneOf": [
         { "type": "object", "required": ["frame"], "additionalProperties": false, "properties": { "frame": { "type": "integer", "minimum": 0, "description": "Absolute engine clock frame." } } },
-        { "type": "object", "required": ["deck", "beat"], "additionalProperties": false, "properties": { "deck": { "$ref": "#/$defs/deck" }, "beat": { "type": "number", "minimum": 0, "description": "Fire when this deck's playhead reaches this beat." } } }
+        { "type": "object", "required": ["deck", "beat"], "additionalProperties": false, "properties": { "deck": { "$ref": "#/$defs/deck" }, "beat": { "type": "number", "minimum": 0, "description": "Fire when this deck's playhead reaches this source beat (from the first grid beat); with an edit list, at its next timeline occurrence after the playhead." } } },
+        { "type": "object", "required": ["deck", "timeline_beat"], "additionalProperties": false, "properties": { "deck": { "$ref": "#/$defs/deck" }, "timeline_beat": { "type": "number", "minimum": 0, "description": "1.2: fire when this deck's playhead reaches this beat of its edit-list timeline (the track when it has no edit list)." } } },
+        {
+          "type": "object",
+          "required": ["clock"],
+          "additionalProperties": false,
+          "properties": {
+            "clock": {
+              "oneOf": [
+                { "type": "object", "required": ["beat"], "additionalProperties": false, "properties": { "beat": { "type": "number", "minimum": 0, "description": "Master clock beat counter." } } },
+                { "type": "object", "required": ["bar"], "additionalProperties": false, "properties": { "bar": { "type": "integer", "minimum": 0, "description": "Start of this master clock bar. Any value up to 2^64 − 1 is accepted; a bar the clock never reaches waits in the scheduler until cancelled." } } }
+              ]
+            }
+          },
+          "description": "1.2: fire when the master clock reaches this beat or bar."
+        }
       ],
       "description": "Schedule the command on the one clock instead of applying it at the next callback."
     },

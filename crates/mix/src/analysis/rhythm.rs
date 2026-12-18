@@ -1,5 +1,7 @@
 // Origin: ~/mint/services/analysis-rs/src/v3/rhythm.rs (see PORTING.md). Changed: the tempo score also counts the
-// autocorrelation at half the lag (the off-beats), which on electronic music avoids most beats 3/2 apart.
+// autocorrelation at half the lag (the off-beats), which on electronic music avoids most beats 3/2 apart; beats whose
+// halfway points have hits are tracked again at double time when slower than 88 bpm; a beat's bass accent sums its
+// onset frames.
 //! Beat, downbeat and meter tracking from the shared onset envelope.
 //!
 //! Tempo comes from the prior-weighted autocorrelation of the normalised
@@ -13,6 +15,11 @@ use super::frontend::{frame_time, Block, BLOCK_SEC, FRAME_RATE};
 const MIN_BPM: f64 = 40.0;
 const MAX_BPM: f64 = 220.0;
 const TIGHTNESS: f64 = 100.0;
+/// A beat slower than this whose halfway points have hits (`HALFWAY_HITS`) is read at double time.
+const DOUBLE_BELOW_BPM: f64 = 88.0;
+/// The onset strength halfway between the beats, against that on the beats, above which the halfway points have hits.
+/// Generated clicks and waltzes read 0; drums 0.35 to 0.6, at their own tempo or at half of it.
+const HALFWAY_HITS: f64 = 1.0 / 3.0;
 pub const MAX_BEATS: usize = 16_384;
 pub const MAX_DOWNBEATS: usize = 4_096;
 
@@ -169,6 +176,19 @@ fn dynamic_beats(o: &[f64], period: f64) -> Vec<usize> {
     beats
 }
 
+/// The onset strength halfway between the beats over that on the beats. Each place sums three frames, so a hit
+/// between two frames counts whole.
+fn halfway_ratio(o: &[f64], frames: &[usize]) -> f64 {
+    let around = |f: usize| o[f.saturating_sub(1)..(f + 2).min(o.len())].iter().sum::<f64>();
+    let on = mean(&frames.iter().map(|&f| around(f)).collect::<Vec<_>>());
+    let halfway = mean(&frames.windows(2).map(|w| around((w[0] + w[1]) / 2)).collect::<Vec<_>>());
+    if on > 1e-12 {
+        halfway / on
+    } else {
+        0.0
+    }
+}
+
 fn accent(beat_frames: &[usize], low: &[f64], blocks: &[Block]) -> Vec<f64> {
     let chroma_at = |frame: usize| {
         let block = ((frame_time(frame) / BLOCK_SEC) as usize).min(blocks.len().saturating_sub(1));
@@ -180,7 +200,8 @@ fn accent(beat_frames: &[usize], low: &[f64], blocks: &[Block]) -> Vec<f64> {
         .map(|(k, &f)| {
             let a = f.saturating_sub(2);
             let b = (f + 3).min(low.len());
-            let bass = low[a..b].iter().copied().fold(0.0, f64::max);
+            // Summed, not the peak: the peak of a hit depends on where it falls between two frames.
+            let bass: f64 = low[a.min(b)..b].iter().sum();
             let change = match (k.checked_sub(1).map(|p| beat_frames[p]), chroma_at(f)) {
                 (Some(prev), Some(now)) => chroma_at(prev).map_or(0.0, |before| {
                     let dot: f32 = now.iter().zip(before).map(|(x, y)| x * y).sum();
@@ -222,6 +243,13 @@ pub fn track(onset: &[f32], low_onset: &[f32], blocks: &[Block]) -> Rhythm {
         return Rhythm::empty();
     };
     let mut frames = dynamic_beats(&o, period);
+    // The tempo prior is centred on 120 bpm, so a fast beat (174) can score best at half its tempo (87), and the same
+    // drum pattern is no help: at 87 and at 174 it is the same pattern. DJ music lives between 88 and 175 bpm, so a beat
+    // slower than that with hits halfway between its beats is tracked at double time.
+    let bpm_of = |period: f64| 60.0 * FRAME_RATE / period;
+    if bpm_of(period) < DOUBLE_BELOW_BPM && halfway_ratio(&o, &frames) >= HALFWAY_HITS {
+        frames = dynamic_beats(&o, period / 2.0);
+    }
     if frames.len() < 8 {
         return Rhythm::empty();
     }
@@ -309,7 +337,7 @@ mod tests {
 
     #[test]
     fn tracks_steady_tempo_and_meter() {
-        for (bpm, meter) in [(128.0, 4), (90.0, 4), (150.0, 3)] {
+        for (bpm, meter) in [(128.0, 4), (90.0, 4), (150.0, 3), (174.0, 4)] {
             let (onset, low) = click_onset(bpm, 60.0, meter);
             let rhythm = track(&onset, &low, &[]);
             let measured = rhythm.bpm.expect("tempo");

@@ -1,0 +1,22 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000502",
+  "name": "Vox shot",
+  "colour": null,
+  "file": "01JF8Z3K7Q0000000000000502.wav",
+  "format": "wav",
+  "sample_rate": 44100,
+  "channels": 1,
+  "frames": 21609,
+  "bpm": 120,
+  "beats": 1.1,
+  "start_ms": 12.5,
+  "beats_per_bar": 4,
+  "key": {
+    "tonic": 0,
+    "mode": "major"
+  },
+  "origin": "imported",
+  "imported_name": "vox-shot.wav",
+  "gain_db": -3,
+  "created_at": "2026-12-17T10:00:00Z"
+}

@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "output.state", "host": "wasapi", "mode": "shared", "master": null, "cue": null, "sample_rate": 48000, "requested_frames": 256, "granted_frames": 480, "reported_latency_ms": 10, "measured_round_trip_ms": null, "render_ahead_frames": 4096, "load_lead_ms": null }

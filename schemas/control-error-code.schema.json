@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-error-code.schema.json",
+  "title": "Control error code",
+  "description": "Error codes of the control layer (docs/control.md, Errors). An owner's own error passes through as failed with domain and domain_code.",
+  "enum": [
+    "unknown_command",
+    "invalid_params",
+    "not_headless",
+    "no_app",
+    "auth_failed",
+    "version_mismatch",
+    "refused_read_only",
+    "refused_live",
+    "refused_path",
+    "refused_workspace",
+    "script_invalid",
+    "script_rolled_back",
+    "nothing_to_undo",
+    "unknown_job",
+    "too_many_clients",
+    "message_too_large",
+    "timeout",
+    "cancelled",
+    "failed",
+    "internal"
+  ]
+}

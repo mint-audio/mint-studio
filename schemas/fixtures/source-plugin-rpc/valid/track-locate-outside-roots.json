@@ -1,0 +1,1 @@
+{"method":"track.locate","params":{"path":"/home/dj/Downloads/Pulse.mp3"},"error":{"code":"permission_denied","message":"Path is outside the granted folders."}}

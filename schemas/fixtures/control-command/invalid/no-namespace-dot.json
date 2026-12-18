@@ -1,0 +1,1 @@
+{"id":"deck","label":"X","scope":"library","effect":"write","undoable":false,"headless":true,"heavy":false,"stops_music":false,"workspaces":["studio"],"params":{"type":"object","additionalProperties":false},"calls":["library:crates_tree"],"since":1}

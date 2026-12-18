@@ -25,6 +25,10 @@ export const text = (value: unknown, what: string): string => {
 
 const optionalText = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
 const positive = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);
+/** Mint's `year` (null when unknown), as the contract's release year: a whole number from 1 to 9999. */
+const releaseYear = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 9999 ? value : undefined);
+/** Mint's `updatedAt` stamp changes whenever the track's file or metadata does, so it is the track's change token (1 to 128 characters). */
+const changeToken = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 && value.length <= 128 ? value : undefined);
 
 /** A `page` number of the next page, or none: Mint sends `nextPage: null` (or `hasMore: false`) on the last one. */
 export const nextPage = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined);
@@ -37,7 +41,7 @@ function artworkUrl(base: string, path: unknown): string | undefined {
   return `${base}${path}`;
 }
 
-/** A TrackView, as in likes, library search and playlist entries. */
+/** A TrackView, as in likes, library search and playlist entries. `year` and `contentChangeToken` are revision 1 fields; `serve` leaves them out for an older host. */
 export function trackFromView(base: string, value: unknown): Track {
   const view = record(value, "track");
   const track: Track = { id: text(view.id, "track id"), title: text(view.title, "track title"), artist: text(view.artist, "track artist") };
@@ -48,6 +52,10 @@ export function trackFromView(base: string, value: unknown): Track {
   const artwork = artworkUrl(base, optionalText(view.artworkUrl));
   if (artwork) track.artwork = artwork;
   if (view.explicit === true) track.explicit = true;
+  const year = releaseYear(view.year);
+  if (year) track.year = year;
+  const token = changeToken(view.updatedAt);
+  if (token) track.contentChangeToken = token;
   return track;
 }
 

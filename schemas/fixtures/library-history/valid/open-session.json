@@ -1,0 +1,25 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000701",
+  "name": "",
+  "started_at": "2026-12-12T22:00:00Z",
+  "ended_at": null,
+  "plays": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000702",
+      "track": "01JF8Z3K7Q0000000000000001",
+      "deck": 1,
+      "started_at": "2026-12-12T22:01:10Z",
+      "played_ms": 312000,
+      "counted": true
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000703",
+      "track": "01JF8Z3K7Q0000000000000002",
+      "deck": 2,
+      "started_at": "2026-12-12T22:06:30Z",
+      "played_ms": 12000,
+      "counted": false,
+      "edit_list": "01JF8Z3K7Q0000000000000401"
+    }
+  ]
+}

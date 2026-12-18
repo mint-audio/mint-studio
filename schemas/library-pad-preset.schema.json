@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-pad-preset.schema.json",
+  "title": "Library pad grid preset",
+  "description": "A saved pad grid: clips assigned to pads of the 8x8 grid with launch mode and quantize (docs/library.md, Pad grid presets). Rows and columns are 1-8.",
+  "type": "object",
+  "required": [
+    "uid",
+    "name",
+    "quantize",
+    "pads",
+    "created_at",
+    "updated_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "quantize": {
+      "$ref": "#/$defs/quantize",
+      "description": "Grid default; a pad may override."
+    },
+    "pads": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Only assigned pads; (row, column) unique.",
+      "items": {
+        "type": "object",
+        "required": [
+          "row",
+          "column",
+          "clip",
+          "launch_mode"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "clip": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "launch_mode": {
+            "enum": [
+              "loop",
+              "retrigger",
+              "oneshot",
+              "gate"
+            ],
+            "description": "The engine's clip.load mode."
+          },
+          "quantize": {
+            "$ref": "#/$defs/quantize"
+          },
+          "gain_db": {
+            "type": "number",
+            "minimum": -24,
+            "maximum": 24,
+            "description": "Replaces the clip's gain_db on this pad."
+          },
+          "colour": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/colour",
+            "description": "Overrides the clip's colour on this pad."
+          }
+        }
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "quantize": {
+      "enum": [
+        "off",
+        "beat",
+        "bar",
+        "2bars",
+        "4bars"
+      ],
+      "description": "The engine's grid.quantize value."
+    }
+  }
+}

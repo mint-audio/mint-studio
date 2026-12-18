@@ -51,7 +51,7 @@ fn latency(needle: &str, count: usize) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let catalog = Catalog::from_json(&fs::read_to_string(root.join("schemas/fixtures/engine-control-paths/valid/catalog.json")).map_err(|e| e.to_string())?)?;
     let mapping = Mapping::load(&fs::read_to_string(root.join("mappings/virtual-controller.json")).map_err(|e| e.to_string())?, &catalog).map_err(|e| format!("{e:?}"))?;
-    let mut dispatcher = Dispatcher::new(Arc::new(mapping));
+    let mut dispatcher = Dispatcher::new(Arc::new(mapping), None);
 
     let mut midi_in = MidiInput::new("mint-harness-in").map_err(|e| e.to_string())?;
     midi_in.ignore(Ignore::TimeAndActiveSense);

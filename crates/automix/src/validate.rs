@@ -20,28 +20,31 @@ pub(crate) fn allocate(a: &Arrangement, clock: &Clock, options: &CompileOptions)
     let lead = (options.load_lead_ms + options.margin_ms) / 1000.0;
     let mut order: Vec<usize> = (0..a.songs.len()).collect();
     order.sort_by(|x, y| a.songs[*x].at_beat.total_cmp(&a.songs[*y].at_beat).then(x.cmp(y)));
-    let mut free = vec![f64::NEG_INFINITY; usize::from(a.options.max_decks)];
+    let slots = options.slots(a.options.max_decks);
+    let mut free = vec![f64::NEG_INFINITY; slots.len()];
     let mut result = Decks { deck: vec![None; a.songs.len()], diagnostics: Vec::new() };
     for (rank, i) in order.into_iter().enumerate() {
         let song = &a.songs[i];
         let start = clock.seconds(song.at_beat);
         let load = if rank == 0 { f64::NEG_INFINITY } else { start - lead };
+        // A song that is not first cannot load before the set starts.
+        let early = rank > 0 && load < -EPS;
         let whole = free.iter().position(|f| *f <= load + EPS);
         let chosen = whole.or_else(|| free.iter().position(|f| *f <= start + EPS));
         match (whole, chosen) {
-            (Some(_), Some(d)) => result.deck[i] = Some(d as u8 + 1),
-            (None, Some(d)) => {
-                result.deck[i] = Some(d as u8 + 1);
+            (Some(_), Some(d)) if !early => result.deck[i] = Some(slots[d].deck),
+            (_, Some(d)) => {
+                result.deck[i] = Some(slots[d].deck);
                 result.diagnostics.push(
                     Diagnostic::new(Code::LoadLeadShort, Severity::Error, format!("song {} cannot be loaded {:.1} s before it starts", song.id, lead)).about(&song.id),
                 );
             }
             _ => result.diagnostics.push(
-                Diagnostic::new(Code::DecksExceeded, Severity::Error, format!("song {} finds no free deck among {}", song.id, a.options.max_decks)).about(&song.id),
+                Diagnostic::new(Code::DecksExceeded, Severity::Error, format!("song {} finds no free deck among {}", song.id, slots.len())).about(&song.id),
             ),
         }
-        if let Some(d) = result.deck[i] {
-            free[usize::from(d) - 1] = clock.seconds(song.end_beat());
+        if let Some(d) = chosen {
+            free[d] = clock.seconds(song.end_beat());
         }
     }
     result

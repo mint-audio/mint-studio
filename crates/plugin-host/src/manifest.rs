@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use jsonschema::{Draft, Validator};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const SCHEMA: &str = include_str!("../../../schemas/plugin-manifest.schema.json");
@@ -102,6 +102,58 @@ pub struct SourceSection {
     pub auth: SourceAuth,
 }
 
+/// Where a panel may be docked by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dock {
+    Left,
+    Right,
+    Bottom,
+    Center,
+}
+
+/// A workspace a panel may be placed in (revision 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Workspace {
+    Studio,
+    Booth,
+}
+
+fn studio_only() -> Vec<Workspace> {
+    vec![Workspace::Studio]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Panel {
+    pub id: String,
+    pub title: String,
+    /// The bundled page, relative to the plugin directory.
+    pub html: String,
+    pub default_dock: Option<Dock>,
+    /// Absent in the manifest means `["studio"]`.
+    #[serde(default = "studio_only")]
+    pub workspaces: Vec<Workspace>,
+}
+
+impl Panel {
+    /// The host places a panel only in a workspace it lists, from a saved layout too.
+    pub fn allows(&self, workspace: Workspace) -> bool {
+        self.workspaces.contains(&workspace)
+    }
+
+    /// Lists `booth`, and so must follow DESIGN.md's Booth rules.
+    pub fn is_booth_capable(&self) -> bool {
+        self.allows(Workspace::Booth)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PanelSection {
+    pub panels: Vec<Panel>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
@@ -117,6 +169,7 @@ pub struct Manifest {
     #[serde(default)]
     pub permissions: PermissionRequest,
     pub source: Option<SourceSection>,
+    pub panel: Option<PanelSection>,
 }
 
 fn validator() -> &'static Validator {

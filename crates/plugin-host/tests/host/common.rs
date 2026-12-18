@@ -71,6 +71,42 @@ pub fn source_manifest(id: &str, extra: serde_json::Value) -> serde_json::Value 
     manifest
 }
 
+/// A folder source with every revision 1 capability, running the test plugin at its own `revision` in `mode`.
+pub fn indexed_manifest(id: &str, revision: u32, mode: &str, capabilities: &[&str]) -> serde_json::Value {
+    source_manifest(
+        id,
+        serde_json::json!({
+            "settings": [
+                { "key": "revision", "type": "number", "label": "Revision", "default": revision },
+                { "key": "mode", "type": "string", "label": "Mode", "default": mode },
+            ],
+            "source": { "capabilities": capabilities, "auth": { "kind": "folder", "multiple": true } },
+            "permissions": { "folders": ["user-selected"] },
+        }),
+    )
+}
+
+pub const ALL_CAPABILITIES: [&str; 6] = ["browse", "search", "metadata", "resolve", "index", "locate"];
+
+/// Installs and enables a plugin from `manifest`, granting `folders`, and waits until it serves requests.
+pub async fn start(registry: &Registry, root: &Path, manifest: serde_json::Value, folders: &[&Path]) {
+    let id = manifest["id"].as_str().unwrap().to_owned();
+    let dir = plugin_dir(root, &id, manifest);
+    let mut events = registry.subscribe();
+    registry.install(&dir, Default::default()).unwrap();
+    for folder in folders {
+        registry.grant_folder(&id, folder).await.unwrap();
+    }
+    registry.enable(&id).await.unwrap();
+    wait_for_state(&mut events, &id, |s, _| s == PluginState::Ready).await;
+}
+
+/// The title of the first track a test-plugin search answers with; the test plugin reports through it.
+pub async fn ask(registry: &Registry, id: &str, query: &str) -> Result<String, mint_studio_plugin_host::rpc::CallError> {
+    let result = registry.call(id, "library.search", serde_json::json!({ "query": query, "limit": 20 })).await?;
+    Ok(result["tracks"][0]["title"].as_str().unwrap_or_default().to_owned())
+}
+
 /// Waits until `wanted` matches a state event of plugin `id`, returning its message.
 pub async fn wait_for_state(events: &mut broadcast::Receiver<Event>, id: &str, wanted: impl Fn(PluginState, Option<&str>) -> bool) -> (PluginState, Option<String>) {
     let waiting = async {
@@ -85,6 +121,9 @@ pub async fn wait_for_state(events: &mut broadcast::Receiver<Event>, id: &str, w
     tokio::time::timeout(Duration::from_secs(20), waiting).await.expect("timed out waiting for the plugin state")
 }
 
+
+/// What the test server's `/cover.webp` answers: the header of a WebP image (its size field is not checked).
+pub const COVER_WEBP: &str = "RIFF\0\0\0\0WEBPVP8 generated";
 
 /// A loopback HTTP server with a few canned routes; records what it was asked.
 pub struct TestServer {
@@ -116,6 +155,7 @@ impl TestServer {
                     log.fetch_add(1, Ordering::SeqCst);
                     let (status, extra, body) = match path.split_once('?').map_or((path.as_str(), ""), |(p, q)| (p, q)) {
                         ("/ok", _) => ("200 OK", String::new(), "hello".to_owned()),
+                        ("/cover.webp", _) => ("200 OK", String::new(), COVER_WEBP.to_owned()),
                         ("/cookie", _) => ("200 OK", "Set-Cookie: session=secret\r\n".to_owned(), "hello".to_owned()),
                         ("/big", _) => ("200 OK", String::new(), "x".repeat(2000)),
                         ("/slow", _) => {

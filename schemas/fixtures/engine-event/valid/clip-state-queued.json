@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "clip.state", "row": 2, "column": 1, "state": "queued", "mode": "gate", "beats": 4, "follow_tempo": true, "at_beat": 260, "position_beats": null, "seq": 7 }

@@ -1,0 +1,1 @@
+{"id":"deck.cue","label":"Cue","scope":"engine","effect":"write","undoable":false,"headless":false,"heavy":false,"stops_music":true,"workspaces":["booth"],"params":{"type":"object","additionalProperties":false,"properties":{"deck":{"type":"integer"}},"required":["deck"]},"momentary":true,"calls":["engine:deck.cue"],"since":1}

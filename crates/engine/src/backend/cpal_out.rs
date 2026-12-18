@@ -1,5 +1,7 @@
 use super::{BackendError, Device, OutputBackend, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
-use crate::protocol::{ErrorCode, Host, Mode};
+use crate::protocol::{ErrorCode, Host, Mode, OutputMode};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, SampleFormat, SampleRate, SizedSample, StreamConfig};
 
@@ -9,6 +11,7 @@ pub struct Cpal;
 struct CpalStream {
     _stream: cpal::Stream,
     info: StreamInfo,
+    lost: Arc<AtomicBool>,
 }
 
 /// Frames rendered at a time; a callback larger than this is filled in several steps.
@@ -34,16 +37,18 @@ impl OutputBackend for Cpal {
         let default = device.default_output_config().map_err(|e| BackendError::new(ErrorCode::DeviceNotFound, e.to_string()))?;
         let config = StreamConfig { channels: 2, sample_rate: SampleRate(request.sample_rate), buffer_size: BufferSize::Fixed(request.buffer_frames) };
         let render = render(request.sample_rate, true)?;
+        let lost = Arc::new(AtomicBool::new(false));
         let stream = match default.sample_format() {
-            SampleFormat::I16 => build::<i16>(&device, &config, render),
-            SampleFormat::I32 => build::<i32>(&device, &config, render),
-            _ => build::<f32>(&device, &config, render),
+            SampleFormat::I16 => build::<i16>(&device, &config, render, lost.clone()),
+            SampleFormat::I32 => build::<i32>(&device, &config, render, lost.clone()),
+            _ => build::<f32>(&device, &config, render, lost.clone()),
         }
         .map_err(|e| BackendError::new(ErrorCode::BufferUnsupported, format!("{} frames at {} Hz: {e}", request.buffer_frames, request.sample_rate)))?;
         stream.play().map_err(|e| BackendError::new(ErrorCode::DeviceBusy, e.to_string()))?;
         let info = StreamInfo {
             host: Some(host_name()),
-            mode: Mode::Shared,
+            mode: OutputMode::Shared,
+            realtime: true,
             device_id: name.clone(),
             name,
             sample_rate: request.sample_rate,
@@ -53,7 +58,7 @@ impl OutputBackend for Cpal {
             fallback_from: None,
             realtime_priority: false,
         };
-        Ok(Box::new(CpalStream { _stream: stream, info }))
+        Ok(Box::new(CpalStream { _stream: stream, info, lost }))
     }
 
     fn devices(&self) -> Vec<Device> {
@@ -70,9 +75,13 @@ impl OutputBackend for Cpal {
             })
             .unwrap_or_default()
     }
+
+    fn host(&self) -> Option<Host> {
+        Some(host_name())
+    }
 }
 
-fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &StreamConfig, mut render: Render) -> Result<cpal::Stream, cpal::BuildStreamError> {
+fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &StreamConfig, mut render: Render, lost: Arc<AtomicBool>) -> Result<cpal::Stream, cpal::BuildStreamError> {
     let mut scratch = vec![0f32; SCRATCH_FRAMES * 2];
     device.build_output_stream(
         config,
@@ -85,7 +94,11 @@ fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &Strea
                 }
             }
         },
-        |e| eprintln!("output stream: {e}"),
+        move |e| {
+            if matches!(e, cpal::StreamError::DeviceNotAvailable) {
+                lost.store(true, Relaxed);
+            }
+        },
         None,
     )
 }
@@ -93,5 +106,9 @@ fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &Strea
 impl Stream for CpalStream {
     fn info(&self) -> &StreamInfo {
         &self.info
+    }
+
+    fn lost(&self) -> bool {
+        self.lost.load(Relaxed)
     }
 }

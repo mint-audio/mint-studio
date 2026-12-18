@@ -1,0 +1,5 @@
+.virtual-list { flex: 1; height: 100%; min-height: 8rem; overflow: auto; scrollbar-color: var(--studio-line) transparent; scrollbar-width: thin; }
+.virtual-row { overflow: hidden; cursor: default; }
+.virtual-row:nth-child(even) { background: color-mix(in srgb, var(--studio-bg) 35%, transparent); }
+.virtual-row:hover { background: var(--studio-hover); }
+.virtual-row[aria-selected="true"] { background: var(--studio-elevated); }

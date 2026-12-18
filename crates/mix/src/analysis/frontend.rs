@@ -21,6 +21,13 @@ pub const BLOCK_SEC: f64 = (HOP * BLOCK_HOPS) as f64 / SAMPLE_RATE as f64;
 pub const TIMBRE: usize = 13;
 const CHROMA_FFT: usize = 4096;
 
+/// Seconds of the audio the chroma of block `index` hears: its 4096-sample window ends with the block's last frame, so
+/// it reaches 112 ms before the block and 144 ms into it.
+pub fn chroma_span(index: usize) -> (f64, f64) {
+    let end = ((index * BLOCK_HOPS + BLOCK_HOPS - 1) * HOP + FRAME) as f64 / f64::from(SAMPLE_RATE);
+    (end - CHROMA_FFT as f64 / f64::from(SAMPLE_RATE), end)
+}
+
 /// Time of the centre of hop frame `index`.
 pub fn frame_time(index: usize) -> f64 {
     (index * HOP + FRAME / 2) as f64 / f64::from(SAMPLE_RATE)

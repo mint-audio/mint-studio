@@ -29,23 +29,6 @@ export function isInside(root: string, candidate: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-/** Canonicalises the granted folders. Returns the usable roots and the entries that are not absolute paths to readable folders. */
-export async function openRoots(paths: string[]): Promise<{ roots: Root[]; skipped: string[] }> {
-  const roots = new Map<string, Root>();
-  const skipped: string[] = [];
-  for (const path of paths) {
-    try {
-      if (!isAbsolute(path)) throw new Error("not absolute");
-      const real = await realpath(path);
-      if (!(await stat(real)).isDirectory()) throw new Error("not a folder");
-      roots.set(real, { id: rootIdOf(real), path: real });
-    } catch {
-      skipped.push(path);
-    }
-  }
-  return { roots: [...roots.values()], skipped };
-}
-
 /**
  * Maps a node id to a file or folder inside a granted root. Ids with `..`, separators or drive letters in a segment are refused, and
  * the canonical path (after following symlinks) must still lie inside the root, so nothing outside a granted folder is ever read.

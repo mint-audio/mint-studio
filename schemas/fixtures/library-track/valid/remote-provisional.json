@@ -1,0 +1,41 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000002",
+  "identity": "provisional",
+  "content_hash": null,
+  "locations": [
+    {
+      "plugin_id": "org.mint.source.mint",
+      "track_id": "trk_8812",
+      "status": "unavailable",
+      "primary": true,
+      "seen_at": "2026-12-17T10:00:00Z"
+    }
+  ],
+  "meta": {
+    "title": "Night Signal",
+    "artist": "Example Artist",
+    "bpm": null,
+    "key": null
+  },
+  "overrides": [],
+  "analysis": null,
+  "user": {
+    "rating": 0,
+    "colour": null,
+    "comment": "",
+    "tags": []
+  },
+  "stats": {
+    "play_count": 0,
+    "last_played_at": null
+  },
+  "flags": {
+    "has_stems": false,
+    "has_cues": false,
+    "has_edits": false,
+    "grid_locked": false,
+    "missing": true
+  },
+  "added_at": "2026-11-01T09:00:00Z",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

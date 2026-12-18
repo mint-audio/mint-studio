@@ -1,0 +1,93 @@
+{
+  "revision": 4211,
+  "nodes": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000200",
+      "parent": null,
+      "kind": "folder",
+      "name": "Gigs",
+      "position": 0,
+      "count": 2
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000201",
+      "parent": "01JF8Z3K7Q0000000000000200",
+      "kind": "crate",
+      "name": "Harbour Club",
+      "position": 0,
+      "count": 2
+    },
+    {
+      "uid": "01JF8Z3K7Q0000000000000202",
+      "parent": "01JF8Z3K7Q0000000000000200",
+      "kind": "smart",
+      "name": "Warm-up 120-126",
+      "position": 1,
+      "count": 1,
+      "smart": {
+        "rules": {
+          "match": "all",
+          "rules": [
+            {
+              "field": "bpm",
+              "op": "between",
+              "value": [
+                120,
+                126
+              ]
+            },
+            {
+              "field": "key",
+              "op": "compatible_with",
+              "value": {
+                "tonic": 9,
+                "mode": "minor"
+              }
+            },
+            {
+              "match": "any",
+              "rules": [
+                {
+                  "field": "tag",
+                  "op": "has_any",
+                  "value": [
+                    "01JF8Z3K7Q0000000000000101"
+                  ]
+                },
+                {
+                  "field": "rating",
+                  "op": "gte",
+                  "value": 4
+                }
+              ]
+            },
+            {
+              "field": "date_added",
+              "op": "in_last_days",
+              "value": 90
+            },
+            {
+              "field": "has_stems",
+              "op": "is",
+              "value": true
+            },
+            {
+              "field": "genre",
+              "op": "contains",
+              "value": "house"
+            }
+          ]
+        },
+        "limit": {
+          "count": 50,
+          "sort": [
+            {
+              "field": "energy",
+              "dir": "asc"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

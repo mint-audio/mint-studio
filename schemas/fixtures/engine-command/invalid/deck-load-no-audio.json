@@ -1,0 +1,1 @@
+{ "v": 1, "seq": 12, "client": "ui", "cmd": "deck.load", "deck": 3, "track": { "plugin_id": "org.mint.source.local", "track_id": "song-0002" }, "beat_grid": { "beats": [0.5, 1.0], "bpm": 120, "downbeat_index": 0 } }

@@ -1,0 +1,13 @@
+/* Floating layers: popovers, menus and tooltips sit on `elevated` with elevation 1 (DESIGN.md, Elevation). */
+.studio-popover {
+  position: fixed; z-index: 1000; box-sizing: border-box; max-width: min(28rem, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+  padding: var(--studio-space-1); color: var(--studio-text); background: var(--studio-elevated);
+  border: 1px solid var(--studio-line); border-radius: var(--studio-radius-control); box-shadow: var(--studio-elevation-1);
+  font: 400 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font);
+  animation: studio-layer-in var(--studio-motion-base) var(--studio-ease);
+}
+.studio-popover:focus-visible { outline: var(--studio-focus-ring); outline-offset: var(--studio-focus-ring-offset); }
+@keyframes studio-layer-in { from { opacity: 0; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .studio-popover { animation: none; } }
+:root[data-reduced-motion="true"] .studio-popover { animation: none; }
+@media (forced-colors: active) { .studio-popover { border: 1px solid CanvasText; } }

@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "clock.state", "bpm": 124, "beat": 257.25, "bar": 64, "bar_beat": 1.25, "beats_per_bar": 4, "source": "deck", "master_deck": 1, "pinned": false, "epoch": 3 }

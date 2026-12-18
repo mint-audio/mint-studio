@@ -36,6 +36,17 @@ impl Role {
         }
     }
 
+    /// The change that plays a transition kind.
+    pub fn of(kind: TransitionKind) -> Role {
+        match kind {
+            TransitionKind::Cut => Role::Cut,
+            TransitionKind::Swap => Role::Swap,
+            TransitionKind::Tease => Role::Tease,
+            TransitionKind::Drop => Role::Drop,
+            TransitionKind::Fade => Role::Fade,
+        }
+    }
+
     pub fn kind(self) -> Option<TransitionKind> {
         match self {
             Role::Opening | Role::Ending => None,
@@ -87,32 +98,58 @@ fn fit(a: &Side, b: &Side) -> Option<f64> {
 /// Below this, two tunes are not heard together.
 const SOUR: f64 = 0.15;
 
-/// The changes that may follow `from`, the best first; a hard cut is always the last resort.
-pub fn ranked(from: &Side, to: &Side, before: Option<Role>, bold: Bold, rng: &mut Rng) -> Vec<Role> {
-    let far = gap(&from.subject, &to.subject).all();
+/// What the choice of a change weighs.
+#[derive(Clone, Copy, Debug)]
+pub struct Choice {
+    /// `order::gap(from, to).all()`.
+    pub far: f64,
+    /// How well the two keys agree; `None` when either is unknown.
+    pub fit: Option<f64>,
+    pub from_sung: f64,
+    pub to_sung: f64,
+    /// Sped up or slowed down so far that a singer no longer sounds like anybody.
+    pub strained: bool,
+    pub bold: Bold,
+}
+
+/// The changes the choice allows, each with its score, in the order drop, fade, swap, tease. `before` is the change into
+/// the previous song (a repeat scores lower) and `luck` the jitter of each of the four, in that order.
+pub fn scores(choice: &Choice, before: Option<Role>, luck: [f64; 4]) -> Vec<(f64, Role)> {
+    let far = choice.far;
     let again = |role: Role| if before == Some(role) { 0.35 } else { 0.0 };
-    let fit = fit(from, to);
-    let bolder = if bold == Bold::Wild { 0.1 } else { 0.0 };
-    // Sped up or slowed down further than this, a singer no longer sounds like anybody.
-    let strained = log(speed(from.mix_bpm, to.subject.bpm)).abs() > 0.13;
+    let bolder = if choice.bold == Bold::Wild { 0.1 } else { 0.0 };
     let mut scored = Vec::with_capacity(4);
-    let mut luck = || rng.jitter(0.04);
-    scored.push((0.35 - far * 0.5 - again(Role::Drop) + bolder + luck(), Role::Drop));
-    let fade = if bold == Bold::Subtle { 0.2 } else { 0.0 } + far * 1.1;
-    scored.push((fade - again(Role::Fade) * if far > 0.6 { 0.0 } else { 1.0 } + luck(), Role::Fade));
-    let swap = fit.filter(|fit| from.subject.sung > 0.35 && *fit > SOUR + 0.2 && far < 0.6);
-    let swap_luck = luck();
-    if let Some(fit) = swap {
-        scored.push((fit - far * 0.5 - again(Role::Swap) + swap_luck, Role::Swap));
+    scored.push((0.35 - far * 0.5 - again(Role::Drop) + bolder + luck[0], Role::Drop));
+    let fade = if choice.bold == Bold::Subtle { 0.2 } else { 0.0 } + far * 1.1;
+    scored.push((fade - again(Role::Fade) * if far > 0.6 { 0.0 } else { 1.0 } + luck[1], Role::Fade));
+    if let Some(fit) = choice.fit.filter(|fit| choice.from_sung > 0.35 && *fit > SOUR + 0.2 && far < 0.6) {
+        scored.push((fit - far * 0.5 - again(Role::Swap) + luck[2], Role::Swap));
     }
-    let tease = fit.filter(|fit| to.subject.sung > 0.35 && *fit > SOUR && bold != Bold::Subtle && !strained);
-    let tease_luck = luck();
-    if let Some(fit) = tease {
-        scored.push((fit + 0.25 - far * 0.5 - again(Role::Tease) + bolder + tease_luck, Role::Tease));
+    if let Some(fit) = choice.fit.filter(|fit| choice.to_sung > 0.35 && *fit > SOUR && choice.bold != Bold::Subtle && !choice.strained) {
+        scored.push((fit + 0.25 - far * 0.5 - again(Role::Tease) + bolder + luck[3], Role::Tease));
     }
+    scored
+}
+
+/// The scored changes, the best first; equal scores keep the order drop, fade, swap, tease.
+pub fn best_first(scored: Vec<(f64, Role)>) -> Vec<Role> {
     let mut order: Vec<(usize, f64, Role)> = scored.into_iter().enumerate().map(|(i, (score, role))| (i, score, role)).collect();
     order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut roles: Vec<Role> = order.into_iter().map(|(_, _, role)| role).collect();
+    order.into_iter().map(|(_, _, role)| role).collect()
+}
+
+/// The changes that may follow `from`, the best first; a hard cut is always the last resort.
+pub fn ranked(from: &Side, to: &Side, before: Option<Role>, bold: Bold, rng: &mut Rng) -> Vec<Role> {
+    let choice = Choice {
+        far: gap(&from.subject, &to.subject).all(),
+        fit: fit(from, to),
+        from_sung: from.subject.sung,
+        to_sung: to.subject.sung,
+        strained: log(speed(from.mix_bpm, to.subject.bpm)).abs() > 0.13,
+        bold,
+    };
+    let luck = [rng.jitter(0.04), rng.jitter(0.04), rng.jitter(0.04), rng.jitter(0.04)];
+    let mut roles = best_first(scores(&choice, before, luck));
     roles.push(Role::Cut);
     roles
 }
@@ -121,7 +158,6 @@ pub fn ranked(from: &Side, to: &Side, before: Option<Role>, bold: Bold, rng: &mu
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landing {
     pub beat: i64,
-    pub available: i64,
     pub wanted: i64,
 }
 
@@ -163,7 +199,7 @@ pub fn find_landing(bpb: i64, length: f64, picks: &Picks, stay: Stay, need: &Nee
         Stay::Medium => room.min(MOST[1]),
         Stay::Long => (room * 4 / 5 / 4 * 4).clamp(EIGHT, MOST[2]),
     };
-    Some(Landing { beat: chosen, available: room.min(MOST[2]), wanted })
+    Some(Landing { beat: chosen, wanted })
 }
 
 /// A song that is placed on the timeline, in mix beats.
@@ -173,29 +209,26 @@ pub struct Item {
     pub mix_bpm: f64,
     pub shift: i64,
     pub counting: Counting,
-    pub bpb: i64,
     pub role_in: Role,
     pub role_out: Role,
     pub lin: f64,
     pub lout: f64,
-    pub landing: Landing,
-    pub bars: i64,
+    /// The track beat reached when the change in is over.
+    pub landing: i64,
+    /// Mix beats the song plays between its change in and its change out.
+    pub body: f64,
     pub at: f64,
     /// Where the body ends and the change into the next song starts.
     pub t0: f64,
 }
 
 impl Item {
-    pub fn body(&self) -> f64 {
-        (self.bars * self.bpb) as f64 / self.counting.value()
-    }
-
     pub fn start_beat(&self) -> f64 {
-        self.landing.beat as f64 - self.lin * self.counting.value()
+        self.landing as f64 - self.lin * self.counting.value()
     }
 
     pub fn beats(&self) -> f64 {
-        self.lin + self.body() + self.lout
+        self.lin + self.body + self.lout
     }
 }
 
@@ -204,7 +237,7 @@ pub fn layout(items: &mut [Item], start: f64) {
     let mut at = start;
     for item in items.iter_mut() {
         item.at = at;
-        item.t0 = at + item.lin + item.body();
+        item.t0 = at + item.lin + item.body;
         at = item.t0;
     }
 }

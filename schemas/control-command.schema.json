@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-command.schema.json",
+  "title": "Control registry command",
+  "description": "One entry of the command registry (docs/control.md, Registry): a user-visible action with a stable id that the UI menus, keymap, help sheet, the mint CLI and the MCP server all read. Also holds the shared $defs that registry params refer to.",
+  "type": "object",
+  "required": ["id", "label", "scope", "effect", "undoable", "headless", "heavy", "stops_music", "workspaces", "params", "calls", "since"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "$ref": "#/$defs/command_id" },
+    "label": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Menu, palette and help sheet text, sentence case." },
+    "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "scope": { "enum": ["engine", "library", "app"], "description": "engine: the live engine of a running app. library: the collection and its jobs (library, analysis, stems, automix, offline render), runnable in-process. app: the app shell and UI state." },
+    "effect": { "enum": ["read", "write"], "description": "read: changes nothing anywhere. write: changes engine, library, cache, file or UI state." },
+    "undoable": { "type": "boolean", "description": "The executor records an inverse before applying and app.undo can revert it." },
+    "headless": { "type": "boolean", "description": "Runs without a running app (CLI in-process, MCP)." },
+    "heavy": { "type": "boolean", "description": "Starts CPU, GPU or disk-bound work that can cost audio headroom; refused from remote clients in Booth unless allow_live." },
+    "stops_music": { "type": "boolean", "description": "Can silence a deck, pad or the output; Booth asks hold-to-confirm while the target is audible." },
+    "workspaces": { "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": { "enum": ["studio", "booth"] }, "description": "Workspaces whose menus, palette and keymap offer it." },
+    "params": { "$ref": "#/$defs/params_schema" },
+    "result": { "type": "object", "description": "JSON Schema of the result; absent: the called owner function's documented output." },
+    "momentary": { "const": true, "description": "Press and release: params has an action property; a key sends press on key down and release on key up." },
+    "job": { "const": true, "description": "Starts a job: the result is the job's terminal report; with detach, {job} at once." },
+    "paths": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["param", "access"],
+        "additionalProperties": false,
+        "properties": { "param": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }, "access": { "enum": ["read", "write"] } }
+      },
+      "description": "Params that name files or folders; checked against the client's granted folders."
+    },
+    "calls": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^(engine|library|analysis|stems|automix|hardware|app|control):[A-Za-z_][A-Za-z0-9_.:]*$" }, "description": "Owner functions or engine commands it runs, domain:name. Documentation for implementers and dry_run." },
+    "shortcuts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/shortcut" } },
+    "since": { "type": "integer", "minimum": 1, "description": "Registry revision that added it." }
+  },
+  "allOf": [
+    { "if": { "properties": { "effect": { "const": "read" } }, "required": ["effect"] }, "then": { "properties": { "undoable": { "const": false }, "heavy": { "const": false }, "stops_music": { "const": false } } } },
+    { "if": { "properties": { "momentary": { "const": true } }, "required": ["momentary"] }, "then": { "properties": { "params": { "type": "object", "required": ["properties"], "properties": { "properties": { "type": "object", "properties": { "action": true }, "required": ["action"] } } } } } },
+    { "if": { "properties": { "scope": { "const": "engine" } }, "required": ["scope"] }, "then": { "properties": { "headless": { "const": false } } } },
+    { "if": { "properties": { "job": { "const": true } }, "required": ["job"] }, "then": { "properties": { "effect": { "const": "write" }, "undoable": { "const": false } } } }
+  ],
+  "$defs": {
+    "command_id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(deck|mixer|clock|grid|clip|fx|library|crate|track|analysis|stems|set|export|view|app)(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "params_schema": {
+      "type": "object",
+      "required": ["type", "additionalProperties"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "object" },
+        "additionalProperties": { "const": false },
+        "properties": { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" }, "additionalProperties": { "type": "object" } },
+        "required": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "oneOf": { "type": "array", "minItems": 2, "items": { "type": "object" } },
+        "anyOf": { "type": "array", "minItems": 2, "items": { "type": "object" } }
+      },
+      "description": "A JSON Schema (2020-12) fragment for the params object. $refs point at other contract schemas by $id."
+    },
+    "shortcut": {
+      "type": "object",
+      "required": ["code", "key"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "pattern": "^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Up|Down|Left|Right)|Numpad[0-9]|Space|Enter|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote)$", "description": "KeyboardEvent.code (physical key). Escape is reserved for closing popovers." },
+        "key": { "type": "string", "minLength": 1, "maxLength": 24, "description": "Label on a US keyboard on Windows and Linux; the UI shows Cmd for primary on macOS." },
+        "mods": { "type": "array", "uniqueItems": true, "items": { "enum": ["primary", "shift", "alt"] }, "description": "primary is Ctrl on Windows and Linux, Cmd on macOS." },
+        "params": { "type": "object", "description": "Fixed params bound to the key; a value {\"$from\": \"selection.tracks\" | \"selection.crate\" | \"focus.deck\"} is filled by the UI when the key fires." }
+      }
+    },
+    "action": { "enum": ["press", "release"] },
+    "uid_list": { "type": "array", "maxItems": 500, "uniqueItems": true, "items": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" } },
+    "uids": { "type": "array", "minItems": 1, "maxItems": 500, "uniqueItems": true, "items": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" } },
+    "path": { "type": "string", "minLength": 1, "maxLength": 4096, "description": "Absolute, or relative to the caller's working directory (CLI) or refused (channel, MCP)." },
+    "scope": {
+      "oneOf": [
+        { "const": "all" },
+        { "type": "object", "required": ["nodes"], "additionalProperties": false, "properties": { "nodes": { "$ref": "#/$defs/uids" } } },
+        { "type": "object", "required": ["tracks"], "additionalProperties": false, "properties": { "tracks": { "$ref": "#/$defs/uids" } } }
+      ]
+    },
+    "chain": {
+      "type": "object",
+      "required": ["seed", "length"],
+      "additionalProperties": false,
+      "description": "A greedy suggestion chain: start at seed, repeatedly take the top suggestion not yet in the chain.",
+      "properties": {
+        "seed": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+        "length": { "type": "integer", "minimum": 2, "maximum": 100 },
+        "from_crate": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" },
+        "direction": { "enum": ["any", "keep", "up", "down"] },
+        "bold": { "enum": ["subtle", "club", "wild"] },
+        "require_stems": { "type": "boolean" }
+      }
+    }
+  }
+}

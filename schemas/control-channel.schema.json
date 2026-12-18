@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-channel.schema.json",
+  "title": "Control channel message",
+  "description": "One newline-terminated JSON message on the localhost control channel, either direction (docs/control.md, Attaching).",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["type", "channel", "token", "client"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "hello" },
+        "channel": { "$ref": "https://mint-studio.dev/schemas/control-port-file.schema.json#/$defs/version" },
+        "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "client": {
+          "type": "object",
+          "required": ["kind", "name"],
+          "additionalProperties": false,
+          "properties": { "kind": { "enum": ["cli", "mcp"] }, "name": { "type": "string", "minLength": 1, "maxLength": 64 } }
+        },
+        "allow_write": { "type": "boolean", "description": "Default false for mcp, true for cli." },
+        "allow_live": { "type": "boolean", "description": "Default false." },
+        "grants": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 4096 }, "description": "Absolute folders the client may name in path params; absent for cli means any path." }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "app_version", "channel", "workspace", "registry_revision"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "welcome" },
+        "app_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "channel": { "$ref": "https://mint-studio.dev/schemas/control-port-file.schema.json#/$defs/version" },
+        "workspace": { "enum": ["studio", "booth"] },
+        "registry_revision": { "type": "integer", "minimum": 1 }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "request"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "request" },
+        "request": { "allOf": [{ "$ref": "https://mint-studio.dev/schemas/control-request.schema.json" }, { "type": "object", "properties": { "id": true }, "required": ["id"] }] }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "response"],
+      "additionalProperties": false,
+      "properties": { "type": { "const": "response" }, "response": { "$ref": "https://mint-studio.dev/schemas/control-response.schema.json" } }
+    },
+    {
+      "type": "object",
+      "required": ["type", "events"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "subscribe" },
+        "events": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "enum": ["workspace", "jobs", "library", "decks", "clock", "grid"] }, "description": "Replaces the previous set; [] unsubscribes." }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "event", "payload"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "event" },
+        "event": { "type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)+$", "description": "workspace.changed, job.progress, job.done, library.changed, or an engine event name (deck.state at most 4 Hz, clock.state, clip.state)." },
+        "payload": { "type": "object" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "closing" },
+        "reason": { "enum": ["auth_failed", "version_mismatch", "too_many_clients", "message_too_large", "bad_message", "timeout", "app_quit"] }
+      }
+    }
+  ]
+}

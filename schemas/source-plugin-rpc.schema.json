@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mint.studio/schemas/source-plugin-rpc.schema.json",
-  "title": "Mint Studio SourcePlugin JSON-RPC exchange (apiVersion 1)",
+  "title": "Mint Studio SourcePlugin JSON-RPC exchange (apiVersion 1, apiRevision 1)",
   "description": "One exchange per document: a method with its params and either its result or an error. Notifications have params only. Transport framing (jsonrpc, id) is defined in docs/plugin-api.md.",
   "oneOf": [
     { "$ref": "#/$defs/initialize" },
@@ -11,6 +11,9 @@
     { "$ref": "#/$defs/librarySearch" },
     { "$ref": "#/$defs/trackGet" },
     { "$ref": "#/$defs/trackResolve" },
+    { "$ref": "#/$defs/trackArtwork" },
+    { "$ref": "#/$defs/trackLocate" },
+    { "$ref": "#/$defs/libraryScan" },
     { "$ref": "#/$defs/shutdown" },
     { "$ref": "#/$defs/httpFetch" },
     { "$ref": "#/$defs/authChanged" },
@@ -38,11 +41,12 @@
         }
       }
     },
+    "absolutePath": { "type": "string", "minLength": 1, "pattern": "^(/|[A-Za-z]:[\\\\/])" },
     "grantedFolders": {
       "description": "Absolute roots the host has granted this plugin read access to (auth.kind folder, permissions.folders user-selected); empty when none.",
       "type": "array",
       "uniqueItems": true,
-      "items": { "type": "string", "minLength": 1, "pattern": "^(/|[A-Za-z]:[\\\\/])" }
+      "items": { "$ref": "#/$defs/absolutePath" }
     },
     "safeHeaders": {
       "description": "Credential-bearing headers are never set by plugins; the host attaches them.",
@@ -50,7 +54,10 @@
       "propertyNames": { "not": { "pattern": "^([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])$" } },
       "additionalProperties": { "type": "string" }
     },
-    "capability": { "enum": ["browse", "search", "metadata", "resolve", "likes.read"] },
+    "capability": { "enum": ["browse", "search", "metadata", "resolve", "likes.read", "index", "locate"] },
+    "apiRevision": { "description": "Additive revision of apiVersion 1 (0 = original contract, 1 = metadata, embedded artwork, index and locate). Absent means 0.", "type": "integer", "minimum": 0 },
+    "idList": { "type": "array", "uniqueItems": true, "maxItems": 1000, "items": { "$ref": "#/$defs/id" } },
+    "changeToken": { "description": "Opaque; changes whenever the track's audio or metadata changes. Compared for equality only.", "type": "string", "minLength": 1, "maxLength": 128 },
     "accountState": {
       "type": "object",
       "required": ["state"],
@@ -78,8 +85,26 @@
         "artwork": { "type": "string", "format": "uri", "pattern": "^https://|^http://127\\.0\\.0\\.1(:[0-9]+)?(/|$)|^file:///" },
         "bpm": { "type": "number", "exclusiveMinimum": 0 },
         "key": { "type": "string" },
-        "explicit": { "type": "boolean" }
-      }
+        "explicit": { "type": "boolean" },
+        "genre": { "type": "string", "maxLength": 256 },
+        "year": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "label": { "type": "string", "maxLength": 256 },
+        "comment": { "type": "string", "maxLength": 4096 },
+        "remixer": { "type": "string", "maxLength": 256 },
+        "trackNumber": { "type": "integer", "minimum": 1 },
+        "dateAdded": { "type": "string", "format": "date-time" },
+        "fileSize": { "type": "integer", "minimum": 0 },
+        "format": { "type": "string", "pattern": "^[a-z0-9]{1,16}$" },
+        "bitrate": { "description": "kbit/s; average for variable bit rate.", "type": "integer", "minimum": 1 },
+        "sampleRate": { "description": "Hz.", "type": "integer", "minimum": 8000, "maximum": 768000 },
+        "artworkEmbedded": { "description": "true: the art is inside the audio file; the host fetches it with track.artwork. Excludes artwork.", "const": true },
+        "contentChangeToken": { "$ref": "#/$defs/changeToken" }
+      },
+      "not": { "type": "object", "required": ["artwork", "artworkEmbedded"], "properties": { "artwork": true, "artworkEmbedded": true } }
+    },
+    "indexedTrack": {
+      "description": "A track in library.scan results: contentChangeToken is required.",
+      "allOf": [{ "$ref": "#/$defs/track" }, { "type": "object", "required": ["contentChangeToken"], "properties": { "contentChangeToken": true } }]
     },
     "node": {
       "type": "object",
@@ -140,6 +165,7 @@
           "additionalProperties": false,
           "properties": {
             "apiVersion": { "const": "1" },
+            "apiRevision": { "$ref": "#/$defs/apiRevision" },
             "settings": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "boolean" }] } },
             "folders": { "$ref": "#/$defs/grantedFolders" },
             "hostInfo": {
@@ -154,7 +180,10 @@
           "type": "object",
           "required": ["capabilities"],
           "additionalProperties": false,
-          "properties": { "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/capability" } } }
+          "properties": {
+            "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/capability" } },
+            "apiRevision": { "$ref": "#/$defs/apiRevision" }
+          }
         },
         "error": { "$ref": "#/$defs/error" }
       }
@@ -284,6 +313,92 @@
         "error": { "$ref": "#/$defs/error" }
       }
     },
+    "trackArtwork": {
+      "description": "Host to plugin request for a track's embedded cover art (artworkEmbedded true). data is base64 of at most 4 MiB of image bytes.",
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "track.artwork" },
+        "params": {
+          "type": "object",
+          "required": ["id"],
+          "additionalProperties": false,
+          "properties": { "id": { "$ref": "#/$defs/id" } }
+        },
+        "result": {
+          "type": "object",
+          "required": ["mime", "data"],
+          "additionalProperties": false,
+          "properties": {
+            "mime": { "enum": ["image/jpeg", "image/png", "image/webp"] },
+            "data": { "type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 5592408, "pattern": "^[A-Za-z0-9+/]*={0,2}$" }
+          }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "trackLocate": {
+      "description": "Host to plugin request (capability locate, revision 1): the source track id of the audio file at an absolute path inside a granted root. not_found when the plugin holds no track for it; permission_denied outside the granted roots.",
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "track.locate" },
+        "params": {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": { "path": { "$ref": "#/$defs/absolutePath" } }
+        },
+        "result": {
+          "type": "object",
+          "required": ["id"],
+          "additionalProperties": false,
+          "properties": { "id": { "$ref": "#/$defs/id" } }
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
+    "libraryScan": {
+      "description": "Host to plugin request (capability index): every track, in pages, for the host's library index. Without since, a full snapshot; with since, tracks added or changed after that watermark plus removed ids. The last page (no next) carries watermark.",
+      "type": "object",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/requestOutcome" }],
+      "properties": {
+        "method": { "const": "library.scan" },
+        "params": {
+          "type": "object",
+          "required": ["limit"],
+          "additionalProperties": false,
+          "properties": {
+            "cursor": { "type": "string", "minLength": 1 },
+            "since": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "limit": { "$ref": "#/$defs/limit" }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["tracks"],
+          "additionalProperties": false,
+          "properties": {
+            "tracks": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/indexedTrack" } },
+            "removed": { "$ref": "#/$defs/idList" },
+            "reset": { "const": true },
+            "next": { "type": "string", "minLength": 1 },
+            "watermark": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          "oneOf": [
+            { "type": "object", "required": ["next"], "properties": { "next": true }, "not": { "type": "object", "required": ["watermark"], "properties": { "watermark": true } } },
+            { "type": "object", "required": ["watermark"], "properties": { "watermark": true }, "not": { "type": "object", "required": ["next"], "properties": { "next": true } } }
+          ]
+        },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    },
     "shutdown": {
       "type": "object",
       "required": ["method", "params"],
@@ -401,7 +516,12 @@
         "params": {
           "type": "object",
           "additionalProperties": false,
-          "properties": { "node": { "$ref": "#/$defs/id" } }
+          "properties": {
+            "node": { "$ref": "#/$defs/id" },
+            "added": { "$ref": "#/$defs/idList" },
+            "changed": { "$ref": "#/$defs/idList" },
+            "removed": { "$ref": "#/$defs/idList" }
+          }
         }
       }
     }

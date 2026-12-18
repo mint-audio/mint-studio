@@ -57,6 +57,19 @@ pub fn best_agree(a: Key, b: Key) -> f64 {
     (-NEAR..=NEAR).map(|by| agree(a, 0, b, by) - 0.06 * by.abs() as f64).fold(f64::MIN, f64::max)
 }
 
+/// The shift of `b` within `-max..=max` that agrees best with `a` played at `shift_a`, less 0.06 a semitone, and that value.
+/// Ties go to the smaller shift, then the downward one.
+pub fn best_shift(a: Key, shift_a: i64, b: Key, max: i64) -> (i64, f64) {
+    let mut best = (0, agree(a, shift_a, b, 0));
+    for by in (1..=max).flat_map(|n| [-n, n]) {
+        let value = agree(a, shift_a, b, by) - 0.06 * by.abs() as f64;
+        if value > best.1 {
+            best = (by, value);
+        }
+    }
+    best
+}
+
 /// How far apart two keys feel, 0 to 1. Unknown keys sit in the middle.
 pub fn key_gap(a: Option<Key>, b: Option<Key>) -> f64 {
     match (a, b) {

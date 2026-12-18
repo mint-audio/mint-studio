@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { emptySlot, IDLE_TRANSPORT, type DeckSlot } from "../../state/decks";
+import { analysisKeyName, beatsLabel, deckTimes, endLevel, heardKey, keyMatchShift } from "./deckModel";
+
+const playing = (change: Partial<DeckSlot["transport"]> = {}, slot: Partial<DeckSlot> = {}): DeckSlot => ({
+  ...emptySlot(), stage: "ready", ...slot,
+  transport: { ...IDLE_TRANSPORT, playing: true, durationFrames: 48000 * 200, sampleRate: 48000, bpm: 120, ...change },
+});
+
+describe("key match", () => {
+  it("finds the smallest shift onto the master key or its relative", () => {
+    expect(keyMatchShift("8A", "8A")).toBe(0);
+    expect(keyMatchShift("8A", "8B")).toBe(0);
+    expect(keyMatchShift("8A", "3A")).toBe(1);
+    expect(keyMatchShift("3A", "8A")).toBe(-1);
+    expect(keyMatchShift("8A", "10A")).toBe(2);
+  });
+
+  it("breaks a tie toward the negative and refuses unknown keys", () => {
+    expect(keyMatchShift("1A", "7A")).toBe(-6);
+    expect(keyMatchShift(null, "7A")).toBeNull();
+    expect(keyMatchShift("8A", "unknown")).toBeNull();
+  });
+
+  it("hears pitch and, without key lock, the tempo", () => {
+    expect(heardKey(playing({ pitchSemitones: 1, keylock: true }), "Am")).toBe("3A");
+    expect(heardKey(playing({ pitchSemitones: 0, keylock: false, tempoRatio: 2 ** (1 / 12) }), "Am")).toBe("3A");
+    expect(heardKey(playing({ pitchSemitones: 0, keylock: true, tempoRatio: 1.06 }), "Am")).toBe("8A");
+  });
+
+  it("names analysis keys so the wheel reads them", () => {
+    expect(analysisKeyName({ tonic: 9, mode: "minor", confidence: 1, source: "dsp" })).toBe("Am");
+    expect(analysisKeyName({ tonic: 10, mode: "major", confidence: 1, source: "dsp" })).toBe("Bb");
+  });
+});
+
+describe("remaining time and the end warning", () => {
+  it("divides what is left by the tempo ratio", () => {
+    expect(deckTimes(playing({ tempoRatio: 2 }), 100).remaining).toBeCloseTo(50);
+    expect(deckTimes(playing(), 100).elapsed).toBe(100);
+  });
+
+  it("counts on the edit-list timeline when one is set", () => {
+    const grid = { beats: [0, 0.5], bpm: 120, downbeat_index: 0 };
+    const slot = playing({ positionFrame: 0, edit: { region: 0, timelineBeat: 60, timelineBeats: 100 } }, { grid });
+    const times = deckTimes(slot, 0);
+    expect(times.elapsed).toBeCloseTo(30);
+    expect(times.remaining).toBeCloseTo(20);
+  });
+
+  it("warns at 30 s, alarms at 15 s, only while playing and not held by a loop", () => {
+    expect(endLevel(playing(), 45)).toBe(0);
+    expect(endLevel(playing(), 29)).toBe(30);
+    expect(endLevel(playing(), 14)).toBe(15);
+    expect(endLevel(playing({ playing: false }), 14)).toBe(0);
+    expect(endLevel(playing({ beat: 10, loop: { active: true, startBeat: 8, endBeat: 12 } }), 14)).toBe(0);
+  });
+
+  it("writes beat sizes as DJs read them", () => {
+    expect(beatsLabel(0.0625)).toBe("1/16");
+    expect(beatsLabel(4)).toBe("4");
+  });
+});

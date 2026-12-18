@@ -1,0 +1,1 @@
+{"id":"com.example.booth-tools","version":"0.2.0","name":"Booth tools","apiVersion":"1","extensionPoints":["panel"],"panel":{"panels":[{"id":"set-clock","title":"Set clock","html":"clock/index.html","workspaces":[]}]}}

@@ -1,4 +1,5 @@
 import type { Peak } from "../bridge/engine";
+import "./Meter.css";
 
 /** A level bar for a linear peak (1.0 = full scale). Meters are data, so they are never announced (DESIGN.md). */
 export function Meter({ peak, color, vertical = true }: { peak: Peak | undefined; color?: string; vertical?: boolean }) {

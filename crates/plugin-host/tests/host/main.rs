@@ -1,8 +1,10 @@
 mod audio;
 mod common;
 mod fetching;
+mod indexing;
 mod manifests;
 mod oidc;
 mod persistence;
+mod revision;
 mod runtime;
 mod supervision;

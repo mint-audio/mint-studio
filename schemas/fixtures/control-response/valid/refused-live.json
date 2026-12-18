@@ -1,0 +1,1 @@
+{"ok":false,"command":"deck.eject","error":{"code":"refused_live","message":"The app is in Booth; start the client with --allow-live."}}

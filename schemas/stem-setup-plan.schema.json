@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-setup-plan.schema.json",
+  "title": "Stem setup plan",
+  "description": "What first-run setup recommends for this machine: the stem model, the provider it is expected to use, and the assets still to install in order. Computed by Provisioner::plan without hashing or network.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "os",
+    "model_id",
+    "reason",
+    "expected",
+    "steps",
+    "download_bytes",
+    "benchmark_needed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "os": {
+      "enum": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    "model_id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One sentence the UI shows, e.g. why the CPU is recommended over a GPU."
+    },
+    "expected": {
+      "type": "object",
+      "required": [
+        "provider",
+        "device"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "cuda",
+            "directml",
+            "coreml",
+            "cpu"
+          ]
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projected_rtf": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "From an ok result in bench.json; absent until the benchmark ran."
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "download_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Sum of remaining_bytes over the steps that are not blocked."
+    },
+    "benchmark_needed": {
+      "type": "boolean",
+      "description": "True when bench.json has no current result for the expected provider and device."
+    }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": [
+        "asset",
+        "state",
+        "remaining_bytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "asset": {
+          "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "needs_consent",
+            "blocked"
+          ]
+        },
+        "remaining_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0 when the size is unknown before pack.json is fetched."
+        },
+        "license": {
+          "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/properties/license"
+        },
+        "blocked_code": {
+          "enum": [
+            "source_missing"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "blocked_code"
+            ],
+            "properties": {
+              "blocked_code": true
+            }
+          },
+          "else": {
+            "properties": {
+              "blocked_code": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "needs_consent"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "license"
+            ],
+            "properties": {
+              "license": true
+            }
+          }
+        }
+      ]
+    }
+  }
+}

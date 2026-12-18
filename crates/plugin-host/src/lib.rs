@@ -12,9 +12,10 @@ pub mod registry;
 pub mod rpc;
 pub mod runtime;
 pub mod settings;
+pub mod source;
 pub mod state;
 mod supervisor;
 pub mod transport;
 
-pub use registry::{HostConfig, HostError, LoadFailure, Registry};
+pub use registry::{HostConfig, HostError, LoadFailure, Registry, Scan};
 pub use supervisor::{Event, PluginState, PluginStatus, Supervision};

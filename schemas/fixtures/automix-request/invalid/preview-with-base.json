@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "seed": 42,
+  "options": {
+    "vibe": "build",
+    "bold": "club",
+    "stay": "medium",
+    "size": 2,
+    "lead": true,
+    "max_decks": 2
+  },
+  "tracks": [
+    {
+      "track": {
+        "plugin_id": "local-files",
+        "track_id": "a"
+      },
+      "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "duration_seconds": 4,
+      "bpm": 120,
+      "beats": [
+        0,
+        0.5,
+        1,
+        1.5,
+        2,
+        2.5,
+        3,
+        3.5
+      ],
+      "downbeat_index": 0,
+      "beats_per_bar": 4,
+      "key": {
+        "tonic": 0,
+        "mode": "major"
+      },
+      "energy": 0.5,
+      "stems": {
+        "state": "ready",
+        "model_id": "htdemucs"
+      },
+      "sections": []
+    }
+  ],
+  "base": {
+    "schema_version": 1,
+    "id": "mix-1",
+    "revision": 1,
+    "seed": 42,
+    "options": {
+      "vibe": "build",
+      "bold": "club",
+      "stay": "medium",
+      "size": 2,
+      "lead": true,
+      "max_decks": 2
+    },
+    "beats_per_bar": 4,
+    "tempo": [
+      {
+        "beat": 0,
+        "bpm": 120
+      }
+    ],
+    "total_beats": 8,
+    "songs": [
+      {
+        "id": "s1",
+        "track": {
+          "plugin_id": "local-files",
+          "track_id": "a"
+        },
+        "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "model_id": "htdemucs",
+        "at_beat": 0,
+        "start_beat": 0,
+        "beats": 8,
+        "counting": 1,
+        "shift_semitones": 0,
+        "locked": true,
+        "origin": "user"
+      }
+    ],
+    "lanes": [],
+    "parts": [],
+    "transitions": [],
+    "scenes": [
+      {
+        "at_beat": 0,
+        "title": "Song A",
+        "song": "s1"
+      }
+    ],
+    "excluded": [
+      {
+        "plugin_id": "local-files",
+        "track_id": "b"
+      }
+    ],
+    "diagnostics": []
+  },
+  "preview": {
+    "from": {
+      "plugin_id": "local-files",
+      "track_id": "a"
+    },
+    "to": {
+      "plugin_id": "local-files",
+      "track_id": "c"
+    },
+    "kind": "fade",
+    "from_beat": 8,
+    "lead_bars": 4,
+    "tail_bars": 4
+  }
+}

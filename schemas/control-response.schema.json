@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/control-response.schema.json",
+  "title": "Control response",
+  "description": "The answer to one control request (docs/control.md, Responses). mint --json prints one per request.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["ok", "command", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": true },
+        "command": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/command_id" },
+        "result": { "description": "The command's result; {} when it has none; for dry_run {dry_run: true, calls}." },
+        "undo": { "type": "boolean", "description": "true when the command was pushed on the app's undo stack." },
+        "job": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/jobId" },
+        "ran": { "enum": ["headless", "attached"] }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["ok", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": false },
+        "command": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/command_id" },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "$ref": "https://mint-studio.dev/schemas/control-error-code.schema.json" },
+            "message": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "domain": { "enum": ["engine", "library", "analysis", "stems", "automix", "app"] },
+            "domain_code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The owner's error code, e.g. deck_empty, grid_locked, model_missing." },
+            "param": { "type": "string", "maxLength": 256, "description": "JSON pointer into params for invalid_params and refused_path." },
+            "line": { "type": "integer", "minimum": 1, "description": "Script line for script_invalid and script_rolled_back." }
+          },
+          "allOf": [
+            { "if": { "properties": { "code": { "const": "failed" } }, "required": ["code"] }, "then": { "properties": { "domain": true, "domain_code": true }, "required": ["domain", "domain_code"] }, "else": { "not": { "properties": { "domain_code": true }, "required": ["domain_code"] } } }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "integer", "minimum": 0 }] }
+  }
+}

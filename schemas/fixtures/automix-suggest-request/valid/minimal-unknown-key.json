@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "current": [
+    {
+      "facts": {
+        "track": {
+          "plugin_id": "local-files",
+          "track_id": "out"
+        },
+        "title": "Night Bus",
+        "artist": "Fictional One",
+        "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "duration_seconds": 240,
+        "bpm": 124,
+        "downbeat_index": 0,
+        "beats_per_bar": 4,
+        "key": null,
+        "energy": 0.6,
+        "stems": {
+          "state": "ready",
+          "model_id": "htdemucs"
+        },
+        "sections": [
+          {
+            "start_beat": 0,
+            "end_beat": 64,
+            "kind": "intro",
+            "energy": 0.4,
+            "has_voice": false
+          },
+          {
+            "start_beat": 64,
+            "end_beat": 448,
+            "kind": "chorus",
+            "energy": 0.7,
+            "has_voice": true
+          },
+          {
+            "start_beat": 448,
+            "end_beat": 496,
+            "kind": "outro",
+            "has_voice": false
+          }
+        ]
+      },
+      "shift_semitones": 0
+    }
+  ],
+  "candidates": [
+    {
+      "track": {
+        "plugin_id": "mint",
+        "track_id": "x9"
+      },
+      "track_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "duration_seconds": 200,
+      "bpm": 128,
+      "downbeat_index": 0,
+      "beats_per_bar": 4,
+      "key": null,
+      "energy": 0.5,
+      "stems": {
+        "state": "pending"
+      },
+      "sections": [
+        {
+          "start_beat": 0,
+          "end_beat": 64,
+          "kind": "intro",
+          "has_voice": true
+        }
+      ]
+    }
+  ],
+  "options": {
+    "limit": 1,
+    "direction": "any",
+    "bold": "subtle",
+    "max_shift_semitones": 0,
+    "require_stems": true
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "track": "01JF8Z3K7Q0000000000000001",
+  "beats_per_bar": 1,
+  "markers": [
+    {
+      "position_ms": 512.5,
+      "bpm": 122,
+      "beat_in_bar": 1
+    },
+    {
+      "position_ms": 189208.7,
+      "bpm": 124,
+      "beat_in_bar": 1
+    }
+  ],
+  "locked": true,
+  "origin": "rekordbox",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "direction": "export",
+  "file": "/home/dj/Exports/rekordbox.xml",
+  "started_at": "2026-12-17T10:00:00Z",
+  "finished_at": "2026-12-17T10:00:02Z",
+  "counts": {
+    "tracks": 3,
+    "tracks_created": 0,
+    "tracks_matched": 0,
+    "tracks_file_missing": 2,
+    "folders": 1,
+    "playlists": 2,
+    "playlist_entries": 4,
+    "hot_cues": 3,
+    "memory_cues": 1,
+    "loops": 1,
+    "memory_cues_deduplicated": 0,
+    "grids": 2
+  },
+  "lost": [
+    {
+      "what": "tags",
+      "count": 2
+    },
+    {
+      "what": "edit_lists",
+      "count": 1
+    },
+    {
+      "what": "hot_cues_over_8",
+      "count": 1
+    }
+  ],
+  "warnings": []
+}

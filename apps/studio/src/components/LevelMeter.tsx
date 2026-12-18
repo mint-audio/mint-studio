@@ -3,6 +3,7 @@ import type { Peak } from "../bridge/engine";
 import type { MeterFrame } from "../state/studio";
 import { useServices } from "../services";
 import { useFrame } from "./useFrame";
+import "./LevelMeter.css";
 
 const FLOOR_DB = -48;
 const CEILING_DB = 3;

@@ -27,6 +27,8 @@ impl From<Error> for AutomixError {
             Error::Base(_) => ("invalid_base", Vec::new()),
             Error::NoUsableTrack => ("no_usable_track", Vec::new()),
             Error::LockedStemsNotReady(_) => ("locked_stems_not_ready", Vec::new()),
+            Error::Preview(_) => ("invalid_preview", Vec::new()),
+            Error::Options(_) => ("invalid_options", Vec::new()),
             Error::Unplayable(d) => ("unplayable", d.clone()),
         };
         AutomixError { code, message: error.to_string(), diagnostics }

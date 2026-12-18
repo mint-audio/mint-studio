@@ -1,0 +1,11 @@
+{
+  "schema_version": 1, "analysis_version": 1, "track_hash": "abababababababababababababababababababababababababababababababab", "decode_sample_rate": 48000, "duration_seconds": 2.0,
+  "analysed_at": "2026-12-17T10:00:00Z", "bpm": 120,
+  "grid": { "beats": [0.0, 0.5, 1.0, 1.5], "downbeat_index": 0, "beats_per_bar": 4, "trust": 0.93, "source": "neural" },
+  "key": { "tonic": 0, "mode": "major", "confidence": 0.71, "source": "dsp" },
+  "energy": 0.5,
+  "sections": [ { "start_beat": 0, "beats": 4, "kind": "verse", "energy": 0.5, "has_voice": true } ],
+  "loudness": { "integrated_lufs": -12.0, "true_peak_db": -3.0, "target_lufs": -10, "gain_db": 2.0 },
+  "models": { "beats": { "id": "beat-this-small0", "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd" }, "key": null },
+  "voice_model_id": "htdemucs"
+}

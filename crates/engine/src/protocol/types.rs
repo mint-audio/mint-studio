@@ -114,12 +114,115 @@ ranged!(RampBeats(f64), 0.25, 512.0);
 ranged!(BeatsPerBar(u8), 1, 12);
 ranged!(Step(u8), 0, 47);
 ranged!(ChannelPair(u8), 0, 31);
+ranged!(
+    /// A trim in dB (`deck.trim`, `deck.load gain_db`, clip `gain_db`).
+    TrimDb(f64), -24.0, 24.0
+);
+ranged!(
+    /// A saved loop slot, 1 to 8.
+    SavedIndex(u8), 1, 8
+);
+ranged!(
+    /// A pad-grid row, 1 to 8.
+    Row(u8), 1, 8
+);
+ranged!(
+    /// A pad-grid column, 1 to 8.
+    Column(u8), 1, 8
+);
+ranged!(
+    /// A master bus effect slot, 1 or 2.
+    MasterSlot(u8), 1, 2
+);
+
 ranged!(NonNegative(f64), 0.0, f64::MAX);
 ranged!(Positive(u64), 1, u64::MAX);
 one_of!(Factor(f64), [0.5, 2.0]);
+one_of!(
+    /// Bars a clip capture takes.
+    Bars(u8), [1, 2, 4, 8, 16]
+);
+one_of!(
+    /// The only value of `clip.stop`'s `all`.
+    AllRows(bool), [true]
+);
+one_of!(
+    /// `hello.decks`: a 1.2 engine always has four.
+    DeckCount(u8), [4]
+);
+one_of!(
+    /// The pad grid's rows and columns: always eight.
+    GridSide(u8), [8]
+);
 one_of!(OutputRate(u32), [44100, 48000, 88200, 96000]);
 one_of!(ExportRate(u32), [44100, 48000, 96000]);
 one_of!(BitDepth(u8), [16, 24, 32]);
+
+/// Beats of a pad-grid clip: 0.25 to 256 in quarter beats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipBeats(f64);
+
+impl TryFrom<f64> for ClipBeats {
+    type Error = String;
+    fn try_from(value: f64) -> Result<Self, String> {
+        if (0.25..=256.0).contains(&value) && (value * 4.0).fract() == 0.0 {
+            Ok(Self(value))
+        } else {
+            Err(format!("{OUT_OF_RANGE}clip beats {value} are not quarter beats from 0.25 to 256"))
+        }
+    }
+}
+
+impl Serialize for ClipBeats {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ClipBeats {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::try_from(f64::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
+impl ClipBeats {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+/// A `clock.nudge`: −1 to 1 beats, not 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NudgeBeats(f64);
+
+impl TryFrom<f64> for NudgeBeats {
+    type Error = String;
+    fn try_from(value: f64) -> Result<Self, String> {
+        if (-1.0..=1.0).contains(&value) && value != 0.0 {
+            Ok(Self(value))
+        } else {
+            Err(format!("{OUT_OF_RANGE}a nudge of {value} beats is not in -1..=1 without 0"))
+        }
+    }
+}
+
+impl Serialize for NudgeBeats {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NudgeBeats {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::try_from(f64::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
+impl NudgeBeats {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
 
 macro_rules! text {
     ($(#[$doc:meta])* $name:ident, $what:literal, $valid:expr) => {
@@ -207,6 +310,23 @@ text!(
     /// Not empty.
     NonEmpty, "empty", |t| !t.is_empty()
 );
+text!(
+    /// A file a `mix` load decodes: wav, flac, mp3, ogg or m4a.
+    MixPath, "a wav, flac, mp3, ogg or m4a file", |t| has_extension(t, &["wav", "flac", "mp3", "ogg", "m4a"])
+);
+text!(
+    /// A clip file: wav or flac.
+    ClipPath, "a wav or flac file", |t| has_extension(t, &["wav", "flac"])
+);
+text!(
+    /// Where a clip capture writes: a wav file.
+    WavPath, "a wav file", |t| has_extension(t, &["wav"])
+);
+
+/// Whether a non-empty path ends in `.` and one of the extensions, in any case.
+fn has_extension(text: &str, extensions: &[&str]) -> bool {
+    text.rsplit_once('.').is_some_and(|(_, ext)| extensions.iter().any(|wanted| ext.eq_ignore_ascii_case(wanted)))
+}
 
 impl ControlPattern {
     /// Whether a concrete path matches, segment by segment.
@@ -287,6 +407,80 @@ pub enum Mode {
     Asio,
 }
 
+/// An output mode as `output.configure` asks for it and `output.state` reports it; `none` is the null backend (1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputMode {
+    Exclusive,
+    Shared,
+    Asio,
+    None,
+}
+
+impl From<Mode> for OutputMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Exclusive => OutputMode::Exclusive,
+            Mode::Shared => OutputMode::Shared,
+            Mode::Asio => OutputMode::Asio,
+        }
+    }
+}
+
+/// What a 1.2 engine implements (`hello.features`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    Clock,
+    PadGrid,
+    ClipCapture,
+    EditList,
+    QuantizedSeek,
+    Slip,
+    Reverse,
+    SavedLoops,
+    BeatgridEdit,
+    Trim,
+    JogBend,
+    FxCatalog,
+    FxMaster,
+    FxRelease,
+    OutputNone,
+    Gridless,
+    MixLoad,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchMode {
+    Loop,
+    Retrigger,
+    Oneshot,
+    Gate,
+}
+
+/// Where pad launches and stops land on the master clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quantize {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "beat")]
+    Beat,
+    #[serde(rename = "bar")]
+    Bar,
+    #[serde(rename = "2bars")]
+    TwoBars,
+    #[serde(rename = "4bars")]
+    FourBars,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClockSource {
+    Deck,
+    Internal,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SampleFormat {
@@ -355,6 +549,9 @@ pub enum ErrorCode {
     ExportFailed,
     IoError,
     Internal,
+    PadEmpty,
+    PadBusy,
+    PadMemory,
 }
 
 /// A position that is never negative.
@@ -428,6 +625,8 @@ impl SignedPosition {
 pub enum At {
     Frame(AtFrame),
     Beat(AtBeat),
+    TimelineBeat(AtTimelineBeat),
+    Clock(AtClock),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -443,6 +642,40 @@ pub struct AtBeat {
     pub beat: NonNegative,
 }
 
+/// 1.2: a beat of the deck's edit-list timeline (the track when it has none).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtTimelineBeat {
+    pub deck: Deck,
+    pub timeline_beat: NonNegative,
+}
+
+/// 1.2: a beat or the start of a bar of the master clock.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtClock {
+    pub clock: ClockTime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ClockTime {
+    Beat(ClockBeat),
+    Bar(ClockBar),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClockBeat {
+    pub beat: NonNegative,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClockBar {
+    pub bar: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Protocol {
@@ -451,7 +684,7 @@ pub struct Protocol {
 }
 
 /// The protocol major and minor this engine speaks.
-pub const PROTOCOL: Protocol = Protocol { major: 1, minor: 1 };
+pub const PROTOCOL: Protocol = Protocol { major: 1, minor: 2 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

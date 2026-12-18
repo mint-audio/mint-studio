@@ -1,0 +1,83 @@
+{
+  "uid": "01JF8Z3K7Q0000000000000801",
+  "name": "",
+  "arrangement": {
+    "schema_version": 1,
+    "id": "mix-1",
+    "revision": 2,
+    "parent_revision": 1,
+    "seed": 42,
+    "options": {
+      "vibe": "build",
+      "bold": "club",
+      "stay": "medium",
+      "size": 2,
+      "lead": true,
+      "max_decks": 2
+    },
+    "beats_per_bar": 4,
+    "tempo": [
+      {
+        "beat": 0,
+        "bpm": 120
+      }
+    ],
+    "total_beats": 128,
+    "songs": [
+      {
+        "id": "s1",
+        "track": {
+          "plugin_id": "local-files",
+          "track_id": "a"
+        },
+        "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "model_id": "htdemucs",
+        "at_beat": 0,
+        "start_beat": 0,
+        "beats": 128,
+        "counting": 1,
+        "shift_semitones": 0,
+        "locked": true,
+        "origin": "user"
+      }
+    ],
+    "lanes": [
+      {
+        "id": "s1-voice",
+        "song": "s1",
+        "stem": "voice"
+      }
+    ],
+    "parts": [
+      {
+        "id": "p1",
+        "lane": "s1-voice",
+        "at_beat": 0,
+        "beats": 128,
+        "gain": 0,
+        "rise": 0,
+        "fall": 0,
+        "muted": true,
+        "locked": true,
+        "origin": "user"
+      }
+    ],
+    "transitions": [],
+    "scenes": [
+      {
+        "at_beat": 0,
+        "title": "Song A",
+        "song": "s1"
+      }
+    ],
+    "excluded": [
+      {
+        "plugin_id": "local-files",
+        "track_id": "b"
+      }
+    ],
+    "diagnostics": []
+  },
+  "created_at": "2026-12-17T10:00:00Z",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

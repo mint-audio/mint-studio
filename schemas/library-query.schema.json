@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-query.schema.json",
+  "title": "Library query",
+  "description": "Input of tracks_query (docs/library.md, Queries): full-text search, a rule filter, a scope, sort, keyset paging and facets.",
+  "type": "object",
+  "required": ["limit"],
+  "additionalProperties": false,
+  "properties": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 256, "description": "FTS5 over title, artist, album, genre, label, comments, tag names, file name. Terms AND; the last term is a prefix; \"quoted phrase\" is a phrase. Operators are not passed through." },
+    "filter": { "$ref": "https://mint-studio.dev/schemas/library-rule.schema.json#/$defs/group" },
+    "scope": {
+      "oneOf": [
+        { "type": "object", "required": ["crate"], "additionalProperties": false, "properties": { "crate": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid", "description": "Crate, folder (all crates below, de-duplicated) or smart crate." } } },
+        { "type": "object", "required": ["history_session"], "additionalProperties": false, "properties": { "history_session": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" } } },
+        { "type": "object", "required": ["source"], "additionalProperties": false, "properties": { "source": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId" } } },
+        { "type": "object", "required": ["tracks"], "additionalProperties": false, "properties": { "tracks": { "type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" } } } }
+      ]
+    },
+    "sort": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["field", "dir"],
+        "additionalProperties": false,
+        "properties": {
+          "field": { "enum": ["relevance", "position", "title", "artist", "album", "genre", "label", "year", "bpm", "key", "energy", "loudness_lufs", "rating", "colour", "duration_s", "date_added", "last_played", "play_count"] },
+          "dir": { "enum": ["asc", "desc"] }
+        }
+      },
+      "description": "Default: relevance with text, position in a crate or history scope, else date_added desc. uid asc is always appended as the tie-break. relevance needs text; position needs a crate (not folder or smart) or history_session scope (invalid_query otherwise). key sorts by Camelot number then mode (A before B). Nulls sort last in both directions."
+    },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+    "cursor": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "next from the previous page of the same query; opaque. A cursor from a different query is refused (invalid_cursor)." },
+    "facets": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/facetField" }, "description": "Computed on the first page only (no cursor)." }
+  },
+  "$defs": {
+    "facetField": { "enum": ["artist", "genre", "label", "year", "bpm", "key", "rating", "colour", "tag", "source"] }
+  }
+}

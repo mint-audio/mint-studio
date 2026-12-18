@@ -36,12 +36,13 @@ describe("mint source plugin against a Mint without the audio endpoint", () => {
   let host: SimulatedHost;
   let plugin: RunningPlugin;
 
-  const start = async (serverUrl: string, signedIn = false) => {
+  /** Starts the plugin for a revision 0 host unless `apiRevision` says otherwise. */
+  const start = async (serverUrl: string, signedIn = false, apiRevision?: number) => {
     plugin?.kill();
     host = new SimulatedHost(serverUrl);
     if (signedIn) await host.signIn();
     plugin = startPlugin({ dir: pluginDir, fetch: host.fetch });
-    const { capabilities } = await initialize(plugin, { settings: { serverUrl } });
+    const { capabilities } = await initialize(plugin, { settings: { serverUrl }, ...(apiRevision === undefined ? {} : { apiRevision }) });
     return capabilities;
   };
 
@@ -152,6 +153,25 @@ describe("mint source plugin against a Mint without the audio endpoint", () => {
     assert.deepEqual(trackIds((await plugin.call("library.list", { node: "library", cursor: library.next as string, limit: 50 })).nodes), [TRACK_D, TRACK_E]);
     assert.ok(mint.requests.includes("/api/v1/search?query=Tone&page=0"));
     assert.ok(mint.requests.includes("/api/v1/search?query=&page=0"));
+  });
+
+  test("a revision 1 host also gets the release year and Mint's update stamp as the change token", async () => {
+    await start(mint.url, true, 1);
+    const liked = await plugin.call("library.list", { node: "likes", limit: 50 });
+    assert.deepEqual(liked.nodes[0]?.track, {
+      id: TRACK_C,
+      title: "Quiet Signal",
+      artist: "Imaginary Band",
+      album: "Silence Sessions",
+      durationSec: 243,
+      artwork: `${mint.url}/api/artwork/${TRACK_C}`,
+      year: 2024,
+      contentChangeToken: "2026-01-02T03:04:05Z",
+    });
+    const last = await plugin.call("library.list", { node: "likes", cursor: "1.0", limit: 50 });
+    assert.deepEqual(last.nodes[0]?.track, { id: TRACK_D, title: "No Cover Song", artist: "Imaginary Band", contentChangeToken: "2026-01-02T03:04:05Z" }, "no year when Mint has none");
+    assert.equal((await plugin.call("track.get", { id: TRACK_C })).year, 2024, "track.get answers the same track");
+    assert.equal((await failure(plugin.call("library.scan", { limit: 10 }))).code, "unsupported", "Mint offers no index");
   });
 
   test("track.get answers from what browse showed, else asks Mint for the track", async () => {

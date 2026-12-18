@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/analysis-override.schema.json",
+  "title": "Analysis override",
+  "description": "The user's grid and key for one track, stored by the library and applied by analysis::effective() over the cached result (docs/analysis.md). Absent members leave that part to analysis.",
+  "type": "object",
+  "required": ["schema_version", "track_hash"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "track_hash": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash" },
+    "grid": {
+      "description": "steady: a constant tempo through anchor_seconds (a downbeat), extended both ways over the track. beats: explicit beat times for tracks that drift. none: the user says the track has no grid.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "bpm", "anchor_seconds", "beats_per_bar"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "steady" },
+            "bpm": { "$ref": "https://mint-studio.dev/schemas/analysis-result.schema.json#/$defs/bpm" },
+            "anchor_seconds": { "type": "number", "minimum": 0 },
+            "beats_per_bar": { "type": "integer", "minimum": 2, "maximum": 12 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "beats", "downbeat_index", "beats_per_bar"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "beats" },
+            "beats": { "type": "array", "minItems": 2, "items": { "type": "number", "minimum": 0 } },
+            "downbeat_index": { "type": "integer", "minimum": 0 },
+            "beats_per_bar": { "type": "integer", "minimum": 2, "maximum": 12 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "none" } }
+        }
+      ]
+    },
+    "key": {
+      "description": "null: the user says the track has no key.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["tonic", "mode"],
+          "additionalProperties": false,
+          "properties": {
+            "tonic": { "type": "integer", "minimum": 0, "maximum": 11 },
+            "mode": { "enum": ["major", "minor"] }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -38,6 +38,26 @@
       "type": "integer",
       "min": 1,
       "max": 16
+    },
+    "saved": {
+      "type": "integer",
+      "min": 1,
+      "max": 8
+    },
+    "row": {
+      "type": "integer",
+      "min": 1,
+      "max": 8
+    },
+    "column": {
+      "type": "integer",
+      "min": 1,
+      "max": 8
+    },
+    "master_slot": {
+      "type": "integer",
+      "min": 1,
+      "max": 2
     }
   },
   "controls": [
@@ -87,7 +107,7 @@
       "commands": [
         "deck.jog"
       ],
-      "description": "Jog wheel ticks: scratch while touched, pitch bend otherwise."
+      "description": "Jog wheel ticks: pitch bend while playing (each tick moves the playhead 1 ms of track time), search while paused."
     },
     {
       "path": "deck.{deck}.jog.search",
@@ -97,7 +117,7 @@
       "commands": [
         "deck.jog"
       ],
-      "description": "Fast search (shifted jog)."
+      "description": "Fast search: each tick moves the playhead 10 ms of track time."
     },
     {
       "path": "deck.{deck}.jog.touch",
@@ -106,7 +126,7 @@
       "commands": [
         "deck.scratch"
       ],
-      "description": "Jog wheel touched."
+      "description": "Jog wheel touched (scratching is not supported; answers unsupported_command)."
     },
     {
       "path": "deck.{deck}.tempo",
@@ -250,6 +270,20 @@
         "deck.loop.move"
       ],
       "description": "Move the loop."
+    },
+    {
+      "path": "deck.{deck}.loop.roll",
+      "type": "float",
+      "access": "wo",
+      "range": [
+        0,
+        8
+      ],
+      "unit": "beats",
+      "commands": [
+        "deck.loop.roll"
+      ],
+      "description": "Held loop roll: a value 0.0625-8 starts (or resizes) a roll of that many beats, 0 releases it; playback resumes at the slip position. Values between 0 and 0.0625 are rejected."
     },
     {
       "path": "deck.{deck}.hotcue.{index}.trigger",
@@ -419,7 +453,7 @@
       "commands": [
         "mixer.deck.gain"
       ],
-      "description": "Channel trim."
+      "description": "Channel gain, applied with the trim after EQ, filter and deck fx, before the fader."
     },
     {
       "path": "deck.{deck}.fader",
@@ -514,6 +548,100 @@
       "description": "Deck peak for meters."
     },
     {
+      "path": "deck.{deck}.beatjump",
+      "type": "relative",
+      "access": "wo",
+      "unit": "beats",
+      "commands": [
+        "deck.seek"
+      ],
+      "description": "Quantized beat jump: move the playhead this many whole beats at the next beat."
+    },
+    {
+      "path": "deck.{deck}.quantize",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.quantize"
+      ],
+      "description": "Snap hot cues, loop starts, saved loop recall and seek.beats to the beat grid."
+    },
+    {
+      "path": "deck.{deck}.slip",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.slip"
+      ],
+      "description": "Loops, rolls, held hot cues and reverse return to where the track would have been."
+    },
+    {
+      "path": "deck.{deck}.reverse",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "deck.reverse"
+      ],
+      "description": "Play backwards."
+    },
+    {
+      "path": "deck.{deck}.censor",
+      "type": "bool",
+      "access": "wo",
+      "commands": [
+        "deck.censor"
+      ],
+      "description": "true while held: play backwards with slip, then continue where the track would have been."
+    },
+    {
+      "path": "deck.{deck}.trim",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        -24,
+        24
+      ],
+      "default": 0,
+      "unit": "dB",
+      "commands": [
+        "deck.trim"
+      ],
+      "description": "Trim (auto-gain), applied with the channel gain after EQ, filter and deck fx, before the fader."
+    },
+    {
+      "path": "deck.{deck}.loop.saved.{saved}.recall",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.loop.recall"
+      ],
+      "description": "Jump to saved loop and activate it."
+    },
+    {
+      "path": "deck.{deck}.loop.saved.{saved}.present",
+      "type": "bool",
+      "access": "ro",
+      "description": "The saved loop slot holds a loop."
+    },
+    {
+      "path": "deck.{deck}.fx.{slot}.release",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "deck.fx.release"
+      ],
+      "description": "Echo-out: pause the deck at its next beat and let the slot tail ring out."
+    },
+    {
+      "path": "deck.{deck}.master",
+      "type": "bool",
+      "access": "ro",
+      "description": "The master clock follows this deck."
+    },
+    {
       "path": "mixer.crossfader",
       "type": "float",
       "access": "rw",
@@ -606,6 +734,246 @@
         4
       ],
       "description": "Cue peak."
+    },
+    {
+      "path": "clock.bpm",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        20,
+        400
+      ],
+      "default": 120,
+      "unit": "bpm",
+      "commands": [
+        "clock.set_tempo"
+      ],
+      "description": "Master clock tempo; writes need source internal."
+    },
+    {
+      "path": "clock.tap",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "clock.tap"
+      ],
+      "description": "Tap tempo (source internal)."
+    },
+    {
+      "path": "clock.nudge",
+      "type": "relative",
+      "access": "wo",
+      "unit": "beats",
+      "commands": [
+        "clock.nudge"
+      ],
+      "description": "Move the clock phase by this many beats (source internal)."
+    },
+    {
+      "path": "clock.source",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "deck",
+        "internal"
+      ],
+      "default": "deck",
+      "commands": [
+        "clock.source"
+      ],
+      "description": "deck: follow the master deck the engine picks; internal: free-running."
+    },
+    {
+      "path": "clock.master_deck",
+      "type": "int",
+      "access": "ro",
+      "range": [
+        0,
+        4
+      ],
+      "description": "The deck the clock follows; 0 when none."
+    },
+    {
+      "path": "clock.beat.phase",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        1
+      ],
+      "description": "Fraction of the current clock beat."
+    },
+    {
+      "path": "clock.bar.phase",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        1
+      ],
+      "description": "Fraction of the current clock bar."
+    },
+    {
+      "path": "clip.{row}.{column}.launch",
+      "type": "bool",
+      "access": "wo",
+      "commands": [
+        "clip.launch"
+      ],
+      "description": "true launches the pad (press), false releases it (stops a gate pad)."
+    },
+    {
+      "path": "clip.{row}.{column}.state",
+      "type": "enum",
+      "access": "ro",
+      "values": [
+        "empty",
+        "loaded",
+        "queued",
+        "playing",
+        "stopping"
+      ],
+      "description": "Pad state for lights."
+    },
+    {
+      "path": "row.{row}.gain",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1.5
+      ],
+      "default": 1,
+      "commands": [
+        "row.gain"
+      ],
+      "description": "Row gain."
+    },
+    {
+      "path": "row.{row}.mute",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "row.mute"
+      ],
+      "description": "Mute the row on master (cue still hears it when routed)."
+    },
+    {
+      "path": "row.{row}.filter",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        -1,
+        1
+      ],
+      "default": 0,
+      "commands": [
+        "row.filter"
+      ],
+      "description": "Row filter: negative low-pass, positive high-pass."
+    },
+    {
+      "path": "row.{row}.cue",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "row.cue"
+      ],
+      "description": "Route the row to the cue output (PFL)."
+    },
+    {
+      "path": "row.{row}.stop",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "clip.stop"
+      ],
+      "description": "Stop the row at the grid quantize."
+    },
+    {
+      "path": "row.{row}.level",
+      "type": "float",
+      "access": "ro",
+      "range": [
+        0,
+        4
+      ],
+      "description": "Row peak."
+    },
+    {
+      "path": "column.{column}.launch",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "column.launch"
+      ],
+      "description": "Launch every loaded pad of the column."
+    },
+    {
+      "path": "grid.quantize",
+      "type": "enum",
+      "access": "rw",
+      "values": [
+        "off",
+        "beat",
+        "bar",
+        "2bars",
+        "4bars"
+      ],
+      "default": "bar",
+      "commands": [
+        "grid.quantize"
+      ],
+      "description": "Launch and stop quantize of the pad grid."
+    },
+    {
+      "path": "grid.stop",
+      "type": "trigger",
+      "access": "wo",
+      "commands": [
+        "clip.stop"
+      ],
+      "description": "Stop every row at the grid quantize."
+    },
+    {
+      "path": "fx.master.{master_slot}.on",
+      "type": "bool",
+      "access": "rw",
+      "default": false,
+      "commands": [
+        "fx.master.on"
+      ],
+      "description": "Master bus effect slot on."
+    },
+    {
+      "path": "fx.master.{master_slot}.mix",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1
+      ],
+      "default": 0,
+      "commands": [
+        "fx.master.mix"
+      ],
+      "description": "Master bus effect dry/wet."
+    },
+    {
+      "path": "fx.master.{master_slot}.param.{param}",
+      "type": "float",
+      "access": "rw",
+      "range": [
+        0,
+        1
+      ],
+      "default": 0.5,
+      "commands": [
+        "fx.master.param"
+      ],
+      "description": "Master bus effect parameter."
     },
     {
       "path": "record.active",

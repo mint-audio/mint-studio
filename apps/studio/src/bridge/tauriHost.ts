@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import {
   AutomixError, HostError, type Accelerator, type AuthState, type AutomixArrangement, type AutomixBridge, type AutomixDiagnostic, type AutomixStatus, type HardwareBridge,
   type HardwareNotice, type HardwareSnapshot, type HostBridge, type PluginErrorCode, type PluginInfo, type PreparedTrack, type SourceBrowse, type StemJobEvent, type Track,
 } from "./host";
 import type { StemCacheRef } from "./engine";
+import { subscribe } from "./tauri/ipc";
 import { parseWaveform, type WaveformData } from "./waveform";
 
 const TREE_DEPTH = 3;
@@ -71,20 +71,6 @@ class TauriAutomix implements AutomixBridge {
 
   stop = () => this.run<void>("automix_stop");
   status = () => this.run<AutomixStatus>("automix_status");
-}
-
-/** Wraps Tauri's async `listen` into the synchronous unsubscribe the bridges promise. */
-function subscribe<T>(event: string, listener: (payload: T) => void): () => void {
-  let off: (() => void) | null = null;
-  let cancelled = false;
-  void listen<T>(event, ({ payload }) => listener(payload)).then((stop) => {
-    if (cancelled) stop();
-    else off = stop;
-  });
-  return () => {
-    cancelled = true;
-    off?.();
-  };
 }
 
 /** The Rust plugin host, stem preparation, hardware and automix. */

@@ -1,0 +1,10 @@
+{
+  "match": "all",
+  "rules": [
+    {
+      "field": "bpm",
+      "op": "contains",
+      "value": "12"
+    }
+  ]
+}

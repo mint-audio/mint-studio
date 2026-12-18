@@ -1,0 +1,7 @@
+.meter { display: block; position: relative; overflow: hidden; background: var(--well); border-radius: var(--studio-radius-pill); }
+.meter-vertical { width: 0.5rem; height: 7rem; }
+.meter-horizontal { height: 0.5rem; width: 100%; }
+.meter-fill { position: absolute; bottom: 0; left: 0; background: var(--studio-accent); transition: none; }
+.meter-vertical .meter-fill { width: 100%; }
+.meter-horizontal .meter-fill { height: 100%; }
+.meter[data-clip] .meter-fill { background: var(--studio-danger); }

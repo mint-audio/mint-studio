@@ -1,0 +1,10 @@
+{
+  "id": "test.fake-source",
+  "version": "1.0.0",
+  "name": "Fake source",
+  "apiVersion": "1",
+  "entry": { "transport": "stdio", "command": ["node", "plugin.mjs"] },
+  "extensionPoints": ["source"],
+  "source": { "capabilities": ["browse", "search", "metadata", "resolve", "index", "locate"], "auth": { "kind": "folder", "multiple": true } },
+  "permissions": { "folders": ["user-selected"] }
+}

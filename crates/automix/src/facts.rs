@@ -23,44 +23,54 @@ pub fn beat_length(track: &Track) -> f64 {
 }
 
 /// The first beat that begins a bar.
-pub fn first_bar(track: &Track) -> i64 {
-    i64::from(track.downbeat_index).rem_euclid(i64::from(track.beats_per_bar))
+pub fn first_bar(downbeat_index: u32, beats_per_bar: u8) -> i64 {
+    i64::from(downbeat_index).rem_euclid(i64::from(beats_per_bar))
+}
+
+/// A track's length in whole beats from its tempo alone, for `suggest`, which has no beat times.
+pub fn nominal_length(duration_seconds: f64, bpm: f64) -> f64 {
+    libm::floor(duration_seconds * bpm / 60.0)
 }
 
 fn overlap(section: &Section, from: f64, to: f64) -> f64 {
     (section.end_beat.min(to) - section.start_beat.max(from)).max(0.0)
 }
 
+/// How much of a section is sung: all, none, or, when the analysis did not know, as much as an unknown track.
+fn sung_weight(section: &Section) -> f64 {
+    section.has_voice.map_or(UNKNOWN_SUNG, |voice| if voice { 1.0 } else { 0.0 })
+}
+
 /// The share of `[from, to)` somebody sings.
-pub fn voice_share(track: &Track, from: f64, to: f64) -> f64 {
-    if track.sections.is_empty() {
+pub fn voice_share(sections: &[Section], from: f64, to: f64) -> f64 {
+    if sections.is_empty() {
         return UNKNOWN_SUNG;
     }
-    let sung: f64 = track.sections.iter().filter(|s| s.has_voice).map(|s| overlap(s, from, to)).sum();
+    let sung: f64 = sections.iter().filter(|s| s.has_voice != Some(false)).map(|s| overlap(s, from, to) * sung_weight(s)).sum();
     (sung / (to - from).max(1e-9)).min(1.0)
 }
 
 /// The mean energy of `[from, to)`; stretches outside every section count with the energy of the whole track.
-pub fn energy_between(track: &Track, from: f64, to: f64) -> f64 {
+pub fn energy_between(sections: &[Section], energy: f64, from: f64, to: f64) -> f64 {
     let width = (to - from).max(1e-9);
     let (mut covered, mut sum) = (0.0, 0.0);
-    for section in &track.sections {
+    for section in sections {
         let part = overlap(section, from, to);
         covered += part;
-        sum += part * section.energy.unwrap_or(track.energy);
+        sum += part * section.energy.unwrap_or(energy);
     }
-    (sum + (width - covered).max(0.0) * track.energy) / width
+    (sum + (width - covered).max(0.0) * energy) / width
 }
 
 /// The share of `[from, to)` inside sections of these kinds.
-pub fn kind_share(track: &Track, from: f64, to: f64, kinds: &[SectionKind]) -> f64 {
-    let inside: f64 = track.sections.iter().filter(|s| kinds.contains(&s.kind)).map(|s| overlap(s, from, to)).sum();
+pub fn kind_share(sections: &[Section], from: f64, to: f64, kinds: &[SectionKind]) -> f64 {
+    let inside: f64 = sections.iter().filter(|s| kinds.contains(&s.kind)).map(|s| overlap(s, from, to)).sum();
     (inside / (to - from).max(1e-9)).min(1.0)
 }
 
 /// How much of the whole track is sung.
-pub fn sung(track: &Track, length: f64) -> f64 {
-    voice_share(track, 0.0, length)
+pub fn sung(sections: &[Section], length: f64) -> f64 {
+    voice_share(sections, 0.0, length)
 }
 
 /// Whether the beat times look like a steady grid at the stated tempo; a wrong beat is worse than none.

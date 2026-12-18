@@ -1,0 +1,529 @@
+import { HOLD_MS } from "@mint-studio/ui";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import { PAD_INDICES, type PadIndex } from "../../bridge/engine";
+import type { LibraryClip, Uid } from "../../bridge/library";
+import { gainDb } from "../../components/format";
+import { TRACK_MIME } from "../../components/trackDrag";
+import { useFrame } from "../../components/useFrame";
+import { useServices, useStore, useStudio } from "../../services";
+import { useHint } from "../../shell/hints";
+import { padKey, type PadKey as CellKey } from "../../state/pads";
+import { CLIP_MIME, PAD_MIME, usePadActions } from "./clipDrag";
+import { Pad } from "./Pad";
+import { PadIcon } from "./PadIcon";
+import {
+  beatsUntil, blinkOn, countdownText, focusable, gridColumns, isBusy, keyForPad, moveCursor, padForKey, padLook, padName, passBeat, passFraction,
+  type ColumnId, type Cursor, type PadAt,
+} from "./padModel";
+import { clipWave, libraryLists, padAnchors, padView, type Wave } from "./padView";
+
+const cellId = (row: number, col: ColumnId) => `${row}:${col}`;
+const ROW_GAIN_STEP = 0.05;
+const clampGain = (gain: number) => Math.round(Math.max(0, Math.min(1.5, gain)) * 100) / 100;
+
+function RowGain({ row, tabbable, cellRef, onFocusCell }: { row: PadIndex; tabbable: boolean; cellRef: (element: HTMLElement | null) => void; onFocusCell: () => void }) {
+  const actions = usePadActions();
+  const gain = useStudio((state) => Number(state.controls[`row.${row}.gain`] ?? 1));
+  const drag = useRef<{ y: number; gain: number } | null>(null);
+  const set = (next: number) => {
+    const value = clampGain(next);
+    if (value !== gain) actions.rowGain(row, value);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = ROW_GAIN_STEP * (event.shiftKey ? 4 : event.altKey ? 0.2 : 1);
+    if (event.key === "PageUp" || event.key === "+" || event.key === "=") set(gain + step);
+    else if (event.key === "PageDown" || event.key === "-") set(gain - step);
+    else if (event.key === "Delete" || event.key === "Backspace") set(1);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return (
+    <div role="gridcell" className="pad-row-cell">
+      <div
+        ref={cellRef}
+        className="pad-gain"
+        role="slider"
+        tabIndex={tabbable ? 0 : -1}
+        aria-label={`Row ${row} level`}
+        aria-valuemin={0}
+        aria-valuemax={1.5}
+        aria-valuenow={gain}
+        aria-valuetext={`Row ${row}, ${gainDb(gain)}`}
+        aria-keyshortcuts="PageUp PageDown"
+        data-hint={`Row ${row} level · PageUp/PageDown, drag or scroll`}
+        onFocus={onFocusCell}
+        onKeyDown={onKeyDown}
+        onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          drag.current = { y: event.clientY, gain };
+        }}
+        onPointerMove={(event) => {
+          if (drag.current && event.buttons === 1) set(drag.current.gain + ((drag.current.y - event.clientY) / 120) * 1.5);
+        }}
+        onPointerUp={() => { drag.current = null; }}
+        onDoubleClick={() => set(1)}
+        onWheel={(event: WheelEvent) => {
+          if (event.deltaY !== 0) set(gain + (event.deltaY < 0 ? ROW_GAIN_STEP : -ROW_GAIN_STEP));
+        }}
+      >
+        <span className="pad-gain-fill" style={{ height: `${(gain / 1.5) * 100}%` }} />
+        <span className="pad-gain-text">{gainDb(gain).replace(" dB", "")}</span>
+      </div>
+    </div>
+  );
+}
+
+function RowToggle({ row, kind, tabbable, cellRef, onFocusCell }: { row: PadIndex; kind: "mute" | "cue"; tabbable: boolean; cellRef: (element: HTMLElement | null) => void; onFocusCell: () => void }) {
+  const actions = usePadActions();
+  const on = useStudio((state) => state.controls[`row.${row}.${kind}`] === true);
+  const label = kind === "mute" ? `Mute row ${row}` : `Cue row ${row}`;
+  return (
+    <div role="gridcell" className="pad-row-cell">
+      <button
+        ref={cellRef}
+        type="button"
+        className={`pad-row-button pad-row-${kind}`}
+        tabIndex={tabbable ? 0 : -1}
+        aria-pressed={on}
+        aria-label={label}
+        data-command={kind === "mute" ? "grid.row.mute" : "grid.row.cue"}
+        data-hint={kind === "mute" ? `${label} (master only; cue still hears it)` : `${label} in the headphones`}
+        onFocus={onFocusCell}
+        onClick={() => (kind === "mute" ? actions.rowMute(row, !on) : actions.rowCue(row, !on))}
+      >
+        <PadIcon name={kind} size={14} />
+        <span className="pad-row-letter">{kind === "mute" ? "M" : "C"}</span>
+      </button>
+    </div>
+  );
+}
+
+export interface PadGridProps {
+  readonly studio: boolean;
+  /** Opens the settings popover of a pad (Studio). */
+  readonly onSettings: (pad: PadAt, focusName: boolean) => void;
+  /** Opens the clip drawer for an empty pad pressed in Studio. */
+  readonly onEmptyPad: (pad: PadAt) => void;
+  readonly captureAvailable: boolean;
+}
+
+/**
+ * The 8 × 8 grid as an ARIA grid (DESIGN.md, Pad grid keyboard and screen reader): a header row of column launch buttons, then per row its
+ * controls and eight pads. One tab stop; arrows, Home, End and Ctrl+Home/End move; the pad keys launch, stop and capture.
+ */
+export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvailable }: PadGridProps) {
+  const services = useServices();
+  const { studio, analysis, library } = services;
+  const actions = usePadActions();
+  const say = useHint();
+  const viewStore = padView(studio);
+  const view = useStore(viewStore, (state) => state);
+  const pads = useStudio((state) => state.pads);
+  const quantize = useStudio((state) => state.controls["grid.quantize"]);
+  const clipList = libraryLists(library).clips;
+  const clips = useStore(clipList.state, (state) => state);
+  useEffect(() => clipList.use(), [clipList]);
+  const byUid = useMemo(() => new Map((clips.state === "ready" ? clips.value : []).map((clip) => [clip.uid, clip])), [clips]);
+  const [waves, setWaves] = useState<ReadonlyMap<Uid, Wave>>(new Map());
+  const [deleting, setDeleting] = useState<CellKey | null>(null);
+  const deleteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const columns = useMemo(() => gridColumns(isStudio), [isStudio]);
+  const cursor: Cursor = columns.includes(view.cursor.col) ? view.cursor : { row: view.cursor.row === 0 ? 1 : view.cursor.row, col: "cue" };
+  const cells = useRef(new Map<string, HTMLElement>());
+  const root = useRef<HTMLDivElement>(null);
+  const pressed = useRef<PadAt | null>(null);
+  const keyed = useRef(new Map<string, PadAt>());
+  const latest = useRef({ view, pads, byUid, isStudio, captureAvailable });
+  latest.current = { view, pads, byUid, isStudio, captureAvailable };
+
+  // Mini waveforms of the clips on pads, read once per clip.
+  useEffect(() => {
+    let live = true;
+    const wanted = new Set<Uid>();
+    for (const cell of Object.values(pads)) if (cell.clip && !waves.has(cell.clip)) wanted.add(cell.clip);
+    for (const uid of wanted) {
+      const clip = byUid.get(uid);
+      if (!clip) continue;
+      void clipWave(analysis, clip).then((wave) => {
+        if (live) setWaves((all) => (all.has(uid) ? all : new Map(all).set(uid, wave)));
+      });
+    }
+    return () => { live = false; };
+  }, [analysis, byUid, pads, waves]);
+
+  useEffect(() => () => {
+    if (deleteTimer.current) clearTimeout(deleteTimer.current);
+  }, []);
+
+  const register = useCallback((id: string) => (element: HTMLElement | null) => {
+    if (element) cells.current.set(id, element);
+    else cells.current.delete(id);
+  }, []);
+  const refs = useMemo(() => {
+    const out = new Map<string, (element: HTMLElement | null) => void>();
+    for (const row of [0, ...PAD_INDICES]) for (const col of gridColumns(true)) out.set(cellId(row, col), register(cellId(row, col)));
+    for (const row of PAD_INDICES) out.set(`meter:${row}`, register(`meter:${row}`));
+    return out;
+  }, [register]);
+
+  const goTo = useCallback((next: Cursor) => {
+    viewStore.update((state) => ({ ...state, cursor: next, ...(next.row !== 0 && typeof next.col === "number" ? { focus: { row: next.row, column: next.col } } : {}) }));
+    cells.current.get(cellId(next.row, next.col))?.focus();
+  }, [viewStore]);
+
+  const focusCell = useCallback((next: Cursor) => {
+    const current = viewStore.get();
+    if (current.cursor.row === next.row && current.cursor.col === next.col) return;
+    viewStore.update((state) => ({ ...state, cursor: next, ...(next.row !== 0 && typeof next.col === "number" ? { focus: { row: next.row, column: next.col } } : {}) }));
+  }, [viewStore]);
+
+  const onFocusPad = useCallback((row: PadIndex, column: PadIndex) => focusCell({ row, col: column }), [focusCell]);
+
+  /** A press on a pad (pointer down, Space/Enter down, a mapped key): capture target, empty-pad help, or `clip.launch` press. */
+  const press = useCallback((pad: PadAt) => {
+    const { view: current, pads: cells2, isStudio: inStudio } = latest.current;
+    const cell = cells2[padKey(pad.row, pad.column)];
+    if (current.capturing) {
+      actions.captureInto(pad);
+      return;
+    }
+    if (cell.pending) return;
+    if (cell.state === "empty") {
+      if (inStudio) onEmptyPad(pad);
+      else say("Empty pad: drop a clip on it or capture from a deck");
+      return;
+    }
+    pressed.current = pad;
+    actions.launch(pad, "press");
+  }, [actions, onEmptyPad, say]);
+
+  /** The matching release: only gate pads act on it (the engine ignores the rest), so only they send it. */
+  const release = useCallback((pad: PadAt) => {
+    const cell = latest.current.pads[padKey(pad.row, pad.column)];
+    if (cell.mode === "gate") actions.launch(pad, "release");
+  }, [actions]);
+
+  const onPress = useCallback((row: PadIndex, column: PadIndex, event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    press({ row, column });
+  }, [press]);
+
+  const onRelease = useCallback((row: PadIndex, column: PadIndex) => {
+    const down = pressed.current;
+    if (!down || down.row !== row || down.column !== column) return;
+    pressed.current = null;
+    release(down);
+  }, [release]);
+
+  const onDrop = useCallback((row: PadIndex, column: PadIndex, event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const data = event.dataTransfer;
+    const clip = data.getData(CLIP_MIME);
+    const moved = data.getData(PAD_MIME);
+    if (clip) actions.dropClip({ row, column }, clip);
+    else if (moved && latest.current.isStudio) {
+      const [fromRow, fromColumn] = moved.split(".").map(Number) as [PadIndex, PadIndex];
+      void actions.move({ row: fromRow, column: fromColumn }, { row, column });
+    } else if (data.types.includes(TRACK_MIME)) say("Load it on a deck and capture, or drop a clip");
+  }, [actions, say]);
+
+  const onDragStart = useCallback((row: PadIndex, column: PadIndex, event: DragEvent<HTMLDivElement>) => {
+    const cell = latest.current.pads[padKey(row, column)];
+    if (!latest.current.isStudio || !cell.clip || isBusy(cell)) {
+      event.preventDefault();
+      if (isBusy(cell)) say("Stop the pad first: a playing pad cannot move");
+      return;
+    }
+    event.dataTransfer.setData(PAD_MIME, `${row}.${column}`);
+    event.dataTransfer.effectAllowed = "move";
+  }, [say]);
+
+  const onSettingsPad = useCallback((row: PadIndex, column: PadIndex) => onSettings({ row, column }, false), [onSettings]);
+  const onConfirm = useCallback(() => actions.confirmStaged(), [actions]);
+  const onCancel = useCallback(() => say("Hold to replace the pad; Esc cancels"), [say]);
+
+  const cancelDelete = () => {
+    if (deleteTimer.current) clearTimeout(deleteTimer.current);
+    deleteTimer.current = null;
+    setDeleting(null);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    const target = event.target as HTMLElement;
+    const ctrl = event.ctrlKey || event.metaKey;
+    const onPad = target.getAttribute("role") === "gridcell" && target.dataset.row !== undefined;
+    // The pad under focus is the event's own target: never a render behind it.
+    const pad: PadAt = onPad ? { row: Number(target.dataset.row) as PadIndex, column: Number(target.dataset.column) as PadIndex } : viewStore.get().focus;
+    const done = () => { event.preventDefault(); event.stopPropagation(); };
+
+    const current = viewStore.get();
+    const here = columns.includes(current.cursor.col) ? current.cursor : cursor;
+    if (event.key === "Escape" && (current.staged || current.capturing)) {
+      if (current.staged) actions.cancelStaged();
+      else actions.armCapture(false);
+      done();
+      return;
+    }
+    if (ctrl && event.key === ".") {
+      actions.stopAll();
+      done();
+      return;
+    }
+    if (onPad && event.altKey && !ctrl && event.code === "KeyC") {
+      if (captureAvailable) actions.captureInto(pad);
+      else say("This engine cannot capture clips");
+      done();
+      return;
+    }
+    if (onPad && event.altKey && isStudio && event.key.startsWith("Arrow")) {
+      const to = moveCursor(here, event.key, false, columns);
+      if (to && to.row !== 0 && typeof to.col === "number") void actions.move(pad, { row: to.row, column: to.col });
+      done();
+      return;
+    }
+    const moved = event.altKey ? null : moveCursor(here, event.key, ctrl, columns);
+    if (moved) {
+      if (focusable(moved)) goTo(moved);
+      done();
+      return;
+    }
+    if (onPad && (event.key === "Enter" || event.key === " ") && !event.altKey) {
+      if (event.shiftKey && event.key === "Enter") actions.stopRow(pad.row);
+      else if (ctrl && event.key === "Enter") actions.launchColumn(pad.column);
+      else if (!event.repeat) press(pad);
+      done();
+      return;
+    }
+    if (onPad && isStudio && (event.key === "F2" || event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+      const cell = studio.state.get().pads[padKey(pad.row, pad.column)];
+      if (cell.state === "empty") say("Empty pad: nothing to set");
+      else onSettings(pad, event.key === "F2");
+      done();
+      return;
+    }
+    if (onPad && (event.key === "Delete" || event.key === "Backspace") && !ctrl) {
+      const cell = studio.state.get().pads[padKey(pad.row, pad.column)];
+      done();
+      if (cell.state === "empty" || event.repeat) return;
+      if (isBusy(cell)) {
+        say("Stop the pad first");
+        return;
+      }
+      if (isStudio) {
+        actions.unload(pad);
+        return;
+      }
+      setDeleting(padKey(pad.row, pad.column));
+      deleteTimer.current = setTimeout(() => {
+        deleteTimer.current = null;
+        setDeleting(null);
+        actions.unload(pad);
+      }, HOLD_MS);
+      return;
+    }
+    if (current.keys !== "off" && !ctrl && !event.altKey) {
+      const mapped = padForKey(current.keys, event.code, event.shiftKey, current.focus);
+      if (mapped) {
+        done();
+        if (event.repeat || keyed.current.has(event.code)) return;
+        keyed.current.set(event.code, mapped);
+        press(mapped);
+      }
+    }
+  };
+
+  const onKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    const onPad = target.getAttribute("role") === "gridcell" && target.dataset.row !== undefined;
+    if (deleteTimer.current && (event.key === "Delete" || event.key === "Backspace")) {
+      cancelDelete();
+      say("Hold Delete to clear the pad");
+      event.preventDefault();
+      return;
+    }
+    if (onPad && (event.key === "Enter" || event.key === " ") && !event.defaultPrevented) {
+      release({ row: Number(target.dataset.row) as PadIndex, column: Number(target.dataset.column) as PadIndex });
+      event.preventDefault();
+      return;
+    }
+    const mapped = keyed.current.get(event.code);
+    if (mapped) {
+      keyed.current.delete(event.code);
+      release(mapped);
+      event.preventDefault();
+    }
+  };
+
+  // Progress rings, countdowns, the clock-locked blink and the row meters: drawn on the shared frame loop, never through React state.
+  const anchors = padAnchors(studio);
+  const spoken = useRef(new Map<CellKey, string>());
+  useFrame(() => {
+    const element = root.current;
+    if (!element) return;
+    const state = studio.state.get();
+    const beat = studio.liveClockBeat();
+    const bpm = state.clock?.bpm ?? 120;
+    element.dataset.blink = beat === null || blinkOn(beat, bpm) ? "on" : "off";
+    const { byUid: catalog } = latest.current;
+    for (const row of PAD_INDICES) for (const column of PAD_INDICES) {
+      const key = padKey(row, column);
+      const cell = state.pads[key];
+      const look = padLook(cell);
+      if (look !== "playing" && look !== "queued" && look !== "stopping") continue;
+      const node = cells.current.get(cellId(row, column));
+      if (!node) continue;
+      const anchor = anchors.get(key);
+      const now = beat ?? anchor?.beat ?? 0;
+      const live = node.querySelector<HTMLElement>(".pad-live");
+      const of = node.querySelector<HTMLElement>(".pad-live-of");
+      const clip = cell.clip ? catalog.get(cell.clip) ?? null : null;
+      let label: string;
+      if (look === "playing") {
+        const fraction = passFraction({
+          positionBeats: cell.positionBeats ?? 0, beats: cell.beats ?? 0, sinceClockBeats: anchor && anchor.cell === cell ? now - anchor.beat : 0,
+          followTempo: cell.followTempo !== false, clipBpm: clip?.bpm ?? null, clockBpm: bpm,
+        });
+        const total = Math.max(1, Math.ceil(cell.beats ?? 1));
+        const at = passBeat(fraction, cell.beats ?? 1);
+        node.querySelector<SVGRectElement>(".pad-ring rect")?.style.setProperty("stroke-dashoffset", String(100 - fraction * 100));
+        if (live) live.textContent = String(at);
+        if (of) of.textContent = `/${total}`;
+        label = padName({ row, column, cell, clip, beat: at, countdown: null });
+      } else {
+        const left = cell.atBeat === null ? 0 : beatsUntil(cell.atBeat, now);
+        const span = anchor && cell.atBeat !== null ? Math.max(1e-6, cell.atBeat - anchor.beat) : 1;
+        node.querySelector<HTMLElement>(".pad-count > span")?.style.setProperty("transform", `scaleX(${Math.max(0, Math.min(1, 1 - left / span))})`);
+        const text = countdownText(left);
+        if (live) live.textContent = look === "stopping" ? `Stop ${text}` : text;
+        if (of) of.textContent = "";
+        label = padName({ row, column, cell, clip, beat: null, countdown: Math.ceil(left - 1e-6) });
+      }
+      if (spoken.current.get(key) !== label) {
+        spoken.current.set(key, label);
+        node.setAttribute("aria-label", label);
+      }
+    }
+    const meter = studio.meter.get();
+    for (const row of PAD_INDICES) {
+      const bar = cells.current.get(`meter:${row}`);
+      if (!bar) continue;
+      const peak = meter?.rows[row];
+      const level = Math.min(1, Math.max(peak?.[0] ?? 0, peak?.[1] ?? 0));
+      bar.style.transform = `scaleX(${level})`;
+      bar.dataset.clip = (peak?.[0] ?? 0) > 1 || (peak?.[1] ?? 0) > 1 ? "true" : "false";
+    }
+  }, root);
+
+  const playingRows = useMemo(() => new Set(PAD_INDICES.filter((row) => PAD_INDICES.some((column) => pads[padKey(row, column)].state === "playing"))), [pads]);
+  const loadedColumns = useMemo(() => new Set(PAD_INDICES.filter((column) => PAD_INDICES.some((row) => pads[padKey(row, column)].state !== "empty"))), [pads]);
+  const rowControls = columns.filter((col): col is Exclude<ColumnId, number> => typeof col !== "number");
+  const tabbable = (row: number, col: ColumnId) => cursor.row === row && cursor.col === col;
+  const naming = clips.state === "pending";
+
+  return (
+    <div
+      ref={root}
+      className="pad-grid"
+      role="grid"
+      aria-label="Pad grid"
+      aria-rowcount={PAD_INDICES.length + 1}
+      aria-colcount={columns.length}
+      data-variant={isStudio ? "studio" : "booth"}
+      data-capturing={view.capturing || undefined}
+      data-quantize={typeof quantize === "string" ? quantize : "bar"}
+      style={{ "--row-controls": rowControls.length } as CSSProperties}
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
+      onBlur={(event) => {
+        if (deleteTimer.current && !event.currentTarget.contains(event.relatedTarget as Node | null)) cancelDelete();
+      }}
+    >
+      <div role="row" className="pad-grid-row pad-grid-head">
+        {rowControls.map((control, at) => (
+          <div key={control} role="columnheader" className="pad-corner">
+            {at === 0 ? <span className="visually-hidden">Row controls</span> : null}
+          </div>
+        ))}
+        {PAD_INDICES.map((column) => (
+          <div key={column} role="columnheader" className="pad-column-head">
+            <button
+              ref={refs.get(cellId(0, column))}
+              type="button"
+              className="pad-column-launch"
+              tabIndex={tabbable(0, column) ? 0 : -1}
+              aria-label={`Launch column ${column}`}
+              data-command="grid.column.launch"
+              data-hint={`Launch column ${column}${loadedColumns.has(column) ? "" : " (no clips in it)"}`}
+              data-empty={!loadedColumns.has(column) || undefined}
+              onFocus={() => focusCell({ row: 0, col: column })}
+              onClick={() => actions.launchColumn(column)}
+            >
+              <PadIcon name="column" size={12} />
+              <span>{column}</span>
+            </button>
+          </div>
+        ))}
+      </div>
+      {PAD_INDICES.map((row) => (
+        <div key={row} role="row" className="pad-grid-row" data-playing={playingRows.has(row) || undefined}>
+          <div role="rowheader" className="pad-row-cell pad-row-head">
+            <button
+              ref={refs.get(cellId(row, "stop"))}
+              type="button"
+              className="pad-row-stop"
+              tabIndex={tabbable(row, "stop") ? 0 : -1}
+              aria-label={`Stop row ${row}`}
+              data-command="grid.row.stop"
+              data-hint={`Stop row ${row} at the next ${typeof quantize === "string" && quantize !== "off" ? "boundary" : "block"} · Shift+Enter on a pad`}
+              onFocus={() => focusCell({ row, col: "stop" })}
+              onClick={() => actions.stopRow(row)}
+            >
+              <span className="pad-row-number">{row}</span>
+              <PadIcon name="stop" size={11} />
+              <span className="pad-row-meter" aria-hidden="true"><span ref={refs.get(`meter:${row}`)} /></span>
+            </button>
+          </div>
+          <RowToggle row={row} kind="mute" tabbable={tabbable(row, "mute")} cellRef={refs.get(cellId(row, "mute"))!} onFocusCell={() => focusCell({ row, col: "mute" })} />
+          <RowToggle row={row} kind="cue" tabbable={tabbable(row, "cue")} cellRef={refs.get(cellId(row, "cue"))!} onFocusCell={() => focusCell({ row, col: "cue" })} />
+          {isStudio ? <RowGain row={row} tabbable={tabbable(row, "gain")} cellRef={refs.get(cellId(row, "gain"))!} onFocusCell={() => focusCell({ row, col: "gain" })} /> : null}
+          {PAD_INDICES.map((column) => {
+            const key = padKey(row, column);
+            const cell = pads[key];
+            const clip: LibraryClip | null = cell.clip ? byUid.get(cell.clip) ?? null : null;
+            const staged = view.staged !== null && view.staged.row === row && view.staged.column === column;
+            return (
+              <Pad
+                key={column}
+                row={row}
+                column={column}
+                cell={cell}
+                clip={clip}
+                wave={clip ? waves.get(clip.uid) : null}
+                naming={naming}
+                tabbable={tabbable(row, column)}
+                keyLabel={keyForPad(view.keys, { row, column }, view.focus)}
+                capturing={view.captures[key] === true}
+                armed={view.capturing}
+                staged={staged}
+                holding={deleting === key}
+                draggable={isStudio && cell.clip !== null && !isBusy(cell)}
+                cellRef={refs.get(cellId(row, column))!}
+                onPress={onPress}
+                onRelease={onRelease}
+                onFocusPad={onFocusPad}
+                onConfirm={onConfirm}
+                onCancel={onCancel}
+                onDrop={onDrop}
+                onDragStart={onDragStart}
+                onSettings={isStudio ? onSettingsPad : null}
+              />
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}

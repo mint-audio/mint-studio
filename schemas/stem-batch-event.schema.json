@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/stem-batch-event.schema.json",
+  "title": "Stem batch event",
+  "description": "Events of one batch. Each item also runs as a split job with job_id <batch_id>:<item_id> and its own stem-event stream. Exactly one terminal event (done, failed, cancelled) per batch.",
+  "type": "object",
+  "required": [
+    "type",
+    "batch_id"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "batch.started",
+        "batch.progress",
+        "batch.done",
+        "batch.failed",
+        "batch.cancelled"
+      ]
+    },
+    "batch_id": {
+      "$ref": "https://mint-studio.dev/schemas/stem-batch-request.schema.json#/$defs/id"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": {
+          "const": "batch.started"
+        },
+        "batch_id": true,
+        "model_id": {
+          "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "model_id",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "batch.progress"
+        },
+        "batch_id": true,
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "split": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "item_id": {
+          "$ref": "https://mint-studio.dev/schemas/stem-batch-request.schema.json#/$defs/id"
+        }
+      },
+      "required": [
+        "total",
+        "split",
+        "cached",
+        "failed",
+        "item_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "batch.done"
+        },
+        "batch_id": true,
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "split": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "split",
+        "cached",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "batch.failed"
+        },
+        "batch_id": true,
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "split": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error_code": {
+          "$ref": "https://mint-studio.dev/schemas/stem-error-code.schema.json",
+          "not": {
+            "const": "cancelled"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "total",
+        "split",
+        "cached",
+        "failed",
+        "error_code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "batch.cancelled"
+        },
+        "batch_id": true,
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "split": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "split",
+        "cached",
+        "failed"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

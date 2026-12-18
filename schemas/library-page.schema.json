@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-page.schema.json",
+  "title": "Library query page",
+  "description": "Output of tracks_query (docs/library.md, Queries).",
+  "type": "object",
+  "required": ["revision", "total", "tracks", "next"],
+  "additionalProperties": false,
+  "properties": {
+    "revision": { "type": "integer", "minimum": 0, "description": "Library revision the page was read at." },
+    "total": { "type": "integer", "minimum": 0, "description": "Matches of the whole query, not of this page." },
+    "tracks": { "type": "array", "maxItems": 500, "items": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json" } },
+    "next": { "anyOf": [{ "type": "null" }, { "type": "string", "minLength": 1 }] },
+    "facets": {
+      "type": "object",
+      "additionalProperties": false,
+      "propertyNames": { "$ref": "https://mint-studio.dev/schemas/library-query.schema.json#/$defs/facetField" },
+      "patternProperties": {
+        "^": {
+          "type": "array",
+          "maxItems": 200,
+          "description": "Most frequent first, at most 200. bpm buckets are whole BPM (floor); key values are Camelot strings (8A); empty values are null.",
+          "items": {
+            "type": "object",
+            "required": ["value", "count"],
+            "additionalProperties": false,
+            "properties": {
+              "value": { "anyOf": [{ "type": "null" }, { "type": "string" }, { "type": "number" }] },
+              "count": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

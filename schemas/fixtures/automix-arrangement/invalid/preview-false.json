@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "id": "mix-1",
+  "revision": 1,
+  "seed": 42,
+  "options": {
+    "vibe": "build",
+    "bold": "club",
+    "stay": "medium",
+    "size": 2,
+    "lead": false,
+    "max_decks": 2
+  },
+  "beats_per_bar": 4,
+  "tempo": [
+    {
+      "beat": 0,
+      "bpm": 120
+    },
+    {
+      "beat": 96,
+      "bpm": 124,
+      "ramp_beats": 32
+    }
+  ],
+  "total_beats": 224,
+  "songs": [
+    {
+      "id": "s1",
+      "track": {
+        "plugin_id": "local-files",
+        "track_id": "a"
+      },
+      "track_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "model_id": "htdemucs",
+      "at_beat": 0,
+      "start_beat": 0,
+      "beats": 128,
+      "counting": 1,
+      "shift_semitones": 0,
+      "locked": false,
+      "origin": "auto"
+    },
+    {
+      "id": "s2",
+      "track": {
+        "plugin_id": "local-files",
+        "track_id": "b"
+      },
+      "track_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "model_id": "htdemucs",
+      "at_beat": 96,
+      "start_beat": 16,
+      "beats": 128,
+      "counting": 1,
+      "shift_semitones": -1,
+      "locked": false,
+      "origin": "auto"
+    }
+  ],
+  "lanes": [
+    {
+      "id": "s1-voice",
+      "song": "s1",
+      "stem": "voice"
+    },
+    {
+      "id": "s1-drums",
+      "song": "s1",
+      "stem": "drums"
+    },
+    {
+      "id": "s2-drums",
+      "song": "s2",
+      "stem": "drums"
+    },
+    {
+      "id": "s2-rest",
+      "song": "s2",
+      "stem": "rest"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "lane": "s1-voice",
+      "at_beat": 0,
+      "beats": 112,
+      "gain": 1,
+      "rise": 0,
+      "fall": 16,
+      "muted": false,
+      "locked": false,
+      "origin": "auto"
+    },
+    {
+      "id": "p2",
+      "lane": "s1-drums",
+      "at_beat": 0,
+      "beats": 128,
+      "gain": 1,
+      "rise": 0,
+      "fall": 16,
+      "muted": false,
+      "locked": false,
+      "origin": "auto"
+    },
+    {
+      "id": "p3",
+      "lane": "s2-drums",
+      "at_beat": 96,
+      "beats": 128,
+      "gain": 1,
+      "rise": 16,
+      "fall": 0,
+      "muted": false,
+      "locked": false,
+      "origin": "auto"
+    },
+    {
+      "id": "p4",
+      "lane": "s2-rest",
+      "at_beat": 112,
+      "beats": 112,
+      "gain": 1,
+      "rise": 8,
+      "fall": 0,
+      "muted": false,
+      "locked": false,
+      "origin": "auto"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t1",
+      "kind": "swap",
+      "from_song": "s1",
+      "to_song": "s2",
+      "at_beat": 96,
+      "beats": 32,
+      "locked": false,
+      "origin": "auto"
+    }
+  ],
+  "scenes": [
+    {
+      "at_beat": 0,
+      "title": "Song A",
+      "song": "s1"
+    },
+    {
+      "at_beat": 96,
+      "title": "Song B",
+      "song": "s2"
+    }
+  ],
+  "excluded": [],
+  "diagnostics": [
+    {
+      "code": "stems_missing",
+      "severity": "warning",
+      "message": "Track c has no stems yet and was left out.",
+      "track": {
+        "plugin_id": "local-files",
+        "track_id": "c"
+      }
+    }
+  ],
+  "preview": false
+}

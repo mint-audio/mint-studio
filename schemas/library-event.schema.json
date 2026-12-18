@@ -1,0 +1,322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mint-studio.dev/schemas/library-event.schema.json",
+  "title": "Library event",
+  "description": "Events the library emits to the app shell and CLI (docs/library.md, Events).",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/changed"
+    },
+    {
+      "$ref": "#/$defs/job"
+    },
+    {
+      "$ref": "#/$defs/recovered"
+    }
+  ],
+  "$defs": {
+    "uids": {
+      "type": "array",
+      "items": {
+        "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+      }
+    },
+    "changed": {
+      "type": "object",
+      "required": [
+        "type",
+        "revision",
+        "external"
+      ],
+      "additionalProperties": false,
+      "description": "After every committed write. external: another process (app or CLI) wrote; no detail is given and consumers re-read what they show.",
+      "properties": {
+        "type": {
+          "const": "library.changed"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "external": {
+          "type": "boolean"
+        },
+        "tracks": {
+          "type": "object",
+          "required": [
+            "added",
+            "updated",
+            "removed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "added": {
+              "$ref": "#/$defs/uids"
+            },
+            "updated": {
+              "$ref": "#/$defs/uids"
+            },
+            "removed": {
+              "$ref": "#/$defs/uids"
+            }
+          }
+        },
+        "merged": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "from",
+              "into"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              "into": {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              }
+            }
+          }
+        },
+        "areas": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "crates",
+              "tags",
+              "cues",
+              "grids",
+              "edits",
+              "clips",
+              "pad_presets",
+              "sets",
+              "history"
+            ]
+          },
+          "description": "Other tables touched by the write."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "external": {
+                "const": true
+              }
+            },
+            "required": [
+              "external"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "tracks": false,
+              "merged": false,
+              "areas": false
+            }
+          }
+        }
+      ]
+    },
+    "job": {
+      "type": "object",
+      "required": [
+        "type",
+        "job",
+        "kind",
+        "state",
+        "done",
+        "total"
+      ],
+      "additionalProperties": false,
+      "description": "Progress of a long job, at most 4 per second per job plus every state change.",
+      "properties": {
+        "type": {
+          "const": "library.job"
+        },
+        "job": {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+        },
+        "kind": {
+          "enum": [
+            "scan",
+            "hash",
+            "rekordbox_import",
+            "rekordbox_export",
+            "club_export",
+            "clip_import"
+          ]
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "source": {
+          "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId",
+          "description": "scan only."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ],
+          "description": "null while unknown (a source still listing)."
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "seen": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "added": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "updated": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unchanged": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "relinked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "report": {
+          "type": "string",
+          "minLength": 1,
+          "description": "done: absolute path of the rekordbox-report or library-export-report JSON written for import/export jobs."
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "$ref": "https://mint-studio.dev/schemas/library-error-code.schema.json"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": true
+            }
+          },
+          "else": {
+            "not": {
+              "type": "object",
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "recovered": {
+      "type": "object",
+      "required": [
+        "type",
+        "corrupt_copy",
+        "restored_from"
+      ],
+      "additionalProperties": false,
+      "description": "Emitted once after open when the database failed its check and was replaced.",
+      "properties": {
+        "type": {
+          "const": "library.recovered"
+        },
+        "corrupt_copy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "File name the damaged database was moved to."
+        },
+        "restored_from": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "file",
+                "created_at"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          ],
+          "description": "null: no backup passed integrity_check; the library starts empty."
+        }
+      }
+    }
+  }
+}

@@ -11,6 +11,7 @@ pub mod fetch;
 mod infer;
 pub mod policy;
 pub mod provision;
+pub mod queue;
 pub mod registry;
 pub mod runtime;
 pub mod session;

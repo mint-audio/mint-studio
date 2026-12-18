@@ -293,6 +293,17 @@ pub enum EventKind {
     Failed { error_code: ErrorCode, message: String },
     #[serde(rename = "stems.cancelled")]
     Cancelled,
+    /// A batch job paused at a chunk boundary for a deck load.
+    #[serde(rename = "stems.suspended")]
+    Suspended { reason: SuspendReason, session_kept: bool },
+    #[serde(rename = "stems.resumed")]
+    Resumed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuspendReason {
+    DeckLoad,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -532,6 +543,8 @@ pub enum ProvisionErrorCode {
     InstallBusy,
     InstallIoFailed,
     Cancelled,
+    /// A dropped runtime pack folder whose `pack.json` hash the user did not confirm.
+    PackUnconfirmed,
 }
 
 impl fmt::Display for ProvisionErrorCode {
@@ -584,4 +597,152 @@ pub struct FirstRun {
     pub results: Vec<BenchResult>,
     /// Wall time of the whole first run.
     pub seconds: f64,
+}
+
+// ---- stem-setup-plan ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Ready,
+    NeedsConsent,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanStep {
+    pub asset: Asset,
+    pub state: StepState,
+    /// Bytes still to fetch; 0 for a runtime pack until its `pack.json` is fetched.
+    pub remaining_bytes: u64,
+    /// The licence to show: always for `needs_consent`, and for a `blocked` step whose licence still needs consent before a manual drop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<License>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_code: Option<ProvisionErrorCode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Expected {
+    pub provider: Provider,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected_rtf: Option<f64>,
+}
+
+/// What first-run setup recommends for this machine, computed without hashing or network.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetupPlan {
+    pub schema_version: u32,
+    pub os: String,
+    pub model_id: String,
+    pub reason: String,
+    pub expected: Expected,
+    pub steps: Vec<PlanStep>,
+    pub download_bytes: u64,
+    pub benchmark_needed: bool,
+}
+
+// ---- stem-consent ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LicenseConsent {
+    pub asset: Asset,
+    pub spdx: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// sha256 of the weights the consent was given for; other weights ask again.
+    pub sha256: String,
+    pub accepted_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocalPackConsent {
+    pub pack_id: String,
+    pub manifest_sha256: String,
+    pub accepted_at: String,
+}
+
+/// `<app_data>/consent.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConsentFile {
+    pub schema_version: u32,
+    pub licenses: Vec<LicenseConsent>,
+    pub local_packs: Vec<LocalPackConsent>,
+}
+
+impl Default for ConsentFile {
+    fn default() -> Self {
+        Self { schema_version: 1, licenses: Vec::new(), local_packs: Vec::new() }
+    }
+}
+
+// ---- stem-batch-request, stem-batch-event ----
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchItem {
+    pub item_id: String,
+    pub input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchRequest {
+    pub schema_version: u32,
+    pub batch_id: String,
+    pub model_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hop_percent: Option<u8>,
+    pub items: Vec<BatchItem>,
+}
+
+/// Items finished so far; `split + cached + failed` items are done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BatchCounts {
+    pub total: usize,
+    pub split: usize,
+    pub cached: usize,
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum BatchEventKind {
+    #[serde(rename = "batch.started")]
+    Started { model_id: String, total: usize },
+    #[serde(rename = "batch.progress")]
+    Progress {
+        item_id: String,
+        #[serde(flatten)]
+        counts: BatchCounts,
+    },
+    #[serde(rename = "batch.done")]
+    Done {
+        #[serde(flatten)]
+        counts: BatchCounts,
+    },
+    #[serde(rename = "batch.failed")]
+    Failed {
+        #[serde(flatten)]
+        counts: BatchCounts,
+        error_code: ErrorCode,
+        message: String,
+    },
+    #[serde(rename = "batch.cancelled")]
+    Cancelled {
+        #[serde(flatten)]
+        counts: BatchCounts,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchEvent {
+    pub batch_id: String,
+    #[serde(flatten)]
+    pub kind: BatchEventKind,
+}
+
+impl BatchEvent {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self.kind, BatchEventKind::Done { .. } | BatchEventKind::Failed { .. } | BatchEventKind::Cancelled { .. })
+    }
 }

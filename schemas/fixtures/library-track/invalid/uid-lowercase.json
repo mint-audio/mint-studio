@@ -1,0 +1,76 @@
+{
+  "uid": "01jf8z3k7q0000000000000001",
+  "identity": "content",
+  "content_hash": "3f1c0a9e5b7d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e",
+  "locations": [
+    {
+      "plugin_id": "org.mint.source.local-files",
+      "track_id": "music/Nova Field - Glass Harbour.flac",
+      "status": "ok",
+      "primary": true,
+      "change_token": "1765965600000000000-31457280",
+      "file": {
+        "path": "/home/dj/Music/Nova Field - Glass Harbour.flac",
+        "size_bytes": 31457280
+      },
+      "seen_at": "2026-12-17T10:00:00Z"
+    }
+  ],
+  "meta": {
+    "title": "Glass Harbour",
+    "artist": "Nova Field",
+    "bpm": 122,
+    "key": {
+      "tonic": 9,
+      "mode": "minor"
+    },
+    "album": "Tidal Lines",
+    "genre": "Deep House",
+    "year": 2024,
+    "label": "Fictional Records",
+    "duration_ms": 372000,
+    "extra": {
+      "remixer": "Example Remixer",
+      "track_number": 3
+    }
+  },
+  "overrides": [
+    "genre"
+  ],
+  "analysis": {
+    "bpm": 122,
+    "key": {
+      "tonic": 9,
+      "mode": "minor"
+    },
+    "energy": 0.62,
+    "loudness_lufs": -8.4,
+    "grid_trust": 0.94,
+    "beats_per_bar": 4,
+    "downbeat_index": 0,
+    "analyzed_at": "2026-12-17T10:00:00Z",
+    "analysis_version": 1
+  },
+  "user": {
+    "rating": 4,
+    "colour": "aqua",
+    "comment": "Warm-up opener",
+    "tags": [
+      "01JF8Z3K7Q0000000000000101",
+      "01JF8Z3K7Q0000000000000102"
+    ]
+  },
+  "stats": {
+    "play_count": 7,
+    "last_played_at": "2026-12-12T23:41:00Z"
+  },
+  "flags": {
+    "has_stems": true,
+    "has_cues": true,
+    "has_edits": false,
+    "grid_locked": false,
+    "missing": false
+  },
+  "added_at": "2026-11-01T09:00:00Z",
+  "updated_at": "2026-12-17T10:00:00Z"
+}

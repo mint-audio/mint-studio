@@ -1,0 +1,7318 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "commands": [
+    {
+      "id": "deck.load",
+      "label": "Load track",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "edit": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "deck",
+          "track"
+        ]
+      },
+      "calls": [
+        "app:load_track",
+        "engine:deck.load",
+        "engine:deck.edit.set"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.load_selected",
+      "label": "Load the selected track",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        }
+      },
+      "calls": [
+        "app:load_track",
+        "engine:deck.load"
+      ],
+      "shortcuts": [
+        {
+          "code": "Enter",
+          "key": "Enter"
+        },
+        {
+          "code": "ArrowLeft",
+          "key": "Shift ←",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 1
+          }
+        },
+        {
+          "code": "ArrowRight",
+          "key": "Shift →",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 2
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.eject",
+      "label": "Eject",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.eject"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.play",
+      "label": "Play",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.play"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.pause",
+      "label": "Pause",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.pause"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.play_pause",
+      "label": "Play / pause",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.play",
+        "engine:deck.pause"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyX",
+          "key": "X",
+          "params": {
+            "deck": 1
+          }
+        },
+        {
+          "code": "Comma",
+          "key": ",",
+          "params": {
+            "deck": 2
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.cue",
+      "label": "Cue (hold to preview)",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "action": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/action"
+          }
+        },
+        "required": [
+          "deck",
+          "action"
+        ]
+      },
+      "calls": [
+        "engine:deck.cue"
+      ],
+      "momentary": true,
+      "shortcuts": [
+        {
+          "code": "KeyZ",
+          "key": "Z",
+          "params": {
+            "deck": 1
+          }
+        },
+        {
+          "code": "KeyM",
+          "key": "M",
+          "params": {
+            "deck": 2
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.cue.set",
+      "label": "Set cue point here",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.cue",
+        "library:cues_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.seek",
+      "label": "Seek",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "to": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/position"
+          },
+          "quantize": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "to"
+        ]
+      },
+      "calls": [
+        "engine:deck.seek"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beat_jump",
+      "label": "Beat jump",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "beats": {
+            "type": "number",
+            "minimum": -64,
+            "maximum": 64,
+            "not": {
+              "const": 0
+            }
+          }
+        },
+        "required": [
+          "deck",
+          "beats"
+        ]
+      },
+      "calls": [
+        "engine:deck.seek"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyA",
+          "key": "A",
+          "params": {
+            "deck": 1,
+            "beats": -4
+          }
+        },
+        {
+          "code": "KeyS",
+          "key": "S",
+          "params": {
+            "deck": 1,
+            "beats": 4
+          }
+        },
+        {
+          "code": "KeyK",
+          "key": "K",
+          "params": {
+            "deck": 2,
+            "beats": -4
+          }
+        },
+        {
+          "code": "KeyL",
+          "key": "L",
+          "params": {
+            "deck": 2,
+            "beats": 4
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.tempo",
+      "label": "Set tempo",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 400
+          },
+          "ratio": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 2
+          },
+          "ramp": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/ramp"
+          }
+        },
+        "required": [
+          "deck"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "bpm"
+            ]
+          },
+          {
+            "required": [
+              "ratio"
+            ]
+          }
+        ]
+      },
+      "calls": [
+        "engine:deck.tempo"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.tempo.reset",
+      "label": "Reset tempo",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.tempo"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.pitch",
+      "label": "Key shift",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "semitones": {
+            "type": "integer",
+            "minimum": -12,
+            "maximum": 12
+          }
+        },
+        "required": [
+          "deck",
+          "semitones"
+        ]
+      },
+      "calls": [
+        "engine:deck.pitch"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.keylock",
+      "label": "Key lock",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.keylock"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.sync",
+      "label": "Sync",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "tempo",
+              "phase"
+            ]
+          },
+          "to": {
+            "oneOf": [
+              {
+                "const": "master"
+              },
+              {
+                "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+              }
+            ]
+          }
+        },
+        "required": [
+          "deck",
+          "mode"
+        ]
+      },
+      "calls": [
+        "engine:deck.sync"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.sync.toggle",
+      "label": "Sync on / off",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.sync"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyC",
+          "key": "C",
+          "params": {
+            "deck": 1
+          }
+        },
+        {
+          "code": "Period",
+          "key": ".",
+          "params": {
+            "deck": 2
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.quantize",
+      "label": "Quantize",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.quantize"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.slip",
+      "label": "Slip",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.slip"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.reverse",
+      "label": "Reverse",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.reverse"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.censor",
+      "label": "Censor",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.censor"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.trim",
+      "label": "Trim",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "gain_db": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/trimDb"
+          }
+        },
+        "required": [
+          "deck",
+          "gain_db"
+        ]
+      },
+      "calls": [
+        "engine:deck.trim"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.trim.auto",
+      "label": "Auto-gain from loudness",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "analysis:loudness::gain_db",
+        "engine:deck.trim"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.bend",
+      "label": "Pitch bend (nudge)",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "delta": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "deck",
+          "delta"
+        ]
+      },
+      "calls": [
+        "engine:deck.jog"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.set",
+      "label": "Set loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "beats": {
+            "type": "number",
+            "minimum": 0.0625,
+            "maximum": 64
+          },
+          "start": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/position"
+          }
+        },
+        "required": [
+          "deck",
+          "beats"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.set"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.toggle",
+      "label": "Loop on / off",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "beats": {
+            "type": "number",
+            "minimum": 0.0625,
+            "maximum": 64
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.set",
+        "engine:deck.loop.clear"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyV",
+          "key": "V",
+          "params": {
+            "deck": 1,
+            "beats": 4
+          }
+        },
+        {
+          "code": "Slash",
+          "key": "/",
+          "params": {
+            "deck": 2,
+            "beats": 4
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.halve",
+      "label": "Halve loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.resize"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.double",
+      "label": "Double loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.resize"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.move",
+      "label": "Move loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "beats": {
+            "type": "number",
+            "minimum": -64,
+            "maximum": 64
+          }
+        },
+        "required": [
+          "deck",
+          "beats"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.move"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.roll",
+      "label": "Loop roll (hold)",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "beats": {
+            "type": "number",
+            "minimum": 0.0625,
+            "maximum": 64
+          },
+          "action": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/action"
+          }
+        },
+        "required": [
+          "deck",
+          "beats",
+          "action"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.roll"
+      ],
+      "momentary": true,
+      "since": 1
+    },
+    {
+      "id": "deck.loop.clear",
+      "label": "Exit loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.clear"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.save",
+      "label": "Save loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "index": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/savedLoopIndex"
+          }
+        },
+        "required": [
+          "deck",
+          "index"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.saved.set",
+        "library:cues_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.loop.recall",
+      "label": "Recall saved loop",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "index": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/savedLoopIndex"
+          }
+        },
+        "required": [
+          "deck",
+          "index"
+        ]
+      },
+      "calls": [
+        "engine:deck.loop.recall"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.hotcue",
+      "label": "Hot cue (sets it when empty)",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "index": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/cueIndex"
+          },
+          "action": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/action"
+          }
+        },
+        "required": [
+          "deck",
+          "index",
+          "action"
+        ]
+      },
+      "calls": [
+        "engine:deck.hotcue.trigger",
+        "engine:deck.hotcue.set",
+        "library:cues_put"
+      ],
+      "momentary": true,
+      "shortcuts": [
+        {
+          "code": "Digit1",
+          "key": "1",
+          "params": {
+            "deck": 1,
+            "index": 1
+          }
+        },
+        {
+          "code": "Digit2",
+          "key": "2",
+          "params": {
+            "deck": 1,
+            "index": 2
+          }
+        },
+        {
+          "code": "Digit3",
+          "key": "3",
+          "params": {
+            "deck": 1,
+            "index": 3
+          }
+        },
+        {
+          "code": "Digit4",
+          "key": "4",
+          "params": {
+            "deck": 1,
+            "index": 4
+          }
+        },
+        {
+          "code": "Digit7",
+          "key": "7",
+          "params": {
+            "deck": 2,
+            "index": 1
+          }
+        },
+        {
+          "code": "Digit8",
+          "key": "8",
+          "params": {
+            "deck": 2,
+            "index": 2
+          }
+        },
+        {
+          "code": "Digit9",
+          "key": "9",
+          "params": {
+            "deck": 2,
+            "index": 3
+          }
+        },
+        {
+          "code": "Digit0",
+          "key": "0",
+          "params": {
+            "deck": 2,
+            "index": 4
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.hotcue.set",
+      "label": "Set hot cue",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "index": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/cueIndex"
+          },
+          "position": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/position"
+          }
+        },
+        "required": [
+          "deck",
+          "index"
+        ]
+      },
+      "calls": [
+        "engine:deck.hotcue.set",
+        "library:cues_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.hotcue.clear",
+      "label": "Clear hot cue",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "index": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/cueIndex"
+          }
+        },
+        "required": [
+          "deck",
+          "index"
+        ]
+      },
+      "calls": [
+        "engine:deck.hotcue.clear",
+        "library:cues_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.stem.gain",
+      "label": "Stem level",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "stem": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/stem"
+          },
+          "gain": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/gain"
+          }
+        },
+        "required": [
+          "deck",
+          "stem",
+          "gain"
+        ]
+      },
+      "calls": [
+        "engine:deck.stem.gain"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.stem.kill",
+      "label": "Stem mute",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "stem": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/stem"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "stem",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.stem.kill"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.stem.solo",
+      "label": "Stem solo",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "stem": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/stem"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "stem",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.stem.solo"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.eq",
+      "label": "EQ",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "band": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/band"
+          },
+          "gain": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/gain"
+          }
+        },
+        "required": [
+          "deck",
+          "band",
+          "gain"
+        ]
+      },
+      "calls": [
+        "engine:deck.eq"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.eq.kill",
+      "label": "EQ kill",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "band": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/band"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "band",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.eq.kill"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.filter",
+      "label": "Filter",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/bipolar"
+          }
+        },
+        "required": [
+          "deck",
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:deck.filter"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.shift",
+      "label": "Shift beat grid",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "ms": {
+            "type": "number",
+            "minimum": -1000,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "deck",
+          "ms"
+        ]
+      },
+      "calls": [
+        "engine:deck.beatgrid.shift"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.set_bpm",
+      "label": "Set grid tempo",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 400
+          }
+        },
+        "required": [
+          "deck",
+          "bpm"
+        ]
+      },
+      "calls": [
+        "engine:deck.beatgrid.set_bpm"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.set_downbeat",
+      "label": "Set downbeat here",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "position": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/position"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.beatgrid.set_downbeat"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.tap",
+      "label": "Tap beat grid",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.beatgrid.tap"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.scale",
+      "label": "Halve / double grid",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "factor": {
+            "enum": [
+              0.5,
+              2
+            ]
+          }
+        },
+        "required": [
+          "deck",
+          "factor"
+        ]
+      },
+      "calls": [
+        "engine:deck.beatgrid.scale"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.reset",
+      "label": "Reset beat grid",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:deck.beatgrid.reset"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.beatgrid.save",
+      "label": "Save beat grid to track",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "library:grid_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "deck.edit.apply",
+      "label": "Play edit",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "edit": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "deck",
+          "edit"
+        ]
+      },
+      "calls": [
+        "library:edits_list",
+        "engine:deck.edit.set"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.crossfader",
+      "label": "Crossfader",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/bipolar"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:mixer.crossfader"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.crossfader.nudge",
+      "label": "Move crossfader",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "type": "number",
+            "minimum": -2,
+            "maximum": 2
+          }
+        },
+        "required": [
+          "by"
+        ]
+      },
+      "calls": [
+        "engine:mixer.crossfader"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyQ",
+          "key": "Q",
+          "params": {
+            "by": -0.1
+          }
+        },
+        {
+          "code": "KeyE",
+          "key": "E",
+          "params": {
+            "by": 0.1
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.crossfader.center",
+      "label": "Crossfader to center",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:mixer.crossfader"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyW",
+          "key": "W"
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.crossfader.curve",
+      "label": "Crossfader curve",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "curve": {
+            "enum": [
+              "smooth",
+              "sharp",
+              "constant_power",
+              "cut"
+            ]
+          }
+        },
+        "required": [
+          "curve"
+        ]
+      },
+      "calls": [
+        "engine:mixer.crossfader.curve"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.deck.gain",
+      "label": "Channel gain",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "gain": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/gain"
+          }
+        },
+        "required": [
+          "deck",
+          "gain"
+        ]
+      },
+      "calls": [
+        "engine:mixer.deck.gain"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.deck.fader",
+      "label": "Channel fader",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unit"
+          }
+        },
+        "required": [
+          "deck",
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:mixer.deck.fader"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.deck.xfade",
+      "label": "Crossfader side",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "side": {
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ]
+          }
+        },
+        "required": [
+          "deck",
+          "side"
+        ]
+      },
+      "calls": [
+        "engine:mixer.deck.xfade"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.deck.cue",
+      "label": "Headphone cue",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:mixer.cue.route"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.cue.mix",
+      "label": "Cue / master mix",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unit"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:mixer.cue.mix"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.cue.gain",
+      "label": "Headphone level",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "gain": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/gain"
+          }
+        },
+        "required": [
+          "gain"
+        ]
+      },
+      "calls": [
+        "engine:mixer.cue.gain"
+      ],
+      "since": 1
+    },
+    {
+      "id": "mixer.master.gain",
+      "label": "Master level",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "gain": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/gain"
+          }
+        },
+        "required": [
+          "gain"
+        ]
+      },
+      "calls": [
+        "engine:mixer.master.gain"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clock.tempo",
+      "label": "Set master tempo",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 400
+          },
+          "beats_per_bar": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "ramp": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/ramp"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "bpm"
+            ]
+          },
+          {
+            "required": [
+              "beats_per_bar"
+            ],
+            "not": {
+              "required": [
+                "ramp"
+              ]
+            }
+          }
+        ]
+      },
+      "calls": [
+        "engine:clock.set_tempo"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clock.tap",
+      "label": "Tap tempo",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:clock.tap"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyT",
+          "key": "Shift T",
+          "mods": [
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "clock.nudge",
+      "label": "Nudge clock",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "beats": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1,
+            "not": {
+              "const": 0
+            }
+          }
+        },
+        "required": [
+          "beats"
+        ]
+      },
+      "calls": [
+        "engine:clock.nudge"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clock.source",
+      "label": "Clock source",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "enum": [
+              "deck",
+              "internal"
+            ]
+          },
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "calls": [
+        "engine:clock.source"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clock.master",
+      "label": "Make master deck",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "engine:clock.source"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.quantize",
+      "label": "Launch quantize",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:grid.quantize"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.stop_all",
+      "label": "Stop all clips",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "quantize": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize"
+          }
+        }
+      },
+      "calls": [
+        "engine:clip.stop"
+      ],
+      "shortcuts": [
+        {
+          "code": "Backspace",
+          "key": "Shift Backspace",
+          "mods": [
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.column.launch",
+      "label": "Launch column",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column"
+          },
+          "quantize": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize"
+          }
+        },
+        "required": [
+          "column"
+        ]
+      },
+      "calls": [
+        "engine:column.launch"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.row.stop",
+      "label": "Stop row",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "quantize": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize"
+          }
+        },
+        "required": [
+          "row"
+        ]
+      },
+      "calls": [
+        "engine:clip.stop"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.row.gain",
+      "label": "Row level",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "gain": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/gain"
+          }
+        },
+        "required": [
+          "row",
+          "gain"
+        ]
+      },
+      "calls": [
+        "engine:row.gain"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.row.mute",
+      "label": "Row mute",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "row",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:row.mute"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.row.filter",
+      "label": "Row filter",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/bipolar"
+          }
+        },
+        "required": [
+          "row",
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:row.filter"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.row.cue",
+      "label": "Row headphone cue",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "row",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:row.cue"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.preset.load",
+      "label": "Load pad preset",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "preset"
+        ]
+      },
+      "calls": [
+        "library:pads_list",
+        "library:clips_list",
+        "engine:clip.load",
+        "engine:grid.quantize"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.preset.save",
+      "label": "Save pads as preset",
+      "scope": "app",
+      "effect": "write",
+      "undoable": true,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "preset": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "calls": [
+        "library:pads_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "grid.clear",
+      "label": "Unload all pads",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:clip.unload"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.load",
+      "label": "Load clip to pad",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "column": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column"
+          },
+          "clip": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "mode": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/launchMode"
+          },
+          "quantize": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize"
+          }
+        },
+        "required": [
+          "row",
+          "column",
+          "clip"
+        ]
+      },
+      "calls": [
+        "library:clips_list",
+        "engine:clip.load"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.unload",
+      "label": "Clear pad",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "column": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column"
+          }
+        },
+        "required": [
+          "row",
+          "column"
+        ]
+      },
+      "calls": [
+        "engine:clip.unload"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.launch",
+      "label": "Launch pad",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "column": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column"
+          },
+          "action": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/action"
+          },
+          "quantize": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/quantize"
+          }
+        },
+        "required": [
+          "row",
+          "column",
+          "action"
+        ]
+      },
+      "calls": [
+        "engine:clip.launch"
+      ],
+      "momentary": true,
+      "since": 1
+    },
+    {
+      "id": "clip.mode",
+      "label": "Pad launch mode",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "column": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column"
+          },
+          "mode": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/launchMode"
+          }
+        },
+        "required": [
+          "row",
+          "column",
+          "mode"
+        ]
+      },
+      "calls": [
+        "engine:clip.load"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.capture",
+      "label": "Capture to pad",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "bars": {
+            "enum": [
+              1,
+              2,
+              4,
+              8,
+              16
+            ]
+          },
+          "stems": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/stem"
+            }
+          },
+          "row": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/row"
+          },
+          "column": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/column"
+          },
+          "launch": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "deck",
+          "bars",
+          "row",
+          "column"
+        ]
+      },
+      "calls": [
+        "engine:clip.capture",
+        "library:clips_add_captured"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.list",
+      "label": "List clips",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "library:clips_list"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.import",
+      "label": "Import clip",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 400
+          },
+          "beats": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 1024
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "calls": [
+        "library:clips_import"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.update",
+      "label": "Edit clip",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "colour": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/colour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gain_db": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/trimDb"
+          },
+          "bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 400
+          },
+          "beats": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 1024
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:clips_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "clip.delete",
+      "label": "Delete clip",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:clips_delete"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.catalog",
+      "label": "Effect catalog",
+      "scope": "engine",
+      "effect": "read",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:fx.catalog.query"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.deck.unit",
+      "label": "Choose deck effect",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/fxSlot"
+          },
+          "unit": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unitId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stems": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/stem"
+            }
+          }
+        },
+        "required": [
+          "deck",
+          "slot",
+          "unit"
+        ]
+      },
+      "calls": [
+        "engine:deck.fx.unit"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.deck.on",
+      "label": "Deck effect on / off",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/fxSlot"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deck",
+          "slot",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:deck.fx.on"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.deck.mix",
+      "label": "Deck effect amount",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/fxSlot"
+          },
+          "mix": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unit"
+          }
+        },
+        "required": [
+          "deck",
+          "slot",
+          "mix"
+        ]
+      },
+      "calls": [
+        "engine:deck.fx.mix"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.deck.param",
+      "label": "Deck effect parameter",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/fxSlot"
+          },
+          "param": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unit"
+          }
+        },
+        "required": [
+          "deck",
+          "slot",
+          "param",
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:deck.fx.param"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.deck.release",
+      "label": "Echo out",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/fxSlot"
+          }
+        },
+        "required": [
+          "deck",
+          "slot"
+        ]
+      },
+      "calls": [
+        "engine:deck.fx.release"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.master.unit",
+      "label": "Choose master effect",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/masterSlot"
+          },
+          "unit": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unitId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slot",
+          "unit"
+        ]
+      },
+      "calls": [
+        "engine:fx.master.unit"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.master.on",
+      "label": "Master effect on / off",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/masterSlot"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slot",
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:fx.master.on"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.master.mix",
+      "label": "Master effect amount",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/masterSlot"
+          },
+          "mix": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unit"
+          }
+        },
+        "required": [
+          "slot",
+          "mix"
+        ]
+      },
+      "calls": [
+        "engine:fx.master.mix"
+      ],
+      "since": 1
+    },
+    {
+      "id": "fx.master.param",
+      "label": "Master effect parameter",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/masterSlot"
+          },
+          "param": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          },
+          "value": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/unit"
+          }
+        },
+        "required": [
+          "slot",
+          "param",
+          "value"
+        ]
+      },
+      "calls": [
+        "engine:fx.master.param"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.search",
+      "label": "Search the library",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "$ref": "https://mint-studio.dev/schemas/library-query.schema.json"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "calls": [
+        "library:tracks_query"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.suggest",
+      "label": "Suggest next tracks",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "direction": {
+            "enum": [
+              "any",
+              "keep",
+              "up",
+              "down"
+            ]
+          },
+          "bold": {
+            "enum": [
+              "subtle",
+              "club",
+              "wild"
+            ]
+          },
+          "max_shift_semitones": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "require_stems": {
+            "type": "boolean"
+          }
+        }
+      },
+      "calls": [
+        "library:tracks_query",
+        "analysis:Cache::result",
+        "automix:suggest"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.scan",
+      "label": "Scan a source",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plugin_id": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId"
+          },
+          "full": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plugin_id"
+        ]
+      },
+      "calls": [
+        "library:scan_start"
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "library.import_rekordbox",
+      "label": "Import rekordbox XML",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          },
+          "on_conflict": {
+            "enum": [
+              "merge",
+              "prefer_xml",
+              "keep_library"
+            ]
+          },
+          "path_map": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+                },
+                "to": {
+                  "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+                }
+              }
+            }
+          },
+          "offset_ms": {
+            "type": "number",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "grids": {
+            "enum": [
+              "import",
+              "keep_analysis"
+            ]
+          },
+          "into_folder": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "calls": [
+        "library:rekordbox_import"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "library.export_rekordbox",
+      "label": "Export rekordbox XML",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          },
+          "scope": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/scope"
+          },
+          "tags_to_comment": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "scope"
+        ]
+      },
+      "calls": [
+        "library:rekordbox_export"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "write"
+        }
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "library.tags",
+      "label": "Tag catalog",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "library:tags_catalog"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.tag.category.create",
+      "label": "New tag category",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "calls": [
+        "library:tags_create_category"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.tag.create",
+      "label": "New tag",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "required": [
+          "category",
+          "name"
+        ]
+      },
+      "calls": [
+        "library:tags_create"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.tag.update",
+      "label": "Rename or move tag",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "category": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:tags_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.tag.delete",
+      "label": "Delete tag or category",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:tags_delete"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.history",
+      "label": "History sessions",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "before": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "limit"
+        ]
+      },
+      "calls": [
+        "library:history_sessions"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.history.show",
+      "label": "Show history session",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:history_get"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.history.end",
+      "label": "End history session",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "library:history_end_session"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.history.rename",
+      "label": "Rename history session",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ]
+      },
+      "calls": [
+        "library:history_rename"
+      ],
+      "since": 1
+    },
+    {
+      "id": "library.history.delete",
+      "label": "Delete history session",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:history_delete"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.list",
+      "label": "Crate tree",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "library:crates_tree"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.show",
+      "label": "Crate contents",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "crate",
+          "limit"
+        ]
+      },
+      "calls": [
+        "library:tracks_query"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.create",
+      "label": "New crate or folder",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "kind": {
+            "enum": [
+              "crate",
+              "folder"
+            ]
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "calls": [
+        "library:crates_create"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyN",
+          "key": "Ctrl N",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "kind": "crate",
+            "name": "New crate"
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.create_smart",
+      "label": "New smart crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "smart": {
+            "$ref": "https://mint-studio.dev/schemas/library-crates.schema.json#/$defs/smart"
+          }
+        },
+        "required": [
+          "name",
+          "smart"
+        ]
+      },
+      "calls": [
+        "library:crates_create"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.build",
+      "label": "Build crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tracks": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "query": {
+            "$ref": "https://mint-studio.dev/schemas/library-query.schema.json"
+          },
+          "chain": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/chain"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "tracks"
+            ]
+          },
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "chain"
+            ]
+          }
+        ]
+      },
+      "calls": [
+        "library:tracks_query",
+        "automix:suggest",
+        "library:crates_create",
+        "library:crates_add"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.rename",
+      "label": "Rename crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ]
+      },
+      "calls": [
+        "library:crates_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.move",
+      "label": "Move crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "uid",
+          "parent"
+        ]
+      },
+      "calls": [
+        "library:crates_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.rules",
+      "label": "Edit smart crate rules",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "smart": {
+            "$ref": "https://mint-studio.dev/schemas/library-crates.schema.json#/$defs/smart"
+          }
+        },
+        "required": [
+          "uid",
+          "smart"
+        ]
+      },
+      "calls": [
+        "library:crates_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.delete",
+      "label": "Delete crate or folder",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:crates_delete"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.add",
+      "label": "Add to crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "tracks": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "crate",
+          "tracks"
+        ]
+      },
+      "calls": [
+        "library:crates_add"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.remove",
+      "label": "Remove from crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "tracks": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          }
+        },
+        "required": [
+          "crate",
+          "tracks"
+        ]
+      },
+      "calls": [
+        "library:crates_remove"
+      ],
+      "since": 1
+    },
+    {
+      "id": "crate.reorder",
+      "label": "Reorder crate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "tracks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100000,
+            "items": {
+              "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+            }
+          }
+        },
+        "required": [
+          "crate",
+          "tracks"
+        ]
+      },
+      "calls": [
+        "library:crates_reorder"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.show",
+      "label": "Track details",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uids": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          }
+        },
+        "required": [
+          "uids"
+        ]
+      },
+      "calls": [
+        "library:tracks_get"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.rate",
+      "label": "Rate",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uids": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "rating": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/rating"
+          }
+        },
+        "required": [
+          "uids",
+          "rating"
+        ]
+      },
+      "calls": [
+        "library:tracks_update"
+      ],
+      "shortcuts": [
+        {
+          "code": "Digit0",
+          "key": "Ctrl 0",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "uids": {
+              "$from": "selection.tracks"
+            },
+            "rating": 0
+          }
+        },
+        {
+          "code": "Digit1",
+          "key": "Ctrl 1",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "uids": {
+              "$from": "selection.tracks"
+            },
+            "rating": 1
+          }
+        },
+        {
+          "code": "Digit2",
+          "key": "Ctrl 2",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "uids": {
+              "$from": "selection.tracks"
+            },
+            "rating": 2
+          }
+        },
+        {
+          "code": "Digit3",
+          "key": "Ctrl 3",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "uids": {
+              "$from": "selection.tracks"
+            },
+            "rating": 3
+          }
+        },
+        {
+          "code": "Digit4",
+          "key": "Ctrl 4",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "uids": {
+              "$from": "selection.tracks"
+            },
+            "rating": 4
+          }
+        },
+        {
+          "code": "Digit5",
+          "key": "Ctrl 5",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "uids": {
+              "$from": "selection.tracks"
+            },
+            "rating": 5
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.colour",
+      "label": "Colour",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uids": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "colour": {
+            "oneOf": [
+              {
+                "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/colour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "uids",
+          "colour"
+        ]
+      },
+      "calls": [
+        "library:tracks_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.comment",
+      "label": "Comment",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "uid",
+          "comment"
+        ]
+      },
+      "calls": [
+        "library:tracks_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.tag",
+      "label": "Tag",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uids": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "add": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uid_list"
+          },
+          "remove": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uid_list"
+          }
+        },
+        "required": [
+          "uids"
+        ]
+      },
+      "calls": [
+        "library:tracks_tag"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.override",
+      "label": "Edit metadata",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "overrides": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "title",
+                "artist",
+                "album",
+                "genre",
+                "label",
+                "year",
+                "comment_source",
+                "key"
+              ]
+            }
+          }
+        },
+        "required": [
+          "uid",
+          "overrides"
+        ]
+      },
+      "calls": [
+        "library:tracks_update"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.relocate",
+      "label": "Relocate file",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          }
+        },
+        "required": [
+          "uid",
+          "path"
+        ]
+      },
+      "calls": [
+        "library:tracks_relocate"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.remove",
+      "label": "Remove from library",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uids": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          }
+        },
+        "required": [
+          "uids"
+        ]
+      },
+      "calls": [
+        "library:tracks_remove"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.cues",
+      "label": "Saved cues and loops",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "library:cues_get"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.cues.put",
+      "label": "Replace saved cues",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cues": {
+            "$ref": "https://mint-studio.dev/schemas/library-cues.schema.json"
+          }
+        },
+        "required": [
+          "cues"
+        ]
+      },
+      "calls": [
+        "library:cues_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.grid",
+      "label": "Beat grid",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "library:grid_get"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.grid.put",
+      "label": "Replace beat grid",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "grid": {
+            "$ref": "https://mint-studio.dev/schemas/library-grid.schema.json"
+          }
+        },
+        "required": [
+          "grid"
+        ]
+      },
+      "calls": [
+        "library:grid_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.grid.lock",
+      "label": "Lock beat grid",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "locked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "track",
+          "locked"
+        ]
+      },
+      "calls": [
+        "library:grid_lock"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.grid.clear",
+      "label": "Back to analysed grid",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "library:grid_clear"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.edits",
+      "label": "Edit lists",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "library:edits_list"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.edit.put",
+      "label": "Save edit list",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "$ref": "https://mint-studio.dev/schemas/library-edit-list.schema.json"
+          }
+        },
+        "required": [
+          "edit"
+        ]
+      },
+      "calls": [
+        "library:edits_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "track.edit.delete",
+      "label": "Delete edit list",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:edits_delete"
+      ],
+      "since": 1
+    },
+    {
+      "id": "analysis.run",
+      "label": "Analyse",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tracks": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "all": {
+            "const": true
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "jobs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "tracks"
+            ]
+          },
+          {
+            "required": [
+              "crate"
+            ]
+          },
+          {
+            "required": [
+              "all"
+            ]
+          }
+        ]
+      },
+      "calls": [
+        "library:tracks_get",
+        "analysis:Queue::submit",
+        "library:tracks_set_analysis"
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "analysis.show",
+      "label": "Analysis result",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "effective": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "analysis:Cache::result",
+        "analysis:effective"
+      ],
+      "since": 1
+    },
+    {
+      "id": "stems.status",
+      "label": "Stem setup status",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "stems:Provisioner::status"
+      ],
+      "since": 1
+    },
+    {
+      "id": "stems.setup.plan",
+      "label": "Plan stem setup",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+          },
+          "analysis": {
+            "type": "boolean"
+          }
+        }
+      },
+      "calls": [
+        "stems:Provisioner::plan"
+      ],
+      "since": 1
+    },
+    {
+      "id": "stems.setup.consent",
+      "label": "Accept model licence",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+          },
+          "spdx": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "asset",
+          "spdx"
+        ]
+      },
+      "calls": [
+        "stems:Provisioner::record_consent"
+      ],
+      "since": 1
+    },
+    {
+      "id": "stems.setup.install",
+      "label": "Install models and runtime",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+          },
+          "analysis": {
+            "type": "boolean"
+          }
+        }
+      },
+      "calls": [
+        "stems:Provisioner::plan",
+        "stems:Provisioner::install"
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "stems.setup.import",
+      "label": "Install from a file",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "$ref": "https://mint-studio.dev/schemas/stem-provision-status.schema.json#/$defs/asset"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          }
+        },
+        "required": [
+          "asset",
+          "path"
+        ]
+      },
+      "calls": [
+        "stems:Provisioner::import_file",
+        "stems:Provisioner::import_pack"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "stems.benchmark",
+      "label": "Benchmark accelerators",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+          }
+        }
+      },
+      "calls": [
+        "stems:first_run"
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "stems.split",
+      "label": "Prepare stems",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tracks": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "model_id": {
+            "$ref": "https://mint-studio.dev/schemas/stem-model.schema.json#/$defs/modelId"
+          },
+          "analyze": {
+            "type": "boolean"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "tracks"
+            ]
+          },
+          {
+            "required": [
+              "crate"
+            ]
+          }
+        ]
+      },
+      "calls": [
+        "stems:Queue::submit_batch",
+        "analysis:Queue::submit"
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "set.list",
+      "label": "Sets",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "library:sets_list"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.show",
+      "label": "Show set",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:sets_get"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.plan",
+      "label": "Plan a set",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "crate": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "tracks": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/uids"
+          },
+          "options": {
+            "$ref": "https://mint-studio.dev/schemas/automix-arrangement.schema.json#/$defs/options"
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "crate"
+            ]
+          },
+          {
+            "required": [
+              "tracks"
+            ]
+          }
+        ]
+      },
+      "calls": [
+        "library:tracks_get",
+        "analysis:Cache::result",
+        "automix:plan",
+        "library:sets_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.put",
+      "label": "Save set",
+      "scope": "library",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "set": {
+            "$ref": "https://mint-studio.dev/schemas/library-set.schema.json"
+          }
+        },
+        "required": [
+          "set"
+        ]
+      },
+      "calls": [
+        "automix:validate",
+        "library:sets_put"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.delete",
+      "label": "Delete set",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "library:sets_delete"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.preview",
+      "label": "Preview transition",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "to": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "lead_bars": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "tail_bars": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "calls": [
+        "automix:plan",
+        "automix:compile",
+        "engine:deck.load"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.play",
+      "label": "Play set",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "from_song": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "calls": [
+        "automix:compile",
+        "engine:deck.load",
+        "engine:schedule.cancel"
+      ],
+      "since": 1
+    },
+    {
+      "id": "set.stop",
+      "label": "Stop set playback",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:schedule.cancel"
+      ],
+      "since": 1
+    },
+    {
+      "id": "export.club",
+      "label": "Export for club",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          },
+          "scope": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/scope"
+          },
+          "profile": {
+            "enum": [
+              "cdj-safe",
+              "any"
+            ]
+          },
+          "render_edits": {
+            "type": "boolean"
+          },
+          "skip_unsupported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "scope"
+        ]
+      },
+      "calls": [
+        "library:club_export"
+      ],
+      "paths": [
+        {
+          "param": "target",
+          "access": "write"
+        }
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "export.track",
+      "label": "Render track or edit",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "edit": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          },
+          "sample_rate": {
+            "enum": [
+              44100,
+              48000,
+              96000
+            ]
+          },
+          "bit_depth": {
+            "enum": [
+              16,
+              24
+            ]
+          }
+        },
+        "required": [
+          "track",
+          "path"
+        ]
+      },
+      "calls": [
+        "control:offline_render",
+        "engine:export.start"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "write"
+        }
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "export.set",
+      "label": "Render set",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": true,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          },
+          "sample_rate": {
+            "enum": [
+              44100,
+              48000,
+              96000
+            ]
+          },
+          "bit_depth": {
+            "enum": [
+              16,
+              24
+            ]
+          }
+        },
+        "required": [
+          "uid",
+          "path"
+        ]
+      },
+      "calls": [
+        "automix:compile",
+        "control:offline_render",
+        "engine:export.start"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "write"
+        }
+      ],
+      "job": true,
+      "since": 1
+    },
+    {
+      "id": "export.record",
+      "label": "Record the mix",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          }
+        },
+        "required": [
+          "on"
+        ]
+      },
+      "calls": [
+        "engine:record.start",
+        "engine:record.stop"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "write"
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "export.record.toggle",
+      "label": "Start or stop recording",
+      "scope": "engine",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:record.start",
+        "engine:record.stop"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyR",
+          "key": "Ctrl Shift R",
+          "mods": [
+            "primary",
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.workspace",
+      "label": "Switch workspace",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "enum": [
+              "studio",
+              "booth"
+            ]
+          }
+        },
+        "required": [
+          "workspace"
+        ]
+      },
+      "calls": [
+        "app:workspace"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.workspace.toggle",
+      "label": "Switch Studio or Booth",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:workspace"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyB",
+          "key": "Ctrl B",
+          "mods": [
+            "primary"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.search",
+      "label": "Search the browser",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:focus_search"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyF",
+          "key": "Ctrl F",
+          "mods": [
+            "primary"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.browse.up",
+      "label": "Library selection up",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:browse"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.browse.down",
+      "label": "Library selection down",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:browse"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.browse.scroll",
+      "label": "Move library selection",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "minimum": -100,
+            "maximum": 100,
+            "not": {
+              "const": 0
+            }
+          }
+        },
+        "required": [
+          "rows"
+        ]
+      },
+      "calls": [
+        "app:browse"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.browse.enter",
+      "label": "Open selected folder or crate",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:browse"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.browse.back",
+      "label": "Up one level",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:browse"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.help",
+      "label": "Shortcuts and commands",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:help_sheet"
+      ],
+      "shortcuts": [
+        {
+          "code": "Slash",
+          "key": "?",
+          "mods": [
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.palette",
+      "label": "Command palette",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:palette"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyK",
+          "key": "Ctrl K",
+          "mods": [
+            "primary"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.panel.next",
+      "label": "Next panel",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:panel_focus"
+      ],
+      "shortcuts": [
+        {
+          "code": "F6",
+          "key": "F6"
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.panel.previous",
+      "label": "Previous panel",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:panel_focus"
+      ],
+      "shortcuts": [
+        {
+          "code": "F6",
+          "key": "Shift F6",
+          "mods": [
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.panel.open",
+      "label": "Open panel",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "panel": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+          }
+        },
+        "required": [
+          "panel"
+        ]
+      },
+      "calls": [
+        "app:panel_open"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.panel.close",
+      "label": "Close the focused panel",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:panel_close"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyW",
+          "key": "Ctrl Shift W",
+          "mods": [
+            "primary",
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.decks",
+      "label": "Deck layout",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "enum": [
+              2,
+              4
+            ]
+          }
+        },
+        "required": [
+          "count"
+        ]
+      },
+      "calls": [
+        "app:deck_layout"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.booth.lock",
+      "label": "Lock Booth layout",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "locked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "calls": [
+        "app:booth_lock"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.dim",
+      "label": "Dimmer",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "enum": [
+              100,
+              70,
+              45
+            ]
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "calls": [
+        "app:dim"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.deck.focus",
+      "label": "Focus deck",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "calls": [
+        "app:deck_focus"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.waveform.zoom",
+      "label": "Waveform zoom",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deck": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck"
+          },
+          "beats": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 256
+          }
+        },
+        "required": [
+          "beats"
+        ]
+      },
+      "calls": [
+        "app:waveform_zoom"
+      ],
+      "shortcuts": [
+        {
+          "code": "Equal",
+          "key": "Ctrl +",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "beats": 8
+          }
+        },
+        {
+          "code": "Minus",
+          "key": "Ctrl −",
+          "mods": [
+            "primary"
+          ],
+          "params": {
+            "beats": 32
+          }
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.editor",
+      "label": "Open track editor",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          },
+          "edit": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "app:editor_open"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.library.reveal",
+      "label": "Show in library",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "track": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid"
+          }
+        },
+        "required": [
+          "track"
+        ]
+      },
+      "calls": [
+        "app:library_reveal"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.settings",
+      "label": "Settings",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:settings"
+      ],
+      "shortcuts": [
+        {
+          "code": "Comma",
+          "key": "Ctrl ,",
+          "mods": [
+            "primary"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.theme",
+      "label": "Theme",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "theme": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+          }
+        },
+        "required": [
+          "theme"
+        ]
+      },
+      "calls": [
+        "app:theme"
+      ],
+      "since": 1
+    },
+    {
+      "id": "view.fullscreen",
+      "label": "Full screen",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:fullscreen"
+      ],
+      "shortcuts": [
+        {
+          "code": "F11",
+          "key": "F11"
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.commands",
+      "label": "List commands",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "namespace": {
+            "enum": [
+              "deck",
+              "mixer",
+              "clock",
+              "grid",
+              "clip",
+              "fx",
+              "library",
+              "crate",
+              "track",
+              "analysis",
+              "stems",
+              "set",
+              "export",
+              "view",
+              "app"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "calls": [
+        "control:registry"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.describe",
+      "label": "Describe a command",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/command_id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "calls": [
+        "control:registry"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.inspect",
+      "label": "Inspect state",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "library",
+                "workspace",
+                "decks",
+                "clock",
+                "mixer",
+                "grid",
+                "jobs"
+              ]
+            }
+          }
+        }
+      },
+      "calls": [
+        "control:inspect"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.version",
+      "label": "Versions",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "control:version"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.jobs",
+      "label": "Running jobs",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "control:jobs"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.job.cancel",
+      "label": "Cancel job",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/jobId"
+          }
+        },
+        "required": [
+          "job"
+        ]
+      },
+      "calls": [
+        "library:job_cancel",
+        "analysis:Queue::cancel",
+        "stems:Queue::cancel",
+        "engine:export.cancel"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.script",
+      "label": "Run a script",
+      "scope": "app",
+      "effect": "write",
+      "undoable": true,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "requests": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "$ref": "https://mint-studio.dev/schemas/control-request.schema.json"
+            }
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      },
+      "calls": [
+        "control:script"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.undo",
+      "label": "Undo",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "control:undo"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyZ",
+          "key": "Ctrl Z",
+          "mods": [
+            "primary"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.redo",
+      "label": "Redo",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "control:redo"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyZ",
+          "key": "Ctrl Shift Z",
+          "mods": [
+            "primary",
+            "shift"
+          ]
+        }
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.output.devices",
+      "label": "Audio devices",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:capabilities.query"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.output.configure",
+      "label": "Audio output",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "mode": {
+            "enum": [
+              "exclusive",
+              "shared",
+              "asio"
+            ]
+          },
+          "buffer_frames": {
+            "type": "integer",
+            "minimum": 32,
+            "maximum": 4096
+          },
+          "sample_rate": {
+            "type": "integer",
+            "minimum": 8000,
+            "maximum": 384000
+          },
+          "master": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "cue": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "calls": [
+        "engine:output.configure"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.output.calibrate",
+      "label": "Measure latency",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "engine:output.calibrate"
+      ],
+      "since": 1
+    },
+    {
+      "id": "app.quit",
+      "label": "Quit",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": true,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "app:quit"
+      ],
+      "shortcuts": [
+        {
+          "code": "KeyQ",
+          "key": "Ctrl Q",
+          "mods": [
+            "primary"
+          ]
+        }
+      ],
+      "since": 1
+    }
+  ]
+}

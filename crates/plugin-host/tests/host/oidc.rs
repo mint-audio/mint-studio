@@ -166,3 +166,29 @@ async fn host_bearer_audio_is_downloaded_and_survives_an_expired_access_token() 
     let error = registry.resolve_audio(ID, &track(3), None).await.unwrap_err();
     assert!(matches!(&error, mint_studio_plugin_host::rpc::CallError::Plugin(e) if e.code == mint_studio_plugin_host::rpc::ErrorCode::Unauthenticated), "{error}");
 }
+
+#[tokio::test]
+async fn artwork_on_the_sign_in_server_is_fetched_with_the_access_token() {
+    let mock = start_mock().await;
+    let (registry, _keychain, _scratch) = installed(&mock).await;
+    let mut events = registry.subscribe();
+    registry.enable(ID).await.unwrap();
+    wait_for_state(&mut events, ID, |s, _| s == PluginState::Ready).await;
+    // The mock's API answers JSON, not an image: a signed-in fetch gets as far as the image check, an anonymous one does not.
+    let artwork = |n: u32| -> mint_studio_plugin_host::source::Track {
+        serde_json::from_value(json!({ "id": format!("t{n}"), "title": "Tone", "artist": "Fictional Artist", "artwork": format!("{}/api/v1/me?n={n}", mock.url) })).unwrap()
+    };
+    let code = |error: mint_studio_plugin_host::rpc::CallError| match error {
+        mint_studio_plugin_host::rpc::CallError::Plugin(e) => (e.code, e.message),
+        other => panic!("{other}"),
+    };
+
+    let (anonymous, _) = code(registry.artwork(ID, &artwork(1)).await.unwrap_err());
+    assert_eq!(anonymous, mint_studio_plugin_host::rpc::ErrorCode::Unauthenticated, "signed out, the fetch is anonymous");
+    registry.sign_in(ID, LoginOptions::default(), |url| {
+        tokio::spawn(browser(url));
+    }).await.unwrap();
+    let (signed_in, message) = code(registry.artwork(ID, &artwork(2)).await.unwrap_err());
+    assert_eq!(signed_in, mint_studio_plugin_host::rpc::ErrorCode::Unavailable);
+    assert!(message.contains("not a JPEG"), "the server accepted the access token: {message}");
+}

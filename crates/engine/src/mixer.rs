@@ -2,10 +2,13 @@
 //!
 //! Nothing here allocates, locks or waits (except in offline mode, which waits for the render workers instead of
 //! counting starvation). Everything it needs is preallocated; what it replaces is handed back through `garbage`.
+use crate::clock::{Clock, ClockShared, Follow, Key};
 use crate::dsp::{DjFilter, Eq};
 use crate::fx::{Effect, FxContext};
-use crate::protocol::{CrossfaderCurve, Side};
-use crate::render::DeckRing;
+use crate::pads::{Grid, Outlets, PadClip, Report, Take, ROWS};
+use crate::protocol::{CrossfaderCurve, Quantize, RampCurve, Side};
+use crate::render::{DeckRing, BLOCK};
+use mint_studio_mix::track::BeatMap;
 use rtrb::{Consumer, Producer, PushError};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
@@ -13,6 +16,10 @@ use std::time::{Duration, Instant};
 
 pub const DECKS: usize = 4;
 pub const FX_SLOTS: usize = 4;
+/// The master bus's effect slots.
+pub const MASTER_SLOTS: usize = 2;
+/// The effect racks: one per deck, then the master bus.
+pub const RACKS: usize = DECKS + 1;
 /// Commands that may wait for their frame (docs/engine-protocol.md).
 pub const SCHEDULER_SLOTS: usize = 256;
 pub const QUEUE_SLOTS: usize = 1024;
@@ -27,6 +34,10 @@ const CHUNK: usize = 4096;
 const ALL_STEMS: u8 = 0b1111;
 /// The longest an offline render waits for a worker.
 const OFFLINE_PATIENCE: Duration = Duration::from_secs(10);
+/// A released slot's tail has ended once it stays under −90 dBFS this long; longer than any built-in unit's delay, so a
+/// slow echo's gap between repeats is not taken for its end.
+const RELEASE_HOLD_SECONDS: f32 = 4.0;
+const RELEASE_FLOOR: f32 = 3.162_277_7e-5;
 
 /// One loaded deck as the callback sees it.
 pub struct Deck {
@@ -40,11 +51,25 @@ pub struct Deck {
     last: [f32; 2],
     tail: [f32; 2],
     tail_left: u32,
+    /// The beat grid in source frames (none on a gridless deck), its downbeat index and its bar, for the master clock.
+    grid: Option<Arc<BeatMap>>,
+    downbeat: f64,
+    beats_per_bar: u8,
+    /// The engine frame the deck last started playing at, which picks the master deck.
+    started: u64,
+    /// The slot `deck.fx.release` let ring out: while it does the pause fade acts on the slots' input and the
+    /// channel keeps sounding. `quiet` counts the frames its tail has stayed under −90 dBFS.
+    release: Option<usize>,
+    quiet: u32,
+    /// The beat the deck's slots run on, anchored to the grid every chunk while the deck plays forwards, and the
+    /// tempo ratio of the block last played.
+    fx_beat: f64,
+    fx_ratio: f32,
 }
 
 impl Deck {
-    pub fn new(ring: DeckRing, beat_frames: f32) -> Self {
-        Self { ring, playing: false, fade: 0.0, priming: true, beat_frames, last: [0.0; 2], tail: [0.0; 2], tail_left: 0 }
+    pub fn new(ring: DeckRing, beat_frames: f32, grid: Option<Arc<BeatMap>>, downbeat: f64, beats_per_bar: u8) -> Self {
+        Self { ring, playing: false, fade: 0.0, priming: true, beat_frames, last: [0.0; 2], tail: [0.0; 2], tail_left: 0, grid, downbeat, beats_per_bar, started: 0, release: None, quiet: 0, fx_beat: 0.0, fx_ratio: 1.0 }
     }
 }
 
@@ -53,6 +78,9 @@ pub enum Garbage {
     Deck(Box<Deck>),
     Unit(Box<dyn Effect>),
     Sink(Producer<f32>),
+    Grid(Arc<BeatMap>),
+    Pad(Box<PadClip>),
+    Take(Arc<Take>),
 }
 
 impl Garbage {
@@ -62,6 +90,9 @@ impl Garbage {
             Garbage::Deck(deck) => drop(deck),
             Garbage::Unit(unit) => drop(unit),
             Garbage::Sink(sink) => drop(sink),
+            Garbage::Grid(grid) => drop(grid),
+            Garbage::Pad(pad) => drop(pad),
+            Garbage::Take(take) => drop(take),
         }
     }
 }
@@ -70,7 +101,61 @@ struct Slot {
     unit: Option<Box<dyn Effect>>,
     on: bool,
     mix: f32,
+    /// The wet share heard: it follows `mix` while the slot is on and 0 while it is off, so switching does not click.
+    level: f32,
     stems: u8,
+}
+
+impl Slot {
+    fn new() -> Self {
+        Self { unit: None, on: false, mix: 0.0, level: 0.0, stems: ALL_STEMS }
+    }
+
+    /// Whether the slot touches the sound: on, or still fading out. Every other slot is skipped, which makes bypass
+    /// bit-transparent.
+    fn live(&self) -> bool {
+        self.unit.is_some() && (self.on || self.level > 0.0)
+    }
+
+    /// Runs the unit on `input` and blends what it changes into `strip`.
+    fn run(&mut self, input: [f32; 2], strip: &mut [f32; 2], context: &FxContext) {
+        let target = if self.on { self.mix } else { 0.0 };
+        self.level += (target - self.level) * SMOOTHING;
+        if (target - self.level).abs() < 1e-6 {
+            self.level = target;
+        }
+        let Some(unit) = self.unit.as_mut() else { return };
+        let wet = unit.process(input, context);
+        strip[0] += self.level * (wet[0] - input[0]);
+        strip[1] += self.level * (wet[1] - input[1]);
+    }
+
+    fn switch(&mut self, on: bool) {
+        // A slot that was fully off starts from a clean tail; one still fading out carries on from where it is.
+        if on && !self.live() {
+            if let Some(unit) = self.unit.as_mut() {
+                unit.reset();
+            }
+        }
+        self.on = on;
+    }
+}
+
+/// Where an effect slot is: on a deck's channel or on the master bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rack {
+    Deck(usize),
+    Master,
+}
+
+impl Rack {
+    /// The rack's place among `RACKS`.
+    pub fn index(self) -> usize {
+        match self {
+            Rack::Deck(deck) => deck,
+            Rack::Master => DECKS,
+        }
+    }
 }
 
 pub enum Op {
@@ -83,6 +168,10 @@ pub enum Op {
     StemKill { deck: usize, stem: usize, on: bool },
     StemSolo { deck: usize, stem: usize, on: bool },
     DeckGain { deck: usize, gain: f32 },
+    /// The trim as a linear gain, applied at the gain stage with `DeckGain`.
+    Trim { deck: usize, gain: f32 },
+    /// Output frames in one beat at tempo 1, after a beat grid edit.
+    BeatFrames { deck: usize, frames: f32 },
     DeckFader { deck: usize, value: f32 },
     Xfade { deck: usize, side: Side },
     Crossfader(f32),
@@ -91,10 +180,12 @@ pub enum Op {
     EqGain { deck: usize, band: usize, gain: f32 },
     EqKill { deck: usize, band: usize, on: bool },
     Filter { deck: usize, value: f32 },
-    FxUnit { deck: usize, slot: usize, unit: Option<Box<dyn Effect>>, stems: u8 },
-    FxOn { deck: usize, slot: usize, on: bool },
-    FxMix { deck: usize, slot: usize, mix: f32 },
-    FxParam { deck: usize, slot: usize, param: usize, value: f32 },
+    FxUnit { rack: Rack, slot: usize, unit: Option<Box<dyn Effect>>, stems: u8 },
+    FxOn { rack: Rack, slot: usize, on: bool },
+    FxMix { rack: Rack, slot: usize, mix: f32 },
+    FxParam { rack: Rack, slot: usize, param: usize, value: f32 },
+    /// `deck.fx.release`: the deck pauses and the slot rings out.
+    Release { deck: usize, slot: usize },
     Pfl { deck: usize, on: bool },
     CueMix(f32),
     CueGain(f32),
@@ -104,12 +195,30 @@ pub enum Op {
     Record(Option<Producer<f32>>),
     /// Withdraws the scheduled op with this token if it is still waiting.
     Cancel { token: u64 },
+    /// A deck's beat grid changed (or went away), for the master clock.
+    DeckGrid { deck: usize, grid: Option<Arc<BeatMap>>, downbeat: f64, beats_per_bar: u8 },
+    ClockTempo { bpm: Option<f64>, beats_per_bar: Option<u8>, ramp: Option<(u64, RampCurve)> },
+    /// `clock.tap`: the tempo, with a beat on engine frame `at`.
+    ClockTap { bpm: f64, at: u64 },
+    ClockNudge(f64),
+    ClockSource { internal: bool, pinned: Option<usize> },
+    PadLoad { row: usize, column: usize, clip: Box<PadClip> },
+    PadUnload { row: usize, column: usize },
+    PadCopy { row: usize, column: usize, generation: u64, take: Arc<Take> },
+    Launch { row: usize, column: usize, quantize: Quantize, release: bool },
+    ColumnLaunch { column: usize, quantize: Quantize },
+    /// `clip.stop` of the rows whose bit is set.
+    Stop { rows: u8, quantize: Quantize },
+    RowGain { row: usize, gain: f32 },
+    RowMute { row: usize, on: bool },
+    RowFilter { row: usize, value: f32 },
+    RowCue { row: usize, on: bool },
 }
 
 pub struct Msg {
     /// Names the command in `Applied`.
     pub token: u64,
-    pub at: Option<u64>,
+    pub at: Option<Key>,
     pub op: Op,
 }
 
@@ -120,6 +229,7 @@ pub enum Outcome {
     SchedulerFull,
     DeckNotReady,
     Cancelled,
+    PadEmpty,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,6 +257,9 @@ pub struct Telemetry {
     /// Frames the recorder or the cue output was too slow to take.
     pub record_dropped: AtomicU64,
     pub cue_dropped: AtomicU64,
+    /// The master clock as of the end of the last callback.
+    pub master_clock: ClockShared,
+    pub row_peak: [[AtomicU32; 2]; ROWS],
 }
 
 impl Telemetry {
@@ -164,6 +277,7 @@ struct Channel {
     kill: [bool; 4],
     solo: [bool; 4],
     gain: f32,
+    trim: f32,
     fader: f32,
     side: Side,
     stem_level: [f32; 4],
@@ -182,6 +296,7 @@ impl Channel {
             kill: [false; 4],
             solo: [false; 4],
             gain: 1.0,
+            trim: 1.0,
             fader: 1.0,
             side: Side::Center,
             stem_level: [0.0; 4],
@@ -189,7 +304,7 @@ impl Channel {
             route_level: 0.0,
             eq: Eq::new(rate),
             filter: DjFilter::new(rate),
-            slots: std::array::from_fn(|_| Slot { unit: None, on: false, mix: 0.0, stems: ALL_STEMS }),
+            slots: std::array::from_fn(|_| Slot::new()),
             pfl: false,
         }
     }
@@ -223,9 +338,11 @@ pub struct Mixer {
     queue: Consumer<Msg>,
     applied: Producer<Applied>,
     garbage: Producer<Garbage>,
+    reports: Producer<Report>,
     pub telemetry: Arc<Telemetry>,
     decks: [Option<Box<Deck>>; DECKS],
     channels: [Channel; DECKS],
+    master_slots: [Slot; MASTER_SLOTS],
     pending: Vec<Option<Msg>>,
     waiting: usize,
     crossfader: f32,
@@ -239,21 +356,36 @@ pub struct Mixer {
     /// The sum of the decks sent to the cue, for the chunk being mixed.
     cue: Vec<f32>,
     clock: u64,
+    /// The master clock, moved at the start of every 64-frame block.
+    beats: Clock,
+    pads: Grid,
+    row_peaks: [[f32; 2]; ROWS],
     rate: u32,
     /// Offline renders wait for the workers; real-time ones count the starvation and go on.
     blocking: bool,
     last_start: Option<Instant>,
 }
 
+/// The ends of the callback's rings that the control side reads.
+pub struct Rings {
+    pub queue: Consumer<Msg>,
+    pub applied: Producer<Applied>,
+    pub garbage: Producer<Garbage>,
+    pub reports: Producer<Report>,
+}
+
 impl Mixer {
-    pub fn new(rate: u32, blocking: bool, queue: Consumer<Msg>, applied: Producer<Applied>, garbage: Producer<Garbage>, telemetry: Arc<Telemetry>) -> Self {
+    pub fn new(rate: u32, blocking: bool, rings: Rings, telemetry: Arc<Telemetry>) -> Self {
+        let Rings { queue, applied, garbage, reports } = rings;
         Self {
             queue,
             applied,
             garbage,
+            reports,
             telemetry,
             decks: [None, None, None, None],
             channels: std::array::from_fn(|_| Channel::new(rate)),
+            master_slots: std::array::from_fn(|_| Slot::new()),
             pending: (0..SCHEDULER_SLOTS).map(|_| None).collect(),
             waiting: 0,
             crossfader: 0.0,
@@ -266,10 +398,27 @@ impl Mixer {
             recorder: None,
             cue: vec![0.0; CHUNK * 2],
             clock: 0,
+            beats: Clock::new(rate),
+            pads: Grid::new(rate, blocking),
+            row_peaks: [[0.0; 2]; ROWS],
             rate,
             blocking,
             last_start: None,
         }
+    }
+
+    /// Moves the mixer to another sample rate (a device was attached while nothing was loaded) and to real-time or
+    /// offline rendering. The filters keep their settings; effect units are replaced by the control side.
+    pub fn set_rate(&mut self, rate: u32, blocking: bool) {
+        self.rate = rate;
+        self.blocking = blocking;
+        self.last_start = None;
+        for channel in &mut self.channels {
+            channel.eq = channel.eq.retuned(rate);
+            channel.filter = channel.filter.retuned(rate);
+        }
+        self.beats.set_rate(rate, self.clock);
+        self.pads.set_rate(rate, blocking);
     }
 
     /// Fills `out` with interleaved stereo frames.
@@ -286,20 +435,27 @@ impl Mixer {
             }
             self.last_start = Some(started);
         }
-        while let Ok(msg) = self.queue.pop() {
-            match msg.at {
-                Some(at) if at > self.clock => self.schedule(msg),
-                _ => self.apply(msg),
-            }
-        }
         let mut done = 0;
         while done < frames {
+            if self.clock % BLOCK as u64 == 0 {
+                self.tick();
+            }
+            // Commands arrive between blocks too, so that they apply on the frame the callback has reached.
+            if done == 0 {
+                while let Ok(msg) = self.queue.pop() {
+                    if self.due(&msg) {
+                        self.apply(msg);
+                    } else {
+                        self.schedule(msg);
+                    }
+                }
+            }
             if self.waiting > 0 {
                 self.run_due();
             }
-            let mut count = (frames - done).min(CHUNK);
+            let mut count = (frames - done).min(CHUNK).min(BLOCK - (self.clock % BLOCK as u64) as usize);
             for msg in self.pending.iter().flatten() {
-                if let Some(at) = msg.at {
+                if let Some(Key::Frame(at)) = msg.at {
                     count = count.min((at - self.clock) as usize);
                 }
             }
@@ -318,6 +474,13 @@ impl Mixer {
             } else {
                 self.telemetry.playing[index].store(false, Relaxed);
             }
+        }
+        self.telemetry.master_clock.publish(&self.beats, self.clock);
+        for (row, peak) in self.row_peaks.iter_mut().enumerate() {
+            for side in 0..2 {
+                self.telemetry.row_peak[row][side].fetch_max(peak[side].to_bits(), Relaxed);
+            }
+            *peak = [0.0; 2];
         }
         self.telemetry.clock.store(self.clock, Relaxed);
         self.telemetry.callbacks.fetch_add(1, Relaxed);
@@ -340,9 +503,69 @@ impl Mixer {
         }
     }
 
+    /// Whether a message's time has come: its frame, or the clock's beat or bar at the frame the callback is at.
+    fn due(&self, msg: &Msg) -> bool {
+        match msg.at {
+            None => true,
+            Some(Key::Frame(at)) => at <= self.clock,
+            Some(key) => self.beats.beat_of(key).is_some_and(|beat| beat <= self.beats.beat_at(self.clock) + 1e-9),
+        }
+    }
+
+    /// The start of a 64-frame block: the clock moves on (following the master deck when it plays forwards), the pads
+    /// see where in the block they start and stop, and clock-keyed commands that come due in it get their frame.
+    fn tick(&mut self) {
+        let follow = self.follow();
+        let jump = self.beats.tick(self.clock, follow);
+        self.pads.tick(self.clock, &self.beats, jump);
+        if self.waiting == 0 {
+            return;
+        }
+        for msg in self.pending.iter_mut().flatten() {
+            if let Some(beat) = msg.at.and_then(|key| self.beats.beat_of(key)) {
+                if let Some(frame) = self.beats.frame_in_block(self.clock, beat) {
+                    msg.at = Some(Key::Frame(frame));
+                }
+            }
+        }
+    }
+
+    /// Picks the master deck and, when it plays forwards, where it is for the clock to follow.
+    fn follow(&mut self) -> Option<Follow> {
+        if self.beats.internal {
+            self.beats.master = None;
+            return None;
+        }
+        let gridded = |deck: &Option<Box<Deck>>| deck.as_ref().is_some_and(|deck| deck.grid.is_some());
+        if let Some(pinned) = self.beats.pinned {
+            if gridded(&self.decks[pinned]) {
+                self.beats.master = Some(pinned);
+            } else {
+                // An ejected pinned deck, or one that loaded a track without a grid, unpins.
+                self.beats.pinned = None;
+            }
+        }
+        if self.beats.pinned.is_none() {
+            let playing = |index: usize| self.decks[index].as_ref().is_some_and(|deck| deck.playing && deck.grid.is_some());
+            if !self.beats.master.is_some_and(playing) {
+                self.beats.master = (0..DECKS).filter(|index| playing(*index)).min_by_key(|index| self.decks[*index].as_ref().map_or(u64::MAX, |deck| deck.started));
+            }
+        }
+        let index = self.beats.master?;
+        let deck = self.decks[index].as_mut()?;
+        if !deck.playing || !deck.ring.fill() || deck.ring.velocity() <= 0.0 {
+            return None;
+        }
+        let grid = deck.grid.as_ref()?;
+        let position = deck.ring.position();
+        let beat = grid.beat(position);
+        let next = grid.beat(position + deck.ring.velocity() * BLOCK as f64);
+        Some(Follow { deck: index, beat, next, downbeat: deck.downbeat, beats_per_bar: deck.beats_per_bar })
+    }
+
     fn run_due(&mut self) {
         for index in 0..self.pending.len() {
-            if self.pending[index].as_ref().is_some_and(|msg| msg.at.is_some_and(|at| at <= self.clock)) {
+            if self.pending[index].as_ref().is_some_and(|msg| matches!(msg.at, Some(Key::Frame(at)) if at <= self.clock)) {
                 if let Some(msg) = self.pending[index].take() {
                     self.waiting -= 1;
                     self.apply(msg);
@@ -358,6 +581,9 @@ impl Mixer {
         match msg.op {
             Op::Load { rt, .. } => self.discard(Garbage::Deck(rt)),
             Op::FxUnit { unit: Some(unit), .. } => self.discard(Garbage::Unit(unit)),
+            Op::DeckGrid { grid: Some(grid), .. } => self.discard(Garbage::Grid(grid)),
+            Op::PadLoad { clip, .. } => self.discard(Garbage::Pad(clip)),
+            Op::PadCopy { take, .. } => self.discard(Garbage::Take(take)),
             Op::CueSink(Some(sink)) | Op::Record(Some(sink)) => self.discard(Garbage::Sink(sink)),
             _ => {}
         }
@@ -365,13 +591,18 @@ impl Mixer {
     }
 
     fn apply(&mut self, msg: Msg) {
-        let outcome = match msg.at {
-            Some(at) if at < self.clock => Outcome::Late,
-            _ => Outcome::Applied,
+        let late = match msg.at {
+            Some(Key::Frame(at)) => at < self.clock,
+            Some(key) => self.beats.beat_of(key).is_some_and(|beat| beat < self.beats.beat_at(self.clock) - 1e-9),
+            None => false,
         };
+        let outcome = if late { Outcome::Late } else { Outcome::Applied };
         let scheduled = msg.at.is_some();
         match msg.op {
             Op::Load { deck, rt } => {
+                if self.beats.pinned == Some(deck) && rt.grid.is_none() {
+                    self.beats.pinned = None;
+                }
                 if let Some(old) = self.decks[deck].replace(rt) {
                     self.discard(Garbage::Deck(old));
                 }
@@ -384,7 +615,12 @@ impl Mixer {
             Op::Play { deck } => {
                 let ready = self.decks[deck].as_mut().is_some_and(|rt| !scheduled || rt.ring.fill());
                 match self.decks[deck].as_mut() {
-                    Some(rt) if ready => rt.playing = true,
+                    Some(rt) if ready => {
+                        if !rt.playing {
+                            rt.started = self.clock;
+                        }
+                        rt.playing = true;
+                    }
                     _ => return self.report(msg.token, Outcome::DeckNotReady),
                 }
             }
@@ -407,6 +643,12 @@ impl Mixer {
             Op::StemKill { deck, stem, on } => self.channels[deck].kill[stem] = on,
             Op::StemSolo { deck, stem, on } => self.channels[deck].solo[stem] = on,
             Op::DeckGain { deck, gain } => self.channels[deck].gain = gain,
+            Op::Trim { deck, gain } => self.channels[deck].trim = gain,
+            Op::BeatFrames { deck, frames } => {
+                if let Some(rt) = self.decks[deck].as_mut() {
+                    rt.beat_frames = frames;
+                }
+            }
             Op::DeckFader { deck, value } => self.channels[deck].fader = value,
             Op::Xfade { deck, side } => self.channels[deck].side = side,
             Op::Crossfader(value) => self.crossfader = value,
@@ -415,26 +657,36 @@ impl Mixer {
             Op::EqGain { deck, band, gain } => self.channels[deck].eq.set_gain(band, gain),
             Op::EqKill { deck, band, on } => self.channels[deck].eq.set_kill(band, on),
             Op::Filter { deck, value } => self.channels[deck].filter.set(value),
-            Op::FxUnit { deck, slot, unit, stems } => {
-                let slot = &mut self.channels[deck].slots[slot];
+            Op::FxUnit { rack, slot, unit, stems } => {
+                // Changing a released slot's unit ends its tail; the channel fades out what it was playing.
+                if let Rack::Deck(deck) = rack {
+                    if let Some(rt) = self.decks[deck].as_mut().filter(|rt| rt.release == Some(slot)) {
+                        rt.release = None;
+                        rt.tail = rt.last;
+                        rt.tail_left = TAIL_FRAMES;
+                    }
+                }
+                let slot = self.slot(rack, slot);
                 slot.stems = stems;
                 if let Some(old) = std::mem::replace(&mut slot.unit, unit) {
                     self.discard(Garbage::Unit(old));
                 }
             }
-            Op::FxOn { deck, slot, on } => {
-                let slot = &mut self.channels[deck].slots[slot];
-                if on && !slot.on {
-                    if let Some(unit) = slot.unit.as_mut() {
-                        unit.reset();
-                    }
-                }
-                slot.on = on;
-            }
-            Op::FxMix { deck, slot, mix } => self.channels[deck].slots[slot].mix = mix,
-            Op::FxParam { deck, slot, param, value } => {
-                if let Some(unit) = self.channels[deck].slots[slot].unit.as_mut() {
+            Op::FxOn { rack, slot, on } => self.slot(rack, slot).switch(on),
+            Op::FxMix { rack, slot, mix } => self.slot(rack, slot).mix = mix,
+            Op::FxParam { rack, slot, param, value } => {
+                if let Some(unit) = self.slot(rack, slot).unit.as_mut() {
                     unit.set_param(param, value);
+                }
+            }
+            Op::Release { deck, slot } => {
+                let ringing = self.channels[deck].slots[slot].on && self.channels[deck].slots[slot].unit.is_some();
+                if let Some(rt) = self.decks[deck].as_mut() {
+                    rt.playing = false;
+                    if ringing {
+                        rt.release = Some(slot);
+                        rt.quiet = 0;
+                    }
                 }
             }
             Op::Pfl { deck, on } => self.channels[deck].pfl = on,
@@ -451,14 +703,68 @@ impl Mixer {
                 }
             }
             Op::Cancel { token } => return self.cancel(token),
+            Op::DeckGrid { deck, grid, downbeat, beats_per_bar } => {
+                if let Some(rt) = self.decks[deck].as_mut() {
+                    rt.downbeat = downbeat;
+                    rt.beats_per_bar = beats_per_bar;
+                    if let Some(old) = std::mem::replace(&mut rt.grid, grid) {
+                        self.discard(Garbage::Grid(old));
+                    }
+                } else if let Some(grid) = grid {
+                    self.discard(Garbage::Grid(grid));
+                }
+            }
+            Op::ClockTempo { bpm, beats_per_bar, ramp } => self.beats.set_tempo(self.clock, bpm, beats_per_bar, ramp),
+            Op::ClockTap { bpm, at } => self.beats.tap(self.clock, bpm, at),
+            Op::ClockNudge(beats) => self.beats.nudge(beats),
+            Op::ClockSource { internal, pinned } => self.beats.set_source(internal, pinned),
+            Op::PadLoad { row, column, clip } => {
+                let (clock, Self { pads, garbage, reports, .. }) = (self.clock, &mut *self);
+                pads.load(row, column, clip, clock, &mut Self::outlets(garbage, reports));
+            }
+            Op::PadUnload { row, column } => {
+                let (clock, Self { pads, garbage, reports, .. }) = (self.clock, &mut *self);
+                pads.unload(row, column, clock, &mut Self::outlets(garbage, reports));
+            }
+            Op::PadCopy { row, column, generation, take } => {
+                let Self { pads, garbage, reports, .. } = &mut *self;
+                pads.copy(row, column, generation, take, &mut Self::outlets(garbage, reports));
+            }
+            Op::Launch { row, column, quantize, release } => {
+                let (clock, Self { pads, garbage, reports, beats, .. }) = (self.clock, &mut *self);
+                if !pads.launch(row, column, quantize, release, clock, beats, &mut Self::outlets(garbage, reports)) {
+                    return self.report(msg.token, Outcome::PadEmpty);
+                }
+            }
+            Op::ColumnLaunch { column, quantize } => {
+                let (clock, Self { pads, garbage, reports, beats, .. }) = (self.clock, &mut *self);
+                pads.launch_column(column, quantize, clock, beats, &mut Self::outlets(garbage, reports));
+            }
+            Op::Stop { rows, quantize } => {
+                let (clock, Self { pads, garbage, reports, beats, .. }) = (self.clock, &mut *self);
+                pads.stop(rows, quantize, clock, beats, &mut Self::outlets(garbage, reports));
+            }
+            Op::RowGain { row, gain } => self.pads.set_gain(row, gain),
+            Op::RowMute { row, on } => self.pads.set_mute(row, on),
+            Op::RowFilter { row, value } => self.pads.set_filter(row, value),
+            Op::RowCue { row, on } => self.pads.set_cue(row, on),
         }
         self.report(msg.token, outcome);
     }
 
+    /// Where the pad grid hands back what it lets go of and reports its state changes.
+    fn outlets<'a>(garbage: &'a mut Producer<Garbage>, reports: &'a mut Producer<Report>) -> Outlets<'a> {
+        Outlets { garbage, reports }
+    }
+
     fn discard(&mut self, old: Garbage) {
-        // The control side empties `garbage` every poll. If it ever filled up, leaking beats freeing here.
-        if let Err(PushError::Full(old)) = self.garbage.push(old) {
-            std::mem::forget(old);
+        discard(&mut self.garbage, old);
+    }
+
+    fn slot(&mut self, rack: Rack, slot: usize) -> &mut Slot {
+        match rack {
+            Rack::Deck(deck) => &mut self.channels[deck].slots[slot],
+            Rack::Master => &mut self.master_slots[slot],
         }
     }
 
@@ -469,9 +775,14 @@ impl Mixer {
             self.cue[..out.len()].fill(0.0);
         }
         let (left, right) = crossfade(self.curve, self.crossfader);
+        let rate = self.rate as f32;
+        // The master clock's beats, which master slots and the slots of decks without a grid run on.
+        let (clock_beat, clock_slope) = (self.beats.beat_at(self.clock), self.beats.slope().max(1e-9));
+        let clock_frames = (1.0 / clock_slope) as f32;
+        let hold = (rate * RELEASE_HOLD_SECONDS) as u32;
         for index in 0..DECKS {
             let Some(deck) = self.decks[index].as_mut() else { continue };
-            if !deck.playing && deck.fade <= 0.0 {
+            if !deck.playing && deck.fade <= 0.0 && deck.release.is_none() && deck.tail_left == 0 {
                 continue;
             }
             let channel = &mut self.channels[index];
@@ -480,44 +791,68 @@ impl Mixer {
                 Side::Right => right,
                 Side::Center => 1.0,
             };
-            let (trim_target, route_target) = (channel.gain, channel.fader * side);
+            let (trim_target, route_target) = (channel.gain * channel.trim, channel.fader * side);
             let stem_target: [f32; 4] = std::array::from_fn(|stem| channel.stem_target(stem));
             let pfl = cueing && channel.pfl;
             let (mut deck_peak, mut stem_peak) = ([0f32; 2], [[0f32; 2]; 4]);
             let patience = Instant::now();
-            let mut starved = false;
+            let (mut starved, mut anchored) = (false, false);
             for (position, frame) in out.chunks_exact_mut(2).enumerate() {
-                while !deck.ring.fill() {
-                    if self.blocking && patience.elapsed() <= OFFLINE_PATIENCE {
-                        std::thread::yield_now();
-                        continue;
-                    }
-                    starved |= !deck.priming && deck.playing;
-                    break;
-                }
                 let mut strip = [0.0f32; 2];
-                if deck.ring.fill() {
-                    deck.priming = false;
-                    let step = 1.0 / FADE_FRAMES;
-                    deck.fade = if deck.playing { (deck.fade + step).min(1.0) } else { (deck.fade - step).max(0.0) };
-                    channel.trim_level += (trim_target - channel.trim_level) * SMOOTHING;
-                    channel.route_level += (route_target - channel.route_level) * SMOOTHING;
-                    let samples = deck.ring.frame();
-                    let mut stems = [[0.0f32; 2]; 4];
-                    for stem in 0..4 {
-                        channel.stem_level[stem] += (stem_target[stem] - channel.stem_level[stem]) * SMOOTHING;
-                        let level = channel.stem_level[stem];
-                        stems[stem] = [samples[stem * 2] * level, samples[stem * 2 + 1] * level];
-                        stem_peak[stem][0] = stem_peak[stem][0].max(stems[stem][0].abs());
-                        stem_peak[stem][1] = stem_peak[stem][1].max(stems[stem][1].abs());
-                        strip[0] += stems[stem][0];
-                        strip[1] += stems[stem][1];
+                let mut stems = [[0.0f32; 2]; 4];
+                let mut fed = false;
+                if deck.playing || deck.fade > 0.0 {
+                    while !deck.ring.fill() {
+                        if self.blocking && patience.elapsed() <= OFFLINE_PATIENCE {
+                            std::thread::yield_now();
+                            continue;
+                        }
+                        starved |= !deck.priming && deck.playing;
+                        break;
                     }
-                    strip = channel.filter.process(channel.eq.process(strip));
-                    let ratio = deck.ring.ratio().max(0.1) as f32;
-                    let context = FxContext { rate: self.rate as f32, beat_frames: deck.beat_frames / ratio };
-                    for slot in channel.slots.iter_mut().filter(|slot| slot.on) {
-                        let Some(unit) = slot.unit.as_mut() else { continue };
+                    if deck.ring.fill() {
+                        deck.priming = false;
+                        let step = 1.0 / FADE_FRAMES;
+                        deck.fade = if deck.playing { (deck.fade + step).min(1.0) } else { (deck.fade - step).max(0.0) };
+                        let samples = deck.ring.frame();
+                        for stem in 0..4 {
+                            channel.stem_level[stem] += (stem_target[stem] - channel.stem_level[stem]) * SMOOTHING;
+                            let level = channel.stem_level[stem];
+                            stems[stem] = [samples[stem * 2] * level, samples[stem * 2 + 1] * level];
+                            stem_peak[stem][0] = stem_peak[stem][0].max(stems[stem][0].abs());
+                            stem_peak[stem][1] = stem_peak[stem][1].max(stems[stem][1].abs());
+                            strip[0] += stems[stem][0];
+                            strip[1] += stems[stem][1];
+                        }
+                        strip = channel.filter.process(channel.eq.process(strip));
+                        deck.fx_ratio = deck.ring.ratio().max(0.1) as f32;
+                        if !anchored {
+                            anchored = true;
+                            if let Some(grid) = deck.grid.as_ref().filter(|_| deck.ring.velocity() > 0.0) {
+                                deck.fx_beat = grid.beat(deck.ring.position());
+                            }
+                        }
+                        fed = true;
+                    } else if !deck.playing {
+                        deck.fade = 0.0;
+                    }
+                }
+                channel.trim_level += (trim_target - channel.trim_level) * SMOOTHING;
+                channel.route_level += (route_target - channel.route_level) * SMOOTHING;
+                // While a released slot rings out the pause fade acts on the slots' input, not on the channel.
+                let releasing = deck.release.is_some();
+                if releasing {
+                    for pair in stems.iter_mut().chain(std::iter::once(&mut strip)) {
+                        pair[0] *= deck.fade;
+                        pair[1] *= deck.fade;
+                    }
+                }
+                if fed || releasing {
+                    let context = match deck.grid {
+                        Some(_) => FxContext { rate, beat_frames: deck.beat_frames / deck.fx_ratio, beat: deck.fx_beat },
+                        None => FxContext { rate, beat_frames: clock_frames, beat: clock_beat + position as f64 * clock_slope },
+                    };
+                    for slot in channel.slots.iter_mut().filter(|slot| slot.live()) {
                         let input = if slot.stems == ALL_STEMS {
                             strip
                         } else {
@@ -528,36 +863,53 @@ impl Mixer {
                             }
                             sum
                         };
-                        let wet = unit.process(input, &context);
-                        strip[0] += slot.mix * (wet[0] - input[0]);
-                        strip[1] += slot.mix * (wet[1] - input[1]);
+                        slot.run(input, &mut strip, &context);
                     }
-                    deck.last = strip;
-                    deck.ring.advance();
-                } else if !deck.playing {
-                    deck.fade = 0.0;
+                    deck.fx_beat += 1.0 / context.beat_frames as f64;
                 }
+                if let Some(released) = deck.release {
+                    if deck.playing && deck.fade >= 1.0 {
+                        // Played again: the input is back in full and the channel fade takes over.
+                        deck.release = None;
+                    } else if !channel.slots[released].live() {
+                        deck.release = None;
+                        deck.tail = strip;
+                        deck.tail_left = TAIL_FRAMES;
+                    } else if deck.fade <= 0.0 {
+                        deck.quiet = if strip[0].abs().max(strip[1].abs()) > RELEASE_FLOOR { 0 } else { deck.quiet + 1 };
+                        if deck.quiet >= hold {
+                            deck.release = None;
+                        }
+                    }
+                }
+                deck.last = strip;
+                if fed {
+                    deck.ring.advance();
+                }
+                let gain = channel.trim_level * if releasing { 1.0 } else { deck.fade };
+                let mut heard = [strip[0] * gain, strip[1] * gain];
                 if deck.tail_left > 0 {
-                    let weight = deck.tail_left as f32 / TAIL_FRAMES as f32;
-                    strip[0] += deck.tail[0] * weight;
-                    strip[1] += deck.tail[1] * weight;
+                    let weight = deck.tail_left as f32 / TAIL_FRAMES as f32 * channel.trim_level;
+                    heard[0] += deck.tail[0] * weight;
+                    heard[1] += deck.tail[1] * weight;
                     deck.tail_left -= 1;
                 }
-                let trim = channel.trim_level * deck.fade;
-                let main = [strip[0] * trim * channel.route_level, strip[1] * trim * channel.route_level];
+                let main = [heard[0] * channel.route_level, heard[1] * channel.route_level];
                 deck_peak[0] = deck_peak[0].max(main[0].abs());
                 deck_peak[1] = deck_peak[1].max(main[1].abs());
                 frame[0] += main[0];
                 frame[1] += main[1];
                 if pfl {
-                    self.cue[position * 2] += strip[0] * trim;
-                    self.cue[position * 2 + 1] += strip[1] * trim;
+                    self.cue[position * 2] += heard[0];
+                    self.cue[position * 2 + 1] += heard[1];
                 }
             }
             if starved {
                 self.telemetry.starved[index].fetch_add(1, Relaxed);
             }
-            if deck.playing && deck.ring.position() >= deck.ring.frames as f64 {
+            // The end of the track, or its start while playing backwards, pauses the deck.
+            let (position, backwards) = (deck.ring.position(), deck.ring.velocity() < 0.0);
+            if deck.playing && ((!backwards && position >= deck.ring.frames as f64) || (backwards && position <= 0.0)) {
                 deck.playing = false;
             }
             for side in 0..2 {
@@ -565,6 +917,21 @@ impl Mixer {
                 for stem in 0..4 {
                     self.telemetry.stem_peak[index][stem][side].fetch_max(stem_peak[stem][side].to_bits(), Relaxed);
                 }
+            }
+        }
+        let (frame, length) = (self.clock, out.len());
+        let Self { pads, garbage, reports, beats, row_peaks, cue, .. } = self;
+        pads.render(out, cueing.then(|| &mut cue[..length]), frame, beats, row_peaks, &mut Self::outlets(garbage, reports));
+        // The master bus: the sum of decks and rows, before the master gain, the recorder and the cue's master blend.
+        if self.master_slots.iter().any(Slot::live) {
+            for (position, frame) in out.chunks_exact_mut(2).enumerate() {
+                let context = FxContext { rate, beat_frames: clock_frames, beat: clock_beat + position as f64 * clock_slope };
+                let mut strip = [frame[0], frame[1]];
+                for slot in self.master_slots.iter_mut().filter(|slot| slot.live()) {
+                    slot.run(strip, &mut strip, &context);
+                }
+                frame[0] = strip[0];
+                frame[1] = strip[1];
             }
         }
         self.finish(out, cueing);
@@ -607,5 +974,12 @@ impl Mixer {
             self.telemetry.master_peak[side].fetch_max(master_peak[side].to_bits(), Relaxed);
             self.telemetry.cue_peak[side].fetch_max(cue_peak[side].to_bits(), Relaxed);
         }
+    }
+}
+
+pub(crate) fn discard(garbage: &mut Producer<Garbage>, old: Garbage) {
+    // The control side empties `garbage` every poll. If it ever filled up, leaking beats freeing here.
+    if let Err(PushError::Full(old)) = garbage.push(old) {
+        std::mem::forget(old);
     }
 }

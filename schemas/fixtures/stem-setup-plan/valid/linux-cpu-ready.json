@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "os": "linux",
+  "model_id": "htdemucs",
+  "reason": "No discrete GPU with a usable provider; HT-Demucs runs on the CPU at about 2x real time.",
+  "expected": { "provider": "cpu", "device": "CPU (12 threads)", "projected_rtf": 2.0 },
+  "steps": [],
+  "download_bytes": 0,
+  "benchmark_needed": false
+}

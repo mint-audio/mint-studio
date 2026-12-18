@@ -1,21 +1,16 @@
-import { Icon } from "./components/Icon";
-import { useServices, useStudio } from "./services";
+import { useMemo } from "react";
+import { useStudio } from "./services";
+import { browserWindow, tauriWindow } from "./shell/appWindow";
+import { isTauri } from "./storage/documentStore";
 import { Workspace } from "./workspace/Workspace";
 
+/** The window: the workspace (top bar, dock, hint bar) and the polite live region for load, split and failure announcements. */
 export function App() {
-  const { studio } = useServices();
   const announcement = useStudio((state) => state.announcement);
-  const notice = useStudio((state) => state.notice);
+  const appWindow = useMemo(() => (isTauri() ? tauriWindow() : browserWindow()), []);
   return (
     <div className="app">
-      <Workspace />
-      {notice ? (
-        <div className="toast" role="alert">
-          <Icon name="warning" size={18} />
-          <span className="toast-text"><strong>{notice.component}</strong> {notice.message}</span>
-          <button type="button" className="studio-button studio-button-ghost" onClick={() => studio.dismissNotice()}>Dismiss</button>
-        </div>
-      ) : null}
+      <Workspace appWindow={appWindow} />
       <div className="visually-hidden" role="status" aria-live="polite">{announcement}</div>
     </div>
   );

@@ -1,0 +1,1 @@
+{ "v": 1, "frame": 96000, "event": "deck.cues.changed", "deck": 1, "cue_point": { "beat": 0, "ms": 500 }, "hot_cues": [{ "index": 1, "beat": 16, "ms": 8500 }], "saved_loops": [{ "index": 1, "start_beat": 32, "start_ms": 16500, "beats": 8 }] }

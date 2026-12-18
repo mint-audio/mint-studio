@@ -1,0 +1,1 @@
+{"id":"view.help","label":"Help","scope":"app","effect":"write","undoable":false,"headless":false,"heavy":false,"stops_music":false,"workspaces":["studio"],"params":{"type":"object","additionalProperties":false},"calls":["app:help_sheet"],"shortcuts":[{"code":"Escape","key":"Esc"}],"since":1}

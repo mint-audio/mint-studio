@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "os": "macos",
+  "model_id": "htdemucs",
+  "reason": "CoreML is untested; the benchmark decides.",
+  "expected": { "provider": "coreml", "device": "Apple M2" },
+  "steps": [{ "asset": { "kind": "runtime_pack", "id": "coreml-macos" }, "state": "ready", "remaining_bytes": 0, "blocked_code": "source_missing" }],
+  "download_bytes": 0,
+  "benchmark_needed": true
+}

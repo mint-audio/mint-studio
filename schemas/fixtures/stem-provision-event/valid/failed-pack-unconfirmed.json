@@ -1,0 +1,1 @@
+{ "type": "provision.failed", "job_id": "setup-3", "asset": { "kind": "runtime_pack", "id": "cuda-windows" }, "error_code": "pack_unconfirmed", "message": "pack.json sha256 3f2a… was not confirmed by the user" }

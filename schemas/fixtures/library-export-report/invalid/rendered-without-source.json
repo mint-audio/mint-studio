@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "target": "/media/dj/USB",
+  "profile": "cdj-safe",
+  "started_at": "2026-12-17T10:00:00Z",
+  "finished_at": "2026-12-17T10:04:12Z",
+  "xml": "MintStudio/rekordbox.xml",
+  "totals": {
+    "tracks": 3,
+    "copied": 1,
+    "rendered": 1,
+    "up_to_date": 0,
+    "skipped": 1,
+    "bytes_copied": 98566144,
+    "playlists": 1
+  },
+  "items": [
+    {
+      "track": "01JF8Z3K7Q0000000000000001",
+      "title": "Glass Harbour",
+      "artist": "Nova Field",
+      "action": "copied",
+      "target_path": "MintStudio/Music/Nova Field/Nova Field - Glass Harbour.flac",
+      "warnings": [
+        "format_limited_cdj",
+        "hot_cue_demoted"
+      ]
+    },
+    {
+      "track": "01JF8Z3K7Q0000000000000001",
+      "edit_list": "01JF8Z3K7Q0000000000000401",
+      "title": "Glass Harbour (Extended intro)",
+      "artist": "Nova Field",
+      "action": "rendered",
+      "target_path": "MintStudio/Edits/Nova Field - Glass Harbour (Extended intro).wav",
+      "warnings": [
+        "cue_dropped_by_edit"
+      ]
+    },
+    {
+      "track": "01JF8Z3K7Q0000000000000002",
+      "title": "Night Signal",
+      "artist": "Example Artist",
+      "action": "skipped",
+      "reason": "not_resolvable",
+      "warnings": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "filesystem_fat32",
+      "message": "Target is FAT32: files over 4 GiB are skipped."
+    }
+  ]
+}

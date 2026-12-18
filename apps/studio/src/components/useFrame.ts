@@ -1,14 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
+import { frames } from "../frame/scheduler";
 
-/** Calls `draw` on every animation frame while mounted. The latest `draw` is used without restarting the loop. */
-export function useFrame(draw: (now: number) => void): void {
+/**
+ * Draws on the shared frame loop while mounted, using the latest `draw` without re-registering. With `target`, it pauses while that
+ * element is off screen (a hidden dock tab, the other workspace).
+ */
+export function useFrame(draw: (now: number) => void, target?: RefObject<Element | null>): void {
   const latest = useRef(draw);
   latest.current = draw;
-  useEffect(() => {
-    let id = requestAnimationFrame(function tick(now) {
-      latest.current(now);
-      id = requestAnimationFrame(tick);
-    });
-    return () => cancelAnimationFrame(id);
-  }, []);
+  useEffect(() => frames.add({ draw: (now) => latest.current(now), element: target?.current ?? null }), [target]);
 }

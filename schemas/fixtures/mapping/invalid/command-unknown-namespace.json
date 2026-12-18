@@ -1,0 +1,751 @@
+{
+  "schema": 1.1,
+  "id": "org.mint.mapping.example-pads",
+  "name": "Example pad controller (format 1.1)",
+  "version": "1.0.0",
+  "author": "Mint Studio",
+  "description": "Covers every 1.1 feature; matches no real device.",
+  "match": {
+    "midi": {
+      "in": "^Example Pad DJ",
+      "out": "^Example Pad DJ"
+    }
+  },
+  "focus": {
+    "decks": [
+      1,
+      2
+    ],
+    "default": 1
+  },
+  "padModes": {
+    "decks": [
+      1,
+      2
+    ],
+    "modes": [
+      "hotcue",
+      "loop",
+      "beatjump",
+      "grid",
+      "stems",
+      "fx"
+    ],
+    "default": "hotcue"
+  },
+  "grid": {
+    "rows": 2,
+    "columns": 4
+  },
+  "palettes": {
+    "pads": {
+      "type": "rgb",
+      "colors": {
+        "off": [
+          0,
+          0,
+          0
+        ],
+        "red": [
+          127,
+          0,
+          0
+        ],
+        "green": [
+          0,
+          127,
+          0
+        ],
+        "amber": [
+          127,
+          64,
+          0
+        ],
+        "blue": [
+          0,
+          0,
+          127
+        ]
+      }
+    },
+    "buttons": {
+      "type": "index",
+      "colors": {
+        "off": 0,
+        "dim": 16,
+        "on": 127
+      }
+    }
+  },
+  "blinkMaxHz": 6,
+  "inputs": [
+    {
+      "on": "midi:note:ch1:0x10",
+      "control": "deck.focused.hotcue.1.trigger",
+      "when": {
+        "padMode": "hotcue"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x10",
+      "control": "deck.focused.loop.beats",
+      "value": 1,
+      "button": "press",
+      "when": {
+        "padMode": "loop"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x10",
+      "control": "deck.focused.beatjump",
+      "value": -4,
+      "button": "press",
+      "when": {
+        "padMode": "beatjump"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x10",
+      "control": "deck.focused.stem.voice.kill",
+      "button": "toggle",
+      "when": {
+        "padMode": "stems"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x10",
+      "control": "deck.focused.fx.1.on",
+      "button": "toggle",
+      "when": {
+        "padMode": "fx"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x10",
+      "control": "clip.view.1.1.launch",
+      "velocity": {
+        "control": "row.view.1.gain",
+        "range": [
+          0.5,
+          1.2
+        ],
+        "curve": "log"
+      },
+      "when": {
+        "padMode": "grid"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x11",
+      "control": "deck.focused.hotcue.2.trigger",
+      "when": {
+        "padMode": "hotcue"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x11",
+      "control": "deck.focused.loop.beats",
+      "value": 2,
+      "button": "press",
+      "when": {
+        "padMode": "loop"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x11",
+      "control": "deck.focused.beatjump",
+      "value": -1,
+      "button": "press",
+      "when": {
+        "padMode": "beatjump"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x11",
+      "control": "deck.focused.stem.drums.kill",
+      "button": "toggle",
+      "when": {
+        "padMode": "stems"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x11",
+      "control": "deck.focused.fx.2.on",
+      "button": "toggle",
+      "when": {
+        "padMode": "fx"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x11",
+      "control": "clip.view.1.2.launch",
+      "velocity": {
+        "control": "row.view.1.gain",
+        "range": [
+          0.5,
+          1.2
+        ],
+        "curve": "log"
+      },
+      "when": {
+        "padMode": "grid"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x12",
+      "control": "deck.focused.hotcue.3.trigger",
+      "when": {
+        "padMode": "hotcue"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x12",
+      "control": "deck.focused.loop.beats",
+      "value": 4,
+      "button": "press",
+      "when": {
+        "padMode": "loop"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x12",
+      "control": "deck.focused.beatjump",
+      "value": 1,
+      "button": "press",
+      "when": {
+        "padMode": "beatjump"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x12",
+      "control": "deck.focused.stem.bass.kill",
+      "button": "toggle",
+      "when": {
+        "padMode": "stems"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x12",
+      "control": "deck.focused.fx.3.on",
+      "button": "toggle",
+      "when": {
+        "padMode": "fx"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x12",
+      "control": "clip.view.1.3.launch",
+      "velocity": {
+        "control": "row.view.1.gain",
+        "range": [
+          0.5,
+          1.2
+        ],
+        "curve": "log"
+      },
+      "when": {
+        "padMode": "grid"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x13",
+      "control": "deck.focused.hotcue.4.trigger",
+      "when": {
+        "padMode": "hotcue"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x13",
+      "control": "deck.focused.loop.beats",
+      "value": 8,
+      "button": "press",
+      "when": {
+        "padMode": "loop"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x13",
+      "control": "deck.focused.beatjump",
+      "value": 4,
+      "button": "press",
+      "when": {
+        "padMode": "beatjump"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x13",
+      "control": "deck.focused.stem.rest.kill",
+      "button": "toggle",
+      "when": {
+        "padMode": "stems"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x13",
+      "control": "deck.focused.fx.4.on",
+      "button": "toggle",
+      "when": {
+        "padMode": "fx"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x13",
+      "control": "clip.view.1.4.launch",
+      "velocity": {
+        "control": "row.view.1.gain",
+        "range": [
+          0.5,
+          1.2
+        ],
+        "curve": "log"
+      },
+      "when": {
+        "padMode": "grid"
+      }
+    },
+    {
+      "on": "midi:note:ch1:0x20",
+      "control": "mapping.deck.focused.pad_mode",
+      "value": "hotcue",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x21",
+      "control": "mapping.deck.focused.pad_mode",
+      "value": "loop",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x22",
+      "control": "mapping.deck.focused.pad_mode",
+      "value": "beatjump",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x23",
+      "control": "mapping.deck.focused.pad_mode",
+      "value": "grid",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x24",
+      "control": "mapping.deck.focused.pad_mode",
+      "value": "stems",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x25",
+      "control": "mapping.deck.focused.pad_mode",
+      "value": "fx",
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x30",
+      "control": "mapping.focus.cycle"
+    },
+    {
+      "on": "midi:note:ch1:0x31",
+      "control": "mapping.grid.row_offset.move",
+      "value": -2,
+      "button": "press"
+    },
+    {
+      "on": "midi:note:ch1:0x32",
+      "control": "mapping.grid.row_offset.move",
+      "value": 2,
+      "button": "press"
+    },
+    {
+      "on": "midi:cc:ch1:0x21",
+      "control": "deck.focused.jog",
+      "mode": "relative-twos"
+    },
+    {
+      "on": "midi:cc:ch16:0x40",
+      "command": "view.browse.scroll",
+      "mode": "relative-twos",
+      "delta": {
+        "param": "rows"
+      }
+    },
+    {
+      "on": "midi:note:ch16:0x40",
+      "command": "view.browse.enter"
+    },
+    {
+      "on": "midi:note:ch16:0x41",
+      "command": "view.browse.back"
+    },
+    {
+      "on": "midi:note:ch16:0x42",
+      "command": "deck.load_selected",
+      "params": {
+        "deck": 1
+      }
+    },
+    {
+      "on": "midi:note:ch16:0x43",
+      "command": "deck.load_selected",
+      "params": {
+        "deck": {
+          "$from": "mapping.focus"
+        }
+      }
+    },
+    {
+      "on": "midi:note:ch16:0x44",
+      "command": "view.workspace.toggle"
+    },
+    {
+      "on": "midi:note:ch16:0x45",
+      "command": "export.record.toggle"
+    },
+    {
+      "on": "midi:note:ch16:0x46",
+      "control": "clock.tap"
+    },
+    {
+      "on": "midi:note:ch16:0x47",
+      "control": "grid.stop"
+    },
+    {
+      "on": "midi:note:ch16:0x48",
+      "command": "deck.loop.roll",
+      "params": {
+        "deck": {
+          "$from": "mapping.focus"
+        },
+        "beats": 0.25
+      }
+    },
+    {
+      "on": "midi:note:ch16:0x50",
+      "command": "browse.up"
+    }
+  ],
+  "outputs": [
+    {
+      "state": "mapping.deck.focused.pad_mode",
+      "to": "midi:note-on:ch1:0x20",
+      "values": {
+        "hotcue": 127
+      },
+      "otherwise": 0
+    },
+    {
+      "state": "mapping.deck.focused.pad_mode",
+      "to": "midi:note-on:ch1:0x21",
+      "values": {
+        "loop": 127
+      },
+      "otherwise": 0
+    },
+    {
+      "state": "mapping.deck.focused.pad_mode",
+      "to": "midi:note-on:ch1:0x22",
+      "values": {
+        "beatjump": 127
+      },
+      "otherwise": 0
+    },
+    {
+      "state": "mapping.deck.focused.pad_mode",
+      "to": "midi:note-on:ch1:0x23",
+      "values": {
+        "grid": 127
+      },
+      "otherwise": 0
+    },
+    {
+      "state": "mapping.deck.focused.pad_mode",
+      "to": "midi:note-on:ch1:0x24",
+      "values": {
+        "stems": 127
+      },
+      "otherwise": 0
+    },
+    {
+      "state": "mapping.deck.focused.pad_mode",
+      "to": "midi:note-on:ch1:0x25",
+      "values": {
+        "fx": 127
+      },
+      "otherwise": 0
+    },
+    {
+      "state": "deck.focused.hotcue.1.active",
+      "to": "midi:sysex:F0 7D 10 10 rr gg bb F7",
+      "when": {
+        "padMode": "hotcue"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "blue",
+          "false": "off"
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.1.state",
+      "to": "midi:sysex:F0 7D 10 10 rr gg bb F7",
+      "when": {
+        "padMode": "grid"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "amber",
+            "blink": "pulse"
+          }
+        },
+        "otherwise": "off"
+      }
+    },
+    {
+      "state": "deck.focused.stem.voice.kill",
+      "to": "midi:sysex:F0 7D 10 10 rr gg bb F7",
+      "when": {
+        "padMode": "stems"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "red",
+          "false": "green"
+        }
+      }
+    },
+    {
+      "state": "deck.focused.hotcue.2.active",
+      "to": "midi:sysex:F0 7D 10 11 rr gg bb F7",
+      "when": {
+        "padMode": "hotcue"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "blue",
+          "false": "off"
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.2.state",
+      "to": "midi:sysex:F0 7D 10 11 rr gg bb F7",
+      "when": {
+        "padMode": "grid"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "amber",
+            "blink": "pulse"
+          }
+        },
+        "otherwise": "off"
+      }
+    },
+    {
+      "state": "deck.focused.stem.drums.kill",
+      "to": "midi:sysex:F0 7D 10 11 rr gg bb F7",
+      "when": {
+        "padMode": "stems"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "red",
+          "false": "green"
+        }
+      }
+    },
+    {
+      "state": "deck.focused.hotcue.3.active",
+      "to": "midi:sysex:F0 7D 10 12 rr gg bb F7",
+      "when": {
+        "padMode": "hotcue"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "blue",
+          "false": "off"
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.3.state",
+      "to": "midi:sysex:F0 7D 10 12 rr gg bb F7",
+      "when": {
+        "padMode": "grid"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "amber",
+            "blink": "pulse"
+          }
+        },
+        "otherwise": "off"
+      }
+    },
+    {
+      "state": "deck.focused.stem.bass.kill",
+      "to": "midi:sysex:F0 7D 10 12 rr gg bb F7",
+      "when": {
+        "padMode": "stems"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "red",
+          "false": "green"
+        }
+      }
+    },
+    {
+      "state": "deck.focused.hotcue.4.active",
+      "to": "midi:sysex:F0 7D 10 13 rr gg bb F7",
+      "when": {
+        "padMode": "hotcue"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "blue",
+          "false": "off"
+        }
+      }
+    },
+    {
+      "state": "clip.view.1.4.state",
+      "to": "midi:sysex:F0 7D 10 13 rr gg bb F7",
+      "when": {
+        "padMode": "grid"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "queued": {
+            "color": "green",
+            "blink": "flash"
+          },
+          "playing": "green",
+          "stopping": {
+            "color": "amber",
+            "blink": "pulse"
+          }
+        },
+        "otherwise": "off"
+      }
+    },
+    {
+      "state": "deck.focused.stem.rest.kill",
+      "to": "midi:sysex:F0 7D 10 13 rr gg bb F7",
+      "when": {
+        "padMode": "stems"
+      },
+      "color": {
+        "palette": "pads",
+        "map": {
+          "true": "red",
+          "false": "green"
+        }
+      }
+    },
+    {
+      "state": "mapping.deck.1.focused",
+      "to": "midi:note-on:ch1:0x30",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    },
+    {
+      "state": "mapping.grid.page.up",
+      "to": "midi:note-on:ch1:0x31",
+      "color": {
+        "palette": "buttons",
+        "map": {
+          "true": "on",
+          "false": "off"
+        }
+      }
+    },
+    {
+      "state": "mapping.grid.page.down",
+      "to": "midi:note-on:ch1:0x32",
+      "color": {
+        "palette": "buttons",
+        "map": {
+          "true": "on",
+          "false": "off"
+        }
+      }
+    },
+    {
+      "state": "record.active",
+      "to": "midi:note-on:ch16:0x45",
+      "color": {
+        "palette": "buttons",
+        "map": {
+          "true": {
+            "color": "on",
+            "blink": "flash"
+          },
+          "false": "dim"
+        }
+      }
+    },
+    {
+      "state": "deck.focused.sync.locked",
+      "to": "midi:note-on:ch1:0x33",
+      "values": {
+        "true": 127,
+        "false": 0
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "shift",
+      "on": "midi:note:ch1:0x3F",
+      "inputs": [
+        {
+          "on": "midi:cc:ch1:0x21",
+          "control": "clock.nudge",
+          "mode": "relative-twos",
+          "sensitivity": 0.01
+        },
+        {
+          "on": "midi:note:ch1:0x10",
+          "control": "deck.focused.loop.beats",
+          "value": 0.25,
+          "releaseValue": 0,
+          "when": {
+            "padMode": "loop"
+          }
+        }
+      ]
+    }
+  ]
+}

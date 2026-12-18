@@ -6,6 +6,7 @@ import { DECK_LETTER, formatTime } from "./format";
 import { alpha, usePalette } from "./palette";
 import { useFrame } from "./useFrame";
 import { drawCues, drawLoop, drawStems, fitCanvas } from "./waveDraw";
+import "./Overview.css";
 
 /** The whole track: played part dimmed, cues, loop and playhead. Click or drag to seek; arrows jump by 5% (Shift 1%). */
 export function Overview({ deck }: { deck: DeckId }) {
@@ -50,7 +51,7 @@ export function Overview({ deck }: { deck: DeckId }) {
       ctx.fillStyle = alpha(palette.danger, Math.floor(now * 2) % 2 === 0 || palette.reducedMotion ? 0.5 : 0.2);
       ctx.fillRect(0, height - 3, width, 3);
     }
-  });
+  }, canvas);
 
   const seconds = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();

@@ -1,0 +1,1 @@
+{"type":"event","event":"job.progress","payload":{"job":"analysis-1","done":12,"total":40}}

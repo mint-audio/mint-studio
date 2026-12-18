@@ -40,7 +40,8 @@ fn sorted(mut pieces: Vec<Piece>, apart: i64) -> Vec<Piece> {
 
 pub fn pick(track: &Track, length: f64, rng: &mut Rng) -> Picks {
     let bpb = i64::from(track.beats_per_bar);
-    let first = first_bar(track);
+    let first = first_bar(track.downbeat_index, track.beats_per_bar);
+    let sections = &track.sections;
     let phrase = PHRASE_BARS * bpb;
     let window = EIGHT * bpb;
     // Windows start on phrases of four bars and leave two bars at the end.
@@ -59,13 +60,13 @@ pub fn pick(track: &Track, length: f64, rng: &mut Rng) -> Picks {
     let mut bed = Vec::new();
     for beat in &starts {
         let (from, to) = (*beat as f64, (*beat + window) as f64);
-        let sings = voice_share(track, from, to);
-        let loud = energy_between(track, from, to);
-        let chorus = kind_share(track, from, to, &[SectionKind::Chorus, SectionKind::Drop]);
-        let intro = kind_share(track, from, to, &[SectionKind::Intro]);
-        let outro = kind_share(track, from, to, &[SectionKind::Outro]);
+        let sings = voice_share(sections, from, to);
+        let loud = energy_between(sections, track.energy, from, to);
+        let chorus = kind_share(sections, from, to, &[SectionKind::Chorus, SectionKind::Drop]);
+        let intro = kind_share(sections, from, to, &[SectionKind::Intro]);
+        let outro = kind_share(sections, from, to, &[SectionKind::Outro]);
         // A singer who already sings before the first beat would be cut off.
-        let before = if *beat >= bpb { voice_share(track, from - bpb as f64, from) } else { 0.0 };
+        let before = if *beat >= bpb { voice_share(sections, from - bpb as f64, from) } else { 0.0 };
         let luck = rng.jitter(0.05);
         if sings > 0.25 {
             sung.push(Piece { beat: *beat, score: (sings / 0.7).min(1.0) * 1.2 + loud * 0.5 + chorus * 0.9 - before * 0.15 - intro * 0.3 + luck });

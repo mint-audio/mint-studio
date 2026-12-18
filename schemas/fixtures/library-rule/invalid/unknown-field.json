@@ -1,0 +1,10 @@
+{
+  "match": "all",
+  "rules": [
+    {
+      "field": "mood",
+      "op": "is",
+      "value": "dark"
+    }
+  ]
+}

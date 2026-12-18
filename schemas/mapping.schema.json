@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mint-studio.dev/schemas/mapping.schema.json",
-  "title": "Controller mapping v1",
-  "description": "A declarative controller mapping. Control paths come from the engine control path catalog (engine-control-paths.schema.json); the patterns below are checked against that catalog by the loader's test. Rules a schema cannot express (duplicate `on` per layer, access and type compatibility, regex validity) are loader-time checks listed in docs/controller-mapping.md.",
+  "title": "Controller mapping v1.1",
+  "description": "A declarative controller mapping, format 1.0 (`schema: 1`) or 1.1 (`schema: 1.1`; additive). Control paths come from the engine control path catalog (engine-control-paths.schema.json) plus the mapping's own `mapping.*` state, the `deck.focused.*` alias and the `clip.view.*`/`row.view.*`/`column.view.*` grid view; the patterns below are checked against that catalog by the loader's test. Rules a schema cannot express (duplicate `on` per binding set, `when` disjointness, access and type compatibility, palette and message compatibility, regex validity, 1.1 paths in a 1.0 file) are loader-time checks listed in docs/controller-mapping.md.",
   "type": "object",
   "required": [
     "schema",
@@ -15,7 +15,11 @@
   "additionalProperties": false,
   "properties": {
     "schema": {
-      "const": 1
+      "enum": [
+        1,
+        1.1
+      ],
+      "description": "Mapping format: 1 (1.0) or 1.1. A file using any 1.1 key or path must declare 1.1."
     },
     "id": {
       "$ref": "#/$defs/mappingId"
@@ -57,6 +61,34 @@
       },
       "description": "Sent when the mapping is unloaded or the app quits while the device is still connected (lights off)."
     },
+    "focus": {
+      "$ref": "#/$defs/focus"
+    },
+    "padModes": {
+      "$ref": "#/$defs/padModes"
+    },
+    "grid": {
+      "$ref": "#/$defs/gridView"
+    },
+    "palettes": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 8,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/palette"
+      },
+      "description": "Named colour palettes for `color` outputs (1.1)."
+    },
+    "blinkMaxHz": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 15,
+      "default": 8,
+      "description": "Cap on host-timed blink messages per output per second (1.1)."
+    },
     "inputs": {
       "type": "array",
       "minItems": 1,
@@ -94,13 +126,13 @@
     },
     "writableControl": {
       "type": "string",
-      "description": "A concrete wo or rw control path from the catalog.",
-      "pattern": "^(deck\\.[1-4]\\.(play|cue|cue\\.set|seek\\.beats|jog|jog\\.search|jog\\.touch|tempo|keylock|pitch|sync|beatgrid\\.(shift|tap|set_downbeat)|loop\\.(active|beats|halve|double|move)|hotcue\\.([1-9]|1[0-6])\\.(trigger|set|clear)|stem\\.(voice|drums|bass|rest)\\.(gain|kill|solo)|fx\\.[1-4]\\.(on|mix|param\\.[1-8])|eq\\.(low|mid|high)(\\.kill)?|filter|gain|fader|xfade|pfl)|mixer\\.(crossfader|crossfader\\.curve|master\\.gain|cue\\.gain|cue\\.mix)|record\\.active)$"
+      "description": "A concrete wo or rw path: an engine catalog path (deck may be `focused`, grid coordinates may be `view.<n>`) or a writable `mapping.*` state path.",
+      "pattern": "^(deck\\.([1-4]|focused)\\.(play|cue|cue\\.set|seek\\.beats|beatjump|jog|jog\\.search|jog\\.touch|tempo|keylock|pitch|sync|quantize|slip|reverse|censor|trim|beatgrid\\.(shift|tap|set_downbeat)|loop\\.(active|beats|halve|double|move|roll)|loop\\.saved\\.[1-8]\\.recall|hotcue\\.([1-9]|1[0-6])\\.(trigger|set|clear)|stem\\.(voice|drums|bass|rest)\\.(gain|kill|solo)|fx\\.[1-4]\\.(on|mix|release|param\\.[1-8])|eq\\.(low|mid|high)(\\.kill)?|filter|gain|fader|xfade|pfl)|mixer\\.(crossfader|crossfader\\.curve|master\\.gain|cue\\.gain|cue\\.mix)|clock\\.(bpm|tap|nudge|source)|clip\\.(view\\.)?[1-8]\\.[1-8]\\.launch|row\\.(view\\.)?[1-8]\\.(gain|mute|filter|cue|stop)|column\\.(view\\.)?[1-8]\\.launch|grid\\.(quantize|stop)|fx\\.master\\.[12]\\.(on|mix|param\\.[1-8])|record\\.active|mapping\\.(focus|focus\\.cycle|deck\\.([1-4]|focused)\\.pad_mode|grid\\.(row_offset|column_offset)(\\.move)?))$"
     },
     "readableControl": {
       "type": "string",
-      "description": "A concrete ro or rw control path from the catalog.",
-      "pattern": "^(deck\\.[1-4]\\.(play|cue|tempo|keylock|pitch|sync|sync\\.locked|loaded|ready|bpm|position|beat\\.phase|level|loop\\.(active|beats)|hotcue\\.([1-9]|1[0-6])\\.active|stem\\.(voice|drums|bass|rest)\\.(gain|kill|solo|level)|fx\\.[1-4]\\.(on|mix|param\\.[1-8])|eq\\.(low|mid|high)(\\.kill)?|filter|gain|fader|xfade|pfl)|mixer\\.(crossfader|crossfader\\.curve|master\\.gain|cue\\.gain|cue\\.mix|master\\.level|cue\\.level)|record\\.active)$"
+      "description": "A concrete ro or rw path: an engine catalog path (deck may be `focused`, grid coordinates may be `view.<n>`) or a readable `mapping.*` state path.",
+      "pattern": "^(deck\\.([1-4]|focused)\\.(play|cue|tempo|keylock|pitch|sync|sync\\.locked|quantize|slip|reverse|trim|master|loaded|ready|bpm|position|beat\\.phase|level|loop\\.(active|beats)|loop\\.saved\\.[1-8]\\.present|hotcue\\.([1-9]|1[0-6])\\.active|stem\\.(voice|drums|bass|rest)\\.(gain|kill|solo|level)|fx\\.[1-4]\\.(on|mix|param\\.[1-8])|eq\\.(low|mid|high)(\\.kill)?|filter|gain|fader|xfade|pfl)|mixer\\.(crossfader|crossfader\\.curve|master\\.gain|cue\\.gain|cue\\.mix|master\\.level|cue\\.level)|clock\\.(bpm|source|master_deck|beat\\.phase|bar\\.phase)|clip\\.(view\\.)?[1-8]\\.[1-8]\\.state|row\\.(view\\.)?[1-8]\\.(gain|mute|filter|cue|level)|grid\\.quantize|fx\\.master\\.[12]\\.(on|mix|param\\.[1-8])|record\\.active|mapping\\.(focus|deck\\.[1-4]\\.focused|deck\\.([1-4]|focused)\\.pad_mode|grid\\.(row_offset|column_offset|page\\.(up|down|left|right))))$"
     },
     "message": {
       "type": "string",
@@ -109,8 +141,8 @@
     },
     "outMessage": {
       "type": "string",
-      "description": "An outbound MIDI message with a concrete channel. sysex: uppercase hex bytes; vv is replaced by the 7-bit value, tt by the ASCII text bytes.",
-      "pattern": "^midi:((note-on|note-off|cc):ch([1-9]|1[0-6]):(0[xX][0-7][0-9A-Fa-f]|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])|pitch-bend:ch([1-9]|1[0-6])|sysex:F0( ([0-7][0-9A-F]|vv|tt))+ F7)$"
+      "description": "An outbound MIDI message with a concrete channel. sysex: uppercase hex bytes; vv is replaced by the 7-bit value (or index palette colour), tt by the ASCII text bytes, rr gg bb by an rgb palette colour (1.1).",
+      "pattern": "^midi:((note-on|note-off|cc):ch([1-9]|1[0-6]):(0[xX][0-7][0-9A-Fa-f]|[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])|pitch-bend:ch([1-9]|1[0-6])|sysex:F0( ([0-7][0-9A-F]|vv|tt|rr|gg|bb))+ F7)$"
     },
     "modifierMessage": {
       "type": "string",
@@ -296,8 +328,7 @@
     "input": {
       "type": "object",
       "required": [
-        "on",
-        "control"
+        "on"
       ],
       "additionalProperties": false,
       "properties": {
@@ -307,9 +338,22 @@
         "control": {
           "$ref": "#/$defs/writableControl"
         },
+        "command": {
+          "$ref": "#/$defs/command"
+        },
+        "params": {
+          "$ref": "#/$defs/commandParams"
+        },
+        "delta": {
+          "$ref": "#/$defs/commandDelta"
+        },
         "value": {
           "$ref": "#/$defs/fixedValue",
           "description": "Fixed value written on press; omit to write the control position (continuous) or true/false (momentary)."
+        },
+        "releaseValue": {
+          "$ref": "#/$defs/fixedValue",
+          "description": "Written on release by a momentary binding whose target is not bool (1.1)."
         },
         "button": {
           "enum": [
@@ -383,11 +427,159 @@
             }
           }
         },
+        "when": {
+          "$ref": "#/$defs/when"
+        },
+        "velocity": {
+          "$ref": "#/$defs/velocity"
+        },
         "comment": {
           "type": "string",
           "minLength": 1
         }
-      }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "control": true
+          },
+          "required": [
+            "control"
+          ]
+        },
+        {
+          "properties": {
+            "command": true
+          },
+          "required": [
+            "command"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "command": true
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": false,
+              "releaseValue": false,
+              "button": false,
+              "scale": false,
+              "takeover": false,
+              "pickupThreshold": false,
+              "longPress": false,
+              "velocity": false
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "command": true
+              },
+              "required": [
+                "command"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "params": false,
+              "delta": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "delta": true
+            },
+            "required": [
+              "delta"
+            ]
+          },
+          "then": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "relative-twos",
+                  "relative-signed",
+                  "relative-offset"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "command",
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "relative-twos",
+                  "relative-signed",
+                  "relative-offset"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "delta"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "velocity": true
+            },
+            "required": [
+              "velocity"
+            ]
+          },
+          "then": {
+            "properties": {
+              "on": {
+                "type": "string",
+                "pattern": "^midi:(note|note-on):"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "releaseValue": true
+            },
+            "required": [
+              "releaseValue"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": true
+            },
+            "required": [
+              "value"
+            ]
+          }
+        }
+      ]
     },
     "layer": {
       "type": "object",
@@ -437,6 +629,10 @@
         "to": {
           "$ref": "#/$defs/outMessage"
         },
+        "when": {
+          "$ref": "#/$defs/when",
+          "description": "Send only while the deck's pad mode matches (1.1)."
+        },
         "values": {
           "type": "object",
           "minProperties": 1,
@@ -447,6 +643,10 @@
             "$ref": "#/$defs/midiByte"
           },
           "description": "bool: keys true and false; enum: one key per catalog value."
+        },
+        "otherwise": {
+          "$ref": "#/$defs/midiByte",
+          "description": "Byte for enum values not listed in values (1.1)."
         },
         "scale": {
           "type": "object",
@@ -507,6 +707,9 @@
             }
           }
         },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
         "maxRateHz": {
           "type": "integer",
           "minimum": 1,
@@ -538,8 +741,498 @@
           "required": [
             "text"
           ]
+        },
+        {
+          "properties": {
+            "color": true
+          },
+          "required": [
+            "color"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "otherwise": true
+            },
+            "required": [
+              "otherwise"
+            ]
+          },
+          "then": {
+            "properties": {
+              "values": true
+            },
+            "required": [
+              "values"
+            ]
+          }
         }
       ]
+    },
+    "deckList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4
+      }
+    },
+    "deckSelector": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        {
+          "const": "focused"
+        }
+      ]
+    },
+    "padMode": {
+      "enum": [
+        "hotcue",
+        "loop",
+        "roll",
+        "beatjump",
+        "grid",
+        "stems",
+        "fx"
+      ]
+    },
+    "focus": {
+      "type": "object",
+      "required": [
+        "decks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decks": {
+          "type": "array",
+          "$ref": "#/$defs/deckList",
+          "minItems": 2,
+          "description": "Decks `deck.focused` may point at, in `mapping.focus.cycle` order."
+        },
+        "default": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Focused deck on first connect; defaults to the first of decks."
+        }
+      }
+    },
+    "padModes": {
+      "type": "object",
+      "required": [
+        "decks",
+        "modes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decks": {
+          "$ref": "#/$defs/deckList",
+          "description": "Decks that hold a pad mode."
+        },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/padMode"
+          },
+          "description": "Modes this controller offers; the values of mapping.deck.<d>.pad_mode."
+        },
+        "default": {
+          "$ref": "#/$defs/padMode",
+          "description": "Mode on first connect; defaults to the first of modes."
+        }
+      }
+    },
+    "gridView": {
+      "type": "object",
+      "required": [
+        "rows",
+        "columns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        }
+      },
+      "description": "Size of the controller's window onto the pad grid; view coordinates are offset by mapping.grid.row_offset/column_offset."
+    },
+    "colorName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "rgb": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/midiByte"
+      }
+    },
+    "palette": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "colors"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "index"
+            },
+            "colors": {
+              "type": "object",
+              "required": [
+                "off"
+              ],
+              "maxProperties": 128,
+              "propertyNames": {
+                "$ref": "#/$defs/colorName"
+              },
+              "properties": {
+                "off": {
+                  "$ref": "#/$defs/midiByte"
+                }
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/midiByte"
+              },
+              "description": "Colour name to the device's palette entry (the message's value byte)."
+            },
+            "native": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "flash": {
+                  "type": "object",
+                  "required": [
+                    "channel"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "channel": {
+                      "type": "string",
+                      "pattern": "^ch([1-9]|1[0-6])$"
+                    }
+                  }
+                },
+                "pulse": {
+                  "type": "object",
+                  "required": [
+                    "channel"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "channel": {
+                      "type": "string",
+                      "pattern": "^ch([1-9]|1[0-6])$"
+                    }
+                  }
+                }
+              },
+              "description": "Device-timed blink: the same note-on/cc message on this channel."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "colors"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "rgb"
+            },
+            "colors": {
+              "type": "object",
+              "required": [
+                "off"
+              ],
+              "maxProperties": 128,
+              "propertyNames": {
+                "$ref": "#/$defs/colorName"
+              },
+              "properties": {
+                "off": {
+                  "$ref": "#/$defs/rgb"
+                }
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/rgb"
+              },
+              "description": "Colour name to [r, g, b], 0-127 each, sent as rr gg bb in a sysex template."
+            }
+          }
+        }
+      ]
+    },
+    "colorSpec": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/colorName"
+        },
+        {
+          "type": "object",
+          "required": [
+            "color",
+            "blink"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/colorName"
+            },
+            "blink": {
+              "enum": [
+                "flash",
+                "pulse"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "color": {
+      "type": "object",
+      "required": [
+        "palette",
+        "map"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "palette": {
+          "$ref": "#/$defs/colorName"
+        },
+        "map": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/colorSpec"
+          },
+          "description": "bool: true/false; enum: catalog values. Keys not listed use otherwise."
+        },
+        "otherwise": {
+          "$ref": "#/$defs/colorSpec"
+        }
+      }
+    },
+    "when": {
+      "type": "object",
+      "required": [
+        "padMode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "deck": {
+          "$ref": "#/$defs/deckSelector",
+          "default": "focused"
+        },
+        "padMode": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/padMode"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/padMode"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "velocity": {
+      "type": "object",
+      "required": [
+        "control"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/writableControl",
+          "description": "A float target written from the press velocity before the binding's own action."
+        },
+        "range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "curve": {
+          "enum": [
+            "linear",
+            "log",
+            "exp"
+          ],
+          "default": "linear"
+        }
+      }
+    },
+    "command": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^((deck|mixer|clock|grid|clip|fx|library|crate|track|analysis|stems|set|export|view)(\\.[a-z][a-z0-9_]*)+|app\\.(undo|redo))$",
+      "description": "A control registry command id (docs/control.md); of the app namespace only app.undo and app.redo. The loader refuses ids the registry does not have and commands that are read, job, heavy or declare paths."
+    },
+    "input10": {
+      "type": "object",
+      "properties": {
+        "command": false,
+        "releaseValue": false,
+        "when": false,
+        "velocity": false,
+        "params": false,
+        "delta": false
+      }
+    },
+    "commandParams": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "not": {
+              "type": "object"
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "$from": false
+            }
+          },
+          {
+            "$ref": "#/$defs/paramFrom"
+          }
+        ]
+      },
+      "description": "Fixed params of the command, validated by the loader against the registry's params schema with each $from value treated as present; the executor validates the filled params at fire time."
+    },
+    "paramFrom": {
+      "type": "object",
+      "required": [
+        "$from"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "$from": {
+          "enum": [
+            "mapping.focus",
+            "focus.deck",
+            "selection.tracks",
+            "selection.crate"
+          ]
+        }
+      },
+      "description": "Filled when the input fires: mapping.focus is this mapping instance's focused deck (needs top-level focus); the others as registry shortcuts."
+    },
+    "commandDelta": {
+      "type": "object",
+      "required": [
+        "param"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "param": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Numeric param that receives the encoder delta."
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000,
+          "default": 1,
+          "description": "Param units per tick (after sensitivity)."
+        }
+      }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": 1
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "focus": false,
+          "padModes": false,
+          "grid": false,
+          "palettes": false,
+          "blinkMaxHz": false,
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/input10"
+            }
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "inputs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/input10"
+                  }
+                }
+              }
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "color": false,
+                "otherwise": false,
+                "when": false
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

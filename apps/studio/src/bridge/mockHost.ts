@@ -1,5 +1,8 @@
-import { AutomixError, HostError, type Accelerator, type AutomixArrangement, type AutomixBridge, type HardwareBridge, type HardwareNotice, type HardwareSnapshot, type AuthState, type HostBridge, type PluginInfo, type PreparedTrack, type SourceBrowse, type StemJobEvent, type Track } from "./host";
-import type { StemCacheRef } from "./engine";
+import { DEMO_GPU, demoCatalog, entryByHash, gridBeats, hashHex, LOCAL_SOURCE as LOCAL_ID, MINT_SOURCE as MINT_ID, sourceTrack, STEM_MODEL, type CatalogEntry } from "./mock/catalog";
+import type { MockLibrary } from "./mock/library";
+import { HostError, type Accelerator, type HardwareBridge, type HardwareNotice, type HardwareSnapshot, type AuthState, type HostBridge, type PluginInfo, type PreparedTrack, type SourceBrowse, type StemJobEvent, type Track } from "./host";
+import type { EngineBridge, StemCacheRef } from "./engine";
+import { MockAutomix } from "./mock/automix";
 import { mockWaveform } from "./mockWaveform";
 import { parseWaveform, type WaveformData } from "./waveform";
 
@@ -7,37 +10,17 @@ export interface MockHostOptions {
   /** Milliseconds each call takes; 0 in tests. */
   readonly latencyMs?: number;
   readonly splitMs?: number;
+  /** The library a finished split marks (`has_stems`), when the demo runs. */
+  readonly library?: MockLibrary;
+  /** The engine the set player drives when a set plays; without one a set only reports itself running. */
+  readonly engine?: EngineBridge;
 }
 
-const LOCAL_ID = "local-files";
+/** Where the nominal grid of a track the catalog does not know starts, in seconds. */
 const FIRST_BEAT = 0.2;
-const MINT_ID = "mint";
-const ADJECTIVES = ["Amber", "Hollow", "Neon", "Quiet", "Velvet", "Paper", "Static", "Golden", "Midnight", "Slow"];
-const NOUNS = ["Harbor", "Signal", "Garden", "Engine", "Lantern", "Circuit", "Meadow", "Orbit", "Station", "Echo"];
-const ARTISTS = ["The Test Cards", "Fictional Friends", "Sample Rate", "Low Latency", "Dry Run"];
-const KEYS = ["1A", "4A", "6B", "8A", "9B", "11A"];
 
-/** Fictional library: generated, never real titles or private data. */
-const makeTracks = (prefix: string, count: number): Track[] =>
-  Array.from({ length: count }, (_, at) => ({
-    id: `${prefix}-${at + 1}`,
-    title: `${ADJECTIVES[at % ADJECTIVES.length]} ${NOUNS[(at * 3) % NOUNS.length]}`,
-    artist: ARTISTS[at % ARTISTS.length]!,
-    album: `Test Set ${(at % 4) + 1}`,
-    durationSec: 150 + ((at * 37) % 150),
-    bpm: 100 + ((at * 7) % 50),
-    key: KEYS[at % KEYS.length]!,
-  }));
-
-const hashHex = (text: string): string => {
-  let out = "";
-  for (let round = 0; out.length < 64; round += 1) {
-    let h = 2166136261 ^ round;
-    for (const char of text) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
-    out += (h >>> 0).toString(16).padStart(8, "0");
-  }
-  return out.slice(0, 64);
-};
+/** The sources list the shared demo catalog: local files first, then the Mint server's tracks. */
+const sourceEntries = (pluginId: string): readonly CatalogEntry[] => demoCatalog().filter((entry) => entry.plugin_id === pluginId);
 
 const INITIAL_PLUGINS: readonly PluginInfo[] = [
   {
@@ -97,47 +80,12 @@ class MockHardware implements HardwareBridge {
   }
 }
 
-/** Lays the tracks end to end with a fade between them. It is a stand-in for `crates/automix`, which only the Rust host runs. */
-class MockAutomix implements AutomixBridge {
-  private running = false;
-
-  async plan(request: Parameters<AutomixBridge["plan"]>[0]): Promise<AutomixArrangement> {
-    const usable = request.tracks.filter((track) => track.stems.state === "ready");
-    if (usable.length === 0) throw new AutomixError("no_usable_track", "No track with ready stems to place.", []);
-    const base = request.base;
-    const songs = usable.map((track, at) => {
-      const kept = base?.songs.find((song) => song.locked && song.track.track_id === track.track.track_id);
-      return kept ?? {
-        id: `song-${at + 1}`, track: track.track, track_hash: track.track_hash, model_id: track.stems.model_id ?? "mock-4stem", at_beat: at * 64, start_beat: 0, beats: 64,
-        counting: 1, shift_semitones: 0, locked: false, origin: "auto" as const,
-      };
-    });
-    return {
-      schema_version: 1, id: "mock-arrangement", revision: (base?.revision ?? 0) + 1, songs, total_beats: songs.length * 64, diagnostics: [],
-      transitions: songs.slice(1).map((song, at) => ({ id: `t-${at + 1}`, kind: "fade", from_song: songs[at]!.id, to_song: song.id, at_beat: song.at_beat, beats: 16, locked: false, origin: "auto" as const })),
-    };
-  }
-
-  async apply(arrangement: AutomixArrangement) {
-    this.running = true;
-    return { commands: arrangement.songs.length * 8, warnings: [] };
-  }
-
-  async stop(): Promise<void> {
-    this.running = false;
-  }
-
-  async status() {
-    return { active: this.running, total: 0, sent: 0, waiting: 0, pending: 0 };
-  }
-}
-
 /** In-memory host with fictional plugins and tracks. It answers like docs/plugin-api.md says a host would; it does no real work. */
 export class MockHost implements HostBridge {
   readonly label = "Mock host (fictional plugins)";
   private plugins: PluginInfo[] = INITIAL_PLUGINS.map((plugin) => ({ ...plugin }));
   readonly hardware = new MockHardware();
-  readonly automix = new MockAutomix();
+  readonly automix: MockAutomix;
   private readonly auth = new Map<string, AuthState>([[MINT_ID, { state: "signed-out" }]]);
   private readonly changed = new Set<() => void>();
   private readonly stemListeners = new Set<(event: StemJobEvent) => void>();
@@ -145,7 +93,11 @@ export class MockHost implements HostBridge {
   /** What `waveform` draws for each prepared track hash. */
   private readonly shapes = new Map<string, { seconds: number; bpm: number; firstBeat: number }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly library = new Map<string, Track[]>([[LOCAL_ID, makeTracks("local", 400)], [MINT_ID, makeTracks("mint", 60)]]);
+  private readonly entries = new Map<string, Map<string, CatalogEntry>>(
+    [LOCAL_ID, MINT_ID].map((id) => [id, new Map(sourceEntries(id).map((entry) => [entry.track_id, entry]))]),
+  );
+  private readonly sourceTracks = new Map<string, Track[]>([LOCAL_ID, MINT_ID].map((id) => [id, sourceEntries(id).map(sourceTrack)]));
+  private readonly libraryLink: MockLibrary | undefined;
   private failNextSplit = false;
   private readonly latencyMs: number;
   private readonly splitMs: number;
@@ -153,7 +105,9 @@ export class MockHost implements HostBridge {
   constructor(options: MockHostOptions = {}) {
     this.latencyMs = options.latencyMs ?? 250;
     this.splitMs = options.splitMs ?? 2400;
-    for (const track of this.library.get(LOCAL_ID)!.slice(0, 20)) this.cached.add(track.id);
+    this.libraryLink = options.library;
+    this.automix = new MockAutomix(options.engine ?? null, this.latencyMs);
+    for (const source of this.entries.values()) for (const entry of source.values()) if (entry.hasStems) this.cached.add(entry.track_id);
   }
 
   async listPlugins(): Promise<readonly PluginInfo[]> {
@@ -203,7 +157,7 @@ export class MockHost implements HostBridge {
     this.assertRunning(plugin);
     if ((this.auth.get(pluginId) ?? { state: "signed-in" }).state !== "signed-in") throw new HostError("unauthenticated", plugin.id, plugin.name, "Sign in to browse this source.");
     const needle = query.trim().toLowerCase();
-    const tracks = (this.library.get(pluginId) ?? []).filter((track) => `${track.title} ${track.artist}`.toLowerCase().includes(needle));
+    const tracks = (this.sourceTracks.get(pluginId) ?? []).filter((track) => `${track.title} ${track.artist} ${track.album ?? ""}`.toLowerCase().includes(needle));
     return { tracks, stemReady: new Set(tracks.filter((track) => this.cached.has(track.id)).map((track) => track.id)) };
   }
 
@@ -238,17 +192,31 @@ export class MockHost implements HostBridge {
     const plugin = this.plugin(pluginId);
     this.assertRunning(plugin);
     if (!plugin.capabilities?.includes("resolve")) throw new HostError("unsupported", plugin.id, plugin.name, "This source is browse-only: its songs cannot be loaded on a deck yet.");
+    const entry = this.entries.get(pluginId)?.get(track.id);
+    if (entry?.missing) throw new HostError("not_found", plugin.id, plugin.name, `The file of "${track.title}" is missing (${entry.file?.path ?? track.id}). Relocate it in the library.`);
     const job_id = jobId;
-    const stems = { track_hash: hashHex(`${pluginId}/${track.id}`), model_id: "mock-4stem" };
+    const stems = { track_hash: hashHex(`${pluginId}/${track.id}`), model_id: STEM_MODEL };
     const hit = this.cached.has(track.id);
-    this.stemEvent({ type: "stems.started", job_id, ...stems, provider: "cpu", device: "Mock CPU" });
+    this.stemEvent({ type: "stems.started", job_id, ...stems, provider: "cuda", device: DEMO_GPU });
     if (hit) this.stemEvent({ type: "stems.done", job_id, ...stems, cached: true });
-    else await this.split(job_id, stems, track);
+    else {
+      await this.split(job_id, stems, track);
+      if (this.libraryLink) {
+        const link = this.libraryLink;
+        link.tracksLookup({ plugin_id: pluginId, track_id: track.id }).then((stored) => link.markStems(stored.uid), () => undefined);
+      }
+    }
     this.cached.add(track.id);
-    const bpm = track.bpm ?? 120;
-    this.shapes.set(stems.track_hash, { seconds: track.durationSec ?? 180, bpm, firstBeat: FIRST_BEAT });
-    const count = Math.ceil(((track.durationSec ?? 180) * bpm) / 60);
-    return { track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: track.durationSec ?? 180, beat_grid: { beats: Array.from({ length: count }, (_, at) => FIRST_BEAT + (at * 60) / bpm), bpm, downbeat_index: 0, beats_per_bar: 4 }, job_id };
+    const seconds = entry ? entry.durationMs / 1000 : track.durationSec ?? 180;
+    // A beatless track still gets the host's nominal grid (PreparedTrack requires one), marked untrusted.
+    const bpm = entry?.bpm ?? track.bpm ?? 120;
+    const firstBeat = entry?.firstBeat ?? FIRST_BEAT;
+    this.shapes.set(stems.track_hash, { seconds, bpm, firstBeat });
+    const beats = entry && entry.bpm !== null ? gridBeats(entry) : Array.from({ length: Math.ceil((seconds * bpm) / 60) }, (_, at) => firstBeat + (at * 60) / bpm);
+    return {
+      track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: seconds, beat_grid: { beats, bpm, downbeat_index: 0, beats_per_bar: 4 }, job_id,
+      grid_trust: entry ? (entry.bpm === null ? 0 : entry.gridTrust) : null,
+    };
   }
 
   onStemJob(listener: (event: StemJobEvent) => void): () => void {
@@ -260,15 +228,17 @@ export class MockHost implements HostBridge {
     await this.delay();
     const shape = this.shapes.get(stems.track_hash);
     if (!shape) throw new HostError("not_found", "stems", "Waveform", "The stems of this track are not split yet.");
-    return parseWaveform(mockWaveform(stems.track_hash, shape.seconds, shape.bpm, shape.firstBeat));
+    const entry = entryByHash(stems.track_hash);
+    return parseWaveform(entry ? mockWaveform(stems.track_hash, entry.durationMs / 1000, entry.bpm ?? shape.bpm, entry.firstBeat, entry.sung) : mockWaveform(stems.track_hash, shape.seconds, shape.bpm, shape.firstBeat));
   }
 
   async accelerators(): Promise<readonly Accelerator[]> {
     await this.delay();
     return [
-      { provider: "cuda", state: "unavailable", reason: "The mock host has no GPU runtime." },
-      { provider: "directml", state: "unavailable", reason: "The mock host has no GPU runtime." },
-      { provider: "cpu", state: "active" },
+      { provider: "cuda", state: "active" },
+      { provider: "directml", state: "available" },
+      { provider: "cpu", state: "available" },
+      { provider: "coreml", state: "unavailable", reason: "Core ML runs on macOS only." },
     ];
   }
 
@@ -291,11 +261,11 @@ export class MockHost implements HostBridge {
       if (this.failNextSplit && step === 6) {
         this.failNextSplit = false;
         this.stemEvent({ type: "stems.failed", job_id, error_code: "out_of_memory", message: `Ran out of memory splitting "${track.title}".` });
-        throw new HostError("internal", "stems", "Stem splitter", `Ran out of memory splitting "${track.title}" on Mock CPU.`);
+        throw new HostError("internal", "stems", "Stem splitter", `Ran out of GPU memory splitting "${track.title}" on ${DEMO_GPU}.`);
       }
       this.stemEvent({ type: "stems.progress", job_id, stage: stages[Math.min(2, Math.floor((step - 1) / 4))]!, fraction: step / steps, eta_seconds: ((steps - step) * this.splitMs) / steps / 1000 });
     }
-    this.stemEvent({ type: "stems.done", job_id, ...stems, cached: false, rtf: 12 });
+    this.stemEvent({ type: "stems.done", job_id, ...stems, cached: false, rtf: 22.4 });
   }
 
   private stemEvent(event: StemJobEvent): void {

@@ -1,0 +1,1 @@
+{"id":2,"ok":false,"command":"deck.play","error":{"code":"failed","message":"Deck 1 has no track.","domain":"engine","domain_code":"deck_empty"}}

@@ -1,0 +1,1 @@
+{"id":"org.mint.source.local-files","version":"1.1.0","name":"Local files","apiVersion":"1","entry":{"transport":"stdio","command":["./local-files"]},"extensionPoints":["source"],"source":{"capabilities":["browse","watch"],"auth":{"kind":"folder"}},"permissions":{"folders":["user-selected"]}}

@@ -7,7 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --outfile=dist/server.mjs",
-    "test": "npm run typecheck && npm run build && node --import tsx --test \"test/*.test.ts\""
+    "test": "npm run typecheck && npm run build && node --import tsx --test \"test/*.test.ts\"",
+    "bench": "npm run build && node --import tsx test/bench.ts"
   },
   "engines": {
     "node": ">=22"

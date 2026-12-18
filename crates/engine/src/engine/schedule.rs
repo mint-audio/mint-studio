@@ -17,6 +17,8 @@ pub(super) struct Scheduled {
     frame: u64,
     /// The callback holds it and acks it when it fires; otherwise only deck workers do, and it was acked on acceptance.
     mixer: bool,
+    /// It waits for a clock time, so `frame` is only where the clock was expected to reach it.
+    clock: bool,
     cancelling: bool,
     undo: Undo,
 }
@@ -29,7 +31,12 @@ struct Undo {
     setting: Option<(Setting, Option<ControlValue>, ControlValue)>,
     /// Decks whose mirror the command changed, before and after.
     decks: Vec<(usize, Mirror, Mirror)>,
+    /// Effect slots (rack, slot) whose unit the command changed, before and after, and the slot's parameter values
+    /// before, which a new unit cleared.
+    units: Vec<((usize, usize), Unit, Unit, Vec<(Setting, ControlValue)>)>,
 }
+
+type Unit = Option<(FxUnitId, u8)>;
 
 /// What the control side reports of a deck that a scheduled command changes on acceptance.
 #[derive(Clone, Copy, PartialEq)]
@@ -39,11 +46,15 @@ pub(super) struct Mirror {
     pitch: f64,
     sync: SyncMode,
     sync_to: Option<usize>,
+    sync_clock: bool,
+    slip: bool,
+    reverse: bool,
+    censor: bool,
 }
 
 impl Mirror {
     fn of(slot: &Slot) -> Self {
-        Self { tempo: slot.tempo, keylock: slot.keylock, pitch: slot.pitch, sync: slot.sync, sync_to: slot.sync_to }
+        Self { tempo: slot.tempo, keylock: slot.keylock, pitch: slot.pitch, sync: slot.sync, sync_to: slot.sync_to, sync_clock: slot.sync_clock, slip: slot.slip, reverse: slot.reverse, censor: slot.censor }
     }
 
     /// Puts back each field the command changed that nothing has changed since.
@@ -57,9 +68,19 @@ impl Mirror {
         if slot.pitch == after.pitch {
             slot.pitch = before.pitch;
         }
-        if slot.sync == after.sync && slot.sync_to == after.sync_to {
+        if slot.slip == after.slip {
+            slot.slip = before.slip;
+        }
+        if slot.reverse == after.reverse {
+            slot.reverse = before.reverse;
+        }
+        if slot.censor == after.censor {
+            slot.censor = before.censor;
+        }
+        if slot.sync == after.sync && slot.sync_to == after.sync_to && slot.sync_clock == after.sync_clock {
             slot.sync = before.sync;
             slot.sync_to = before.sync_to;
+            slot.sync_clock = before.sync_clock;
         }
     }
 }
@@ -67,7 +88,19 @@ impl Mirror {
 /// The control side as it was before the command was accepted.
 pub(super) struct Before {
     decks: [Mirror; DECKS],
+    units: [[Unit; FX_SLOTS]; RACKS],
+    /// Every effect parameter set so far.
+    params: Vec<(Setting, ControlValue)>,
     setting: Option<(Setting, Option<ControlValue>)>,
+}
+
+/// Whether a remembered setting is a parameter of the effect slot `slot` of rack `rack` (the decks, then the master).
+fn of_slot(rack: usize, slot: usize, key: &Setting) -> bool {
+    match *key {
+        (Kind::FxParam, deck, at, _) => deck == rack && at == slot,
+        (Kind::MasterFxParam, _, at, _) => rack == DECKS && at == slot,
+        _ => false,
+    }
 }
 
 /// A withdrawn deck-timeline command is reported for this long after its frame, as the worker's answer can lag.
@@ -78,7 +111,8 @@ impl Engine {
         let token = self.take_token();
         self.scheduling = Some(Scheduling { token, frame: None, mixer: false });
         let setting = Self::setting_of(body).map(|(key, _)| (key, self.settings.get(&key).cloned()));
-        Before { decks: std::array::from_fn(|index| Mirror::of(&self.slots[index])), setting }
+        let params = self.settings.iter().filter(|((kind, ..), _)| matches!(kind, Kind::FxParam | Kind::MasterFxParam)).map(|(key, value)| (*key, value.clone())).collect();
+        Before { decks: std::array::from_fn(|index| Mirror::of(&self.slots[index])), units: self.units.clone(), params, setting }
     }
 
     pub(super) fn end_scheduling(&mut self, command: &Command, before: Before, accepted: bool) {
@@ -88,18 +122,41 @@ impl Engine {
         }
         let transport = match command.body {
             CommandBody::DeckPlay { deck } => Some((deck.get() as usize - 1, frame, true)),
-            CommandBody::DeckPause { deck } => Some((deck.get() as usize - 1, frame + FADE_FRAMES, false)),
+            CommandBody::DeckPause { deck } | CommandBody::DeckFxRelease { deck, .. } => Some((deck.get() as usize - 1, frame + FADE_FRAMES, false)),
             _ => None,
         };
         let setting = before.setting.and_then(|(key, was)| self.settings.get(&key).map(|now| (key, was, now.clone())));
         let decks = (0..DECKS).filter_map(|index| Some((index, before.decks[index], Mirror::of(&self.slots[index]))).filter(|(_, was, now)| was != now)).collect();
-        let undo = Undo { transport, setting, decks };
-        self.scheduled.insert(token, Scheduled { seq: command.seq, client: command.client, tag: command.tag.clone(), frame, mixer, cancelling: false, undo });
+        let units = (0..RACKS)
+            .flat_map(|rack| (0..FX_SLOTS).map(move |slot| (rack, slot)))
+            .filter(|&(rack, slot)| before.units[rack][slot] != self.units[rack][slot])
+            .map(|(rack, slot)| {
+                let params = before.params.iter().filter(|(key, _)| of_slot(rack, slot, key)).cloned().collect();
+                ((rack, slot), before.units[rack][slot].clone(), self.units[rack][slot].clone(), params)
+            })
+            .collect();
+        let undo = Undo { transport, setting, decks, units };
+        let clock = matches!(command.at, Some(At::Clock(_)));
+        self.scheduled.insert(token, Scheduled { seq: command.seq, client: command.client, tag: command.tag.clone(), frame, mixer, clock, cancelling: false, undo });
+    }
+
+    /// A play or pause that waited for a clock time fired at `frame`, which the deck's transport mirror takes.
+    pub(super) fn settle_transport(&mut self, token: u64, frame: u64) {
+        let Some(Scheduled { clock: true, undo: Undo { transport: Some((index, expected, playing)), .. }, .. }) = self.scheduled.get(&token) else { return };
+        let (index, expected, playing) = (*index, *expected, *playing);
+        let actual = if playing { frame } else { frame + FADE_FRAMES };
+        let transport = &mut self.slots[index].transport;
+        if let Some(at) = transport.plan.iter().position(|change| *change == (expected, playing)) {
+            transport.plan.remove(at);
+            transport.set(actual, playing);
+        }
     }
 
     pub(super) fn schedule_cancel(&mut self, command: &Command, filter: &ScheduleMatch) {
         let now = self.frame();
-        let matched: Vec<(u64, bool)> = self.scheduled.iter().filter(|(_, s)| !s.cancelling && s.frame > now && filter.matches(s.client, s.tag.as_ref())).map(|(token, s)| (*token, s.mixer)).collect();
+        let matched: Vec<(u64, bool)> = self.scheduled.iter().filter(|(_, s)| !s.cancelling && (s.frame > now || s.clock) && filter.matches(s.client, s.tag.as_ref())).map(|(token, s)| (*token, s.mixer)).collect();
+        let (withdrawn, kept): (Vec<Command>, Vec<Command>) = std::mem::take(&mut self.clock.deferred).into_iter().partition(|deferred| filter.matches(deferred.client, deferred.tag.as_ref()));
+        self.clock.deferred = kept;
         for (token, mixer) in matched {
             if mixer {
                 if !self.raw(None, Op::Cancel { token }) {
@@ -113,6 +170,9 @@ impl Engine {
             }
         }
         self.ack(command);
+        for deferred in withdrawn {
+            self.emit(EventBody::ScheduleCancelled { seq: deferred.seq, client: deferred.client, tag: deferred.tag });
+        }
     }
 
     fn cancel_deck_events(&self, token: u64) {
@@ -131,7 +191,15 @@ impl Engine {
         if scheduled.mixer {
             self.cancel_deck_events(token);
         }
-        let Undo { transport, setting, decks } = scheduled.undo;
+        let Undo { transport, setting, decks, units } = scheduled.undo;
+        for ((rack, slot), was, set, params) in units {
+            if self.units[rack][slot] == set {
+                self.units[rack][slot] = was;
+                for (key, value) in params {
+                    self.settings.entry(key).or_insert(value);
+                }
+            }
+        }
         if let Some((index, frame, playing)) = transport {
             let plan = &mut self.slots[index].transport.plan;
             if let Some(at) = plan.iter().position(|change| *change == (frame, playing)) {

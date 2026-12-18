@@ -102,47 +102,97 @@ impl Model {
             }
         }
     }
+}
 
-    /// Splits `song` into overlapping chunks advancing by `step` samples and cross-fades the results.
-    /// `tick(done, total)` runs after every chunk; returning `false` cancels.
-    pub fn separate(&mut self, song: &Stereo, step: usize, tick: &mut dyn FnMut(usize, usize) -> bool) -> Result<Separated, SplitError> {
-        let size = self.size;
-        let length = song[0].len();
+impl crate::splitter::Chunker for Model {
+    fn chunk_samples(&self) -> usize {
+        self.size
+    }
+
+    fn fade_samples(&self) -> usize {
+        self.fade()
+    }
+
+    fn run_chunk(&mut self, piece: &Stereo) -> Result<Separated, SplitError> {
+        Model::run_chunk(self, piece)
+    }
+}
+
+/// Overlap-add of one separation pass: chunks advance by `step` samples and are cross-faded. The state lives outside the
+/// session, so a session can be dropped and loaded again between chunks without redoing finished ones.
+pub struct Overlap {
+    size: usize,
+    step: usize,
+    length: usize,
+    fade: Vec<f32>,
+    out: Separated,
+    sum: Vec<f32>,
+    start: isize,
+    done: usize,
+    total: usize,
+}
+
+impl Overlap {
+    pub fn new(size: usize, fade_samples: usize, length: usize, step: usize) -> Self {
         let lead = size - step;
-        let total = (length + lead).div_ceil(step);
-        let mut out: Separated = Vec::new();
-        let mut sum = vec![0f32; length];
-        let fade_len = self.fade() as f32;
-        let fade: Vec<f32> = (0..size).map(|i| ((i.min(size - 1 - i) as f32 + 0.5) / fade_len).min(1.0)).collect();
-        let mut start = -(lead as isize);
-        let mut done = 0;
-        while start < length as isize {
-            let piece = [0, 1].map(|c: usize| (0..size as isize).map(|i| usize::try_from(start + i).ok().and_then(|at| song[c].get(at)).copied().unwrap_or(0.0)).collect::<Vec<f32>>());
-            let found = self.run_chunk(&piece)?;
-            out.resize_with(found.len(), || [vec![0f32; length], vec![0f32; length]]);
-            for i in 0..size {
-                let Ok(at) = usize::try_from(start + i as isize) else { continue };
-                if at >= length {
-                    break;
-                }
-                for (o, f) in out.iter_mut().zip(&found) {
-                    o[0][at] += f[0][i] * fade[i];
-                    o[1][at] += f[1][i] * fade[i];
-                }
-                sum[at] += fade[i];
-            }
-            start += step as isize;
-            done += 1;
-            if !tick(done, total) {
-                return Err(SplitError::cancelled());
-            }
+        let fade_len = fade_samples.max(1) as f32;
+        Self {
+            size,
+            step,
+            length,
+            fade: (0..size).map(|i| ((i.min(size - 1 - i) as f32 + 0.5) / fade_len).min(1.0)).collect(),
+            out: Vec::new(),
+            sum: vec![0f32; length],
+            start: -(lead as isize),
+            done: 0,
+            total: (length + lead).div_ceil(step),
         }
-        for channel in out.iter_mut().flatten() {
-            for (s, w) in channel.iter_mut().zip(&sum) {
+    }
+
+    pub fn finished(&self) -> bool {
+        self.start >= self.length as isize
+    }
+
+    /// The next chunk of `song`, zero-padded at both ends.
+    pub fn piece(&self, song: &Stereo) -> Stereo {
+        [0, 1].map(|c: usize| (0..self.size as isize).map(|i| usize::try_from(self.start + i).ok().and_then(|at| song[c].get(at)).copied().unwrap_or(0.0)).collect())
+    }
+
+    /// Adds the stems of the chunk from [`Overlap::piece`] and moves to the next one.
+    pub fn add(&mut self, found: &Separated) -> Result<(), SplitError> {
+        if found.is_empty() || found.iter().any(|f| f[0].len() != self.size || f[1].len() != self.size) || (!self.out.is_empty() && found.len() != self.out.len()) {
+            return Err(SplitError::new(ErrorCode::ModelIncompatible, "unexpected model output size"));
+        }
+        let length = self.length;
+        self.out.resize_with(found.len(), || [vec![0f32; length], vec![0f32; length]]);
+        for i in 0..self.size {
+            let Ok(at) = usize::try_from(self.start + i as isize) else { continue };
+            if at >= length {
+                break;
+            }
+            for (o, f) in self.out.iter_mut().zip(found) {
+                o[0][at] += f[0][i] * self.fade[i];
+                o[1][at] += f[1][i] * self.fade[i];
+            }
+            self.sum[at] += self.fade[i];
+        }
+        self.start += self.step as isize;
+        self.done += 1;
+        Ok(())
+    }
+
+    /// Chunks done and the total.
+    pub fn progress(&self) -> (usize, usize) {
+        (self.done, self.total)
+    }
+
+    pub fn finish(mut self) -> Separated {
+        for channel in self.out.iter_mut().flatten() {
+            for (s, w) in channel.iter_mut().zip(&self.sum) {
                 *s /= w.max(1e-6);
             }
         }
-        Ok(out)
+        self.out
     }
 }
 

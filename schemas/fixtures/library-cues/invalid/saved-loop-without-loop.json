@@ -1,0 +1,16 @@
+{
+  "track": "01JF8Z3K7Q0000000000000001",
+  "cues": [
+    {
+      "uid": "01JF8Z3K7Q0000000000000302",
+      "kind": "loop",
+      "index": 2,
+      "name": "",
+      "colour": null,
+      "position_ms": 1,
+      "position_beats": 0,
+      "loop": null,
+      "active_loop": false
+    }
+  ]
+}

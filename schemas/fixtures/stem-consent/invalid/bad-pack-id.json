@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "licenses": [],
+  "local_packs": [{ "pack_id": "rocm-linux", "manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000003", "accepted_at": "2026-12-17T10:02:00Z" }]
+}

@@ -8,9 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use mint_studio_stems::provision::{pack_id, DataDirs, InstallOptions, Provisioner};
+use mint_studio_stems::device::{cpu_device, Device};
+use mint_studio_stems::policy::os_order;
+use mint_studio_stems::provision::{pack_id, DataDirs, InstallOptions, PlanRequest, Provisioner, DEFAULT_MODEL};
 use mint_studio_stems::splitter::CancelToken;
-use mint_studio_stems::types::{AnalysisTask, Asset, ModelSource, ModelState, PackSource, PackState, ProvisionErrorCode as Code, ProvisionEventKind, ProvisionStage, Provider, Sources};
+use mint_studio_stems::types::{
+    AnalysisTask, Asset, BenchFile, BenchResult, BenchStatus, ConsentFile, ErrorCode, ModelSource, ModelState, PackSource, PackState, ProvisionErrorCode as Code, ProvisionEventKind,
+    ProvisionStage, Provider, Sources, StepState,
+};
 use mint_studio_stems::ProvisionError;
 use sha2::{Digest, Sha256};
 
@@ -446,4 +451,273 @@ fn an_analysis_model_may_not_reuse_a_weights_file_name_with_other_weights() {
     let path = s.path("data/models/analysis/tiny-beats.json");
     fs::write(&path, fs::read_to_string(&path).unwrap().replace("tiny-beats.onnx", "tiny.onnx")).unwrap();
     assert_eq!(Provisioner::new(s.dirs(), Sources::default()).err().map(|e| e.code), Some(Code::ManifestInvalid));
+}
+
+// ---- app setup: sources, plan, consent, manual drop ----
+
+#[test]
+fn effective_sources_merge_the_user_file_over_the_pinned_defaults() {
+    let s = Setup::new();
+    let defaults = Sources::effective(None).unwrap();
+    let p = Provisioner::new(s.dirs(), defaults).unwrap();
+    let status = p.status();
+    let htdemucs = status.models.iter().find(|m| m.model_id == DEFAULT_MODEL).unwrap();
+    assert!(htdemucs.source_configured, "the built-in weights are pinned to a public revision");
+    assert!(status.analysis_models.iter().filter(|m| m.model_id != "tiny-beats").all(|m| !m.source_configured), "analysis models have no default location");
+    assert!(status.runtime_packs.iter().all(|r| !r.source_configured), "runtime packs have no default location");
+
+    let pack = s.pack(&[(LIBRARY, b"runtime")]);
+    let user = s.path("sources.json");
+    let mirror = s.path("mirror/htdemucs.onnx").to_string_lossy().into_owned();
+    let text = serde_json::json!({ "schema_version": 1, "models": { "tiny": { "url": mirror } }, "runtime_packs": { pack_id(Provider::Cpu): { "manifest": pack.manifest, "sha256": pack.sha256 } } });
+    fs::write(&user, text.to_string()).unwrap();
+    let merged = Sources::effective(Some(&user)).unwrap();
+    assert_eq!(merged.models["tiny"].url, mirror);
+    assert_eq!(merged.runtime_packs[&pack_id(Provider::Cpu)], pack);
+    let p = Provisioner::new(s.dirs(), merged).unwrap();
+    assert!(p.status().runtime_packs.iter().find(|r| r.provider == Provider::Cpu).unwrap().source_configured);
+    assert!(p.status().models.iter().find(|m| m.model_id == DEFAULT_MODEL).unwrap().source_configured, "defaults survive for other ids");
+
+    fs::write(&user, r#"{ "schema_version": 1, "runtime_packs": { "cpu-linux": { "manifest": "/p/pack.json", "sha256": "latest" } } }"#).unwrap();
+    assert_eq!(Sources::effective(Some(&user)).unwrap_err().code, Code::ManifestInvalid, "an unpinned pack is refused");
+}
+
+/// The tiny model allowed on every provider, so the first GPU provider of this OS is a candidate.
+fn any_provider(s: &Setup) {
+    let path = s.path("data/models/tiny.json");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace(r#""providers": ["cuda", "cpu"]"#, r#""providers": ["cuda", "directml", "coreml", "cpu"]"#)).unwrap();
+}
+
+fn first_gpu() -> Provider {
+    os_order()[0]
+}
+
+fn gpu_device(name: &str, vram_mb: u64, integrated: bool) -> Device {
+    Device { provider: first_gpu(), index: 0, name: name.into(), driver_version: "551.23".into(), vram_total_mb: Some(vram_mb), vram_free_mb: Some(vram_mb), integrated }
+}
+
+/// A machine with exactly `gpus` for the first GPU provider of this OS, and a CPU.
+fn machine(p: Provisioner, gpus: Vec<Device>) -> Provisioner {
+    p.with_devices(move |provider| match provider {
+        Provider::Cpu => vec![cpu_device()],
+        p if p == first_gpu() => gpus.clone(),
+        _ => Vec::new(),
+    })
+}
+
+fn bench_result(device: &Device, status: BenchStatus, sha256: &str, rtf: Option<f64>) -> BenchResult {
+    BenchResult {
+        provider: device.provider,
+        device: device.bench_device(),
+        ort_version: "1.32.0".into(),
+        model_id: "tiny".into(),
+        model_sha256: sha256.into(),
+        status,
+        error_code: (status != BenchStatus::Ok).then_some(ErrorCode::ProviderCrashed),
+        reason: (status != BenchStatus::Ok).then(|| "driver reset".into()),
+        timeout_seconds: 120,
+        first_chunk_seconds: rtf.map(|_| 1.0),
+        steady_chunk_seconds: rtf.map(|_| 0.5),
+        projected_rtf: rtf,
+        peak_vram_mb: None,
+        blacklisted: (status != BenchStatus::Ok).then_some(true),
+        measured_at: "2026-12-17T10:00:00Z".into(),
+    }
+}
+
+fn write_bench(s: &Setup, results: Vec<BenchResult>) {
+    fs::create_dir_all(s.path("data/cache")).unwrap();
+    fs::write(s.path("data/cache/bench.json"), serde_json::to_string(&BenchFile { schema_version: 1, results }).unwrap()).unwrap();
+}
+
+#[test]
+fn plan_picks_a_discrete_gpu_with_enough_vram_else_the_cpu_and_says_why() {
+    let s = Setup::new();
+    any_provider(&s);
+    let request = PlanRequest { model_id: Some("tiny"), analysis: false };
+    let plan = |gpus: Vec<Device>| machine(s.local(), gpus).plan(&request).unwrap();
+
+    // A GPU the model fits on is not expected without a runtime pack for it: none installed and no source configured.
+    let packless = plan(vec![gpu_device("Test RTX", 12288, false)]);
+    assert_eq!(packless.expected.provider, Provider::Cpu);
+    assert!(packless.reason.starts_with("No ") && packless.reason.ends_with(" runtime pack is available; Tiny runs on the CPU."), "{}", packless.reason);
+    assert!(packless.steps.iter().all(|step| step.asset != Asset::runtime_pack(&pack_id(first_gpu()))), "and the plan installs none");
+
+    // With a source for the GPU pack, its install is a step and the GPU is expected.
+    let gpu_pack = PackSource { manifest: s.path("packs/gpu/pack.json").to_string_lossy().into_owned(), sha256: "0".repeat(64) };
+    let mut sources = s.model_source(s.path("source/tiny.onnx").to_string_lossy().into_owned());
+    sources.runtime_packs.insert(pack_id(first_gpu()), gpu_pack);
+    let sourced = machine(Provisioner::new(s.dirs(), sources).unwrap(), vec![gpu_device("Test RTX", 12288, false)]).plan(&request).unwrap();
+    assert_eq!(sourced.expected.provider, first_gpu());
+    assert!(sourced.steps.iter().any(|step| step.asset == Asset::runtime_pack(&pack_id(first_gpu()))));
+
+    // A pack placed by hand counts as installed.
+    fs::create_dir_all(s.path("data/runtime").join(first_gpu().as_str())).unwrap();
+    fs::write(s.path("data/runtime").join(first_gpu().as_str()).join(LIBRARY), b"runtime").unwrap();
+    let ready = plan(vec![gpu_device("Test RTX", 12288, false)]);
+    assert_eq!((ready.expected.provider, ready.expected.device.as_str()), (first_gpu(), "Test RTX"));
+    assert!(ready.benchmark_needed && ready.expected.projected_rtf.is_none());
+
+    let integrated = plan(vec![gpu_device("Test 760M", 512, true)]);
+    assert_eq!(integrated.expected.provider, Provider::Cpu);
+    assert_eq!(integrated.reason, "Test 760M is integrated; Tiny runs on the CPU.");
+
+    let small = plan(vec![gpu_device("Test 2GB", 64, false)]);
+    assert_eq!(small.expected.provider, Provider::Cpu);
+    assert!(small.reason.contains("64 MB VRAM") && small.reason.contains("needs 100 MB"), "{}", small.reason);
+
+    let none = plan(Vec::new());
+    assert_eq!((none.expected.provider, none.expected.device.clone()), (Provider::Cpu, cpu_device().name));
+    assert!(none.reason.starts_with("No discrete GPU"), "{}", none.reason);
+
+    // A device blacklisted for these weights and this driver is passed over; a new driver makes it eligible again.
+    let gpu = gpu_device("Test RTX", 12288, false);
+    write_bench(&s, vec![bench_result(&gpu, BenchStatus::Crashed, &sha(&s.weights), None)]);
+    let blacklisted = plan(vec![gpu.clone()]);
+    assert_eq!(blacklisted.expected.provider, Provider::Cpu);
+    assert_eq!(blacklisted.reason, "Test RTX failed its benchmark (provider_crashed); Tiny runs on the CPU.");
+    let updated = plan(vec![Device { driver_version: "560.1".into(), ..gpu }]);
+    assert_eq!(updated.expected.provider, first_gpu());
+}
+
+#[test]
+fn plan_uses_a_current_benchmark_for_the_projection() {
+    let s = Setup::new();
+    let installed = s.pack(&[(LIBRARY, b"runtime")]);
+    install(&s.with_pack(installed), &Asset::runtime_pack(&pack_id(Provider::Cpu)), InstallOptions::default(), &CancelToken::default()).0.unwrap();
+    let cpu = cpu_device();
+    let request = PlanRequest { model_id: Some("tiny"), analysis: false };
+    let p = machine(s.local(), Vec::new());
+
+    write_bench(&s, vec![bench_result(&cpu, BenchStatus::Ok, "0000000000000000000000000000000000000000000000000000000000000000", Some(2.0))]);
+    assert!(p.plan(&request).unwrap().benchmark_needed, "a result for other weights is not current");
+
+    write_bench(&s, vec![bench_result(&cpu, BenchStatus::Ok, &sha(&s.weights), Some(2.0))]);
+    let plan = p.plan(&request).unwrap();
+    assert_eq!(plan.expected.projected_rtf, Some(2.0));
+    assert!(!plan.benchmark_needed);
+}
+
+#[test]
+fn plan_steps_follow_required_and_are_ready_after_consent_or_blocked_without_a_source() {
+    let s = Setup::new();
+    analysis_plugin(&s, false);
+    let cpu_pack = Asset::runtime_pack(&pack_id(Provider::Cpu));
+    let request = PlanRequest { model_id: Some("tiny"), analysis: true };
+
+    let unsourced = machine(Provisioner::new(s.dirs(), Sources::default()).unwrap(), Vec::new()).plan(&request).unwrap();
+    let assets: Vec<&Asset> = unsourced.steps.iter().map(|step| &step.asset).collect();
+    assert_eq!(assets, [&Asset::model("tiny"), &cpu_pack, &Asset::analysis_model("beat-this-small0"), &Asset::analysis_model("keycnn"), &Asset::analysis_model("tiny-beats")], "the CPU pack is listed once");
+    assert!(unsourced.steps.iter().all(|step| step.state == StepState::Blocked && step.blocked_code == Some(Code::SourceMissing)));
+    assert_eq!(unsourced.download_bytes, 0, "blocked steps download nothing");
+    assert!(unsourced.steps[0].license.is_some(), "a blocked step still shows the licence it will need for a manual drop");
+
+    let mut sources = analysis_sources(&s);
+    sources.models.insert("tiny".into(), ModelSource { url: s.path("source/tiny.onnx").to_string_lossy().into_owned() });
+    let p = machine(Provisioner::new(s.dirs(), sources).unwrap(), Vec::new());
+    let plan = p.plan(&request).unwrap();
+    assert_eq!(plan.steps[0].state, StepState::NeedsConsent);
+    assert_eq!(plan.steps[0].remaining_bytes, s.weights.len() as u64);
+    assert_eq!(plan.steps[0].license.as_ref().unwrap().spdx, "MIT");
+    let tiny_beats = plan.steps.iter().find(|step| step.asset == Asset::analysis_model("tiny-beats")).unwrap();
+    assert_eq!(tiny_beats.state, StepState::NeedsConsent);
+    assert_eq!(plan.download_bytes, s.weights.len() as u64 + 1_500_000);
+
+    // Consent is bound to the weights: recorded, the step is ready and install needs no flag.
+    assert!(p.consent(&Asset::model("tiny")).unwrap().is_empty());
+    let recorded = p.record_consent(&Asset::model("tiny")).unwrap();
+    assert_eq!((recorded.len(), recorded[0].sha256.as_str()), (1, sha(&s.weights).as_str()));
+    let stored: ConsentFile = serde_json::from_str(&fs::read_to_string(s.path("data/consent.json")).unwrap()).unwrap();
+    assert_eq!(stored.licenses, recorded);
+    assert_eq!(p.consent(&Asset::model("tiny")).unwrap(), recorded);
+    assert_eq!(p.plan(&request).unwrap().steps[0].state, StepState::Ready);
+    install(&p, &Asset::model("tiny"), InstallOptions::default(), &CancelToken::default()).0.unwrap();
+    assert_eq!(state(&p), ModelState::Installed);
+    let plan = p.plan(&request).unwrap();
+    assert_eq!(plan.steps[0].asset, cpu_pack, "installed weights leave the plan");
+
+    // New weights under the same id ask again.
+    let path = s.path("data/models/tiny.json");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace(&sha(&s.weights), &"a".repeat(64))).unwrap();
+    let changed = machine(Provisioner::new(s.dirs(), Sources::default()).unwrap(), Vec::new());
+    assert!(changed.consent(&Asset::model("tiny")).unwrap().is_empty());
+    assert_eq!(code(install(&changed, &Asset::model("tiny"), InstallOptions::default(), &CancelToken::default()).0), Code::LicenseUnverified);
+}
+
+#[test]
+fn a_hand_picked_weights_file_is_checked_against_the_pinned_hash() {
+    let s = Setup::new();
+    let p = Provisioner::new(s.dirs(), Sources::default()).unwrap();
+    let asset = Asset::model("tiny");
+    let import = |path: &Path| {
+        let mut events = Vec::new();
+        let result = p.import_file("job", &asset, path, &CancelToken::default(), &mut |e| events.push(e.kind));
+        (result, events)
+    };
+    assert_eq!(code(import(&s.path("source/tiny.onnx")).0), Code::LicenseUnverified, "a manual drop needs the stored consent too");
+    p.record_consent(&asset).unwrap();
+
+    let mut corrupt = s.weights.clone();
+    corrupt[7] ^= 0xff;
+    fs::write(s.path("corrupt.onnx"), &corrupt).unwrap();
+    let (result, events) = import(&s.path("corrupt.onnx"));
+    assert_eq!(code(result), Code::ChecksumMismatch);
+    assert_eq!(failed_code(&events), Some(Code::ChecksumMismatch));
+    fs::write(s.path("short.onnx"), &s.weights[..1000]).unwrap();
+    assert_eq!(code(import(&s.path("short.onnx")).0), Code::ChecksumMismatch);
+    assert!(!s.path("data/models/tiny.onnx").exists(), "a mismatch places nothing");
+    assert_eq!(fs::read_dir(s.path("data/models/.downloads")).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "import")).count(), 0);
+
+    let (result, events) = import(&s.path("source/tiny.onnx"));
+    result.unwrap();
+    assert!(events.iter().all(|e| !matches!(e, ProvisionEventKind::Progress { stage: ProvisionStage::Download, .. })), "verify only");
+    assert!(events.iter().any(|e| matches!(e, ProvisionEventKind::Progress { stage: ProvisionStage::Verify, done_bytes, .. } if *done_bytes == s.weights.len() as u64)));
+    assert_eq!(fs::read(s.path("data/models/tiny.onnx")).unwrap(), s.weights);
+    assert_eq!(state(&p), ModelState::Installed, "verified once, remembered");
+    assert!(fs::metadata(s.path("source/tiny.onnx")).is_ok(), "the user's file stays where it was");
+}
+
+#[test]
+fn a_hand_picked_pack_folder_needs_its_manifest_hash_confirmed() {
+    let s = Setup::new();
+    let p = Provisioner::new(s.dirs(), Sources::default()).unwrap();
+    let source = s.pack(&[(LIBRARY, b"runtime library"), ("provider.so", b"provider")]);
+    let dir = s.path("packs/cpu");
+    let id = pack_id(Provider::Cpu);
+    let import = |confirmed: Option<&str>| {
+        let mut events = Vec::new();
+        let result = p.import_pack("job", &id, &dir, confirmed, &CancelToken::default(), &mut |e| events.push(e.kind));
+        (result, events)
+    };
+    let pack_state = || p.status().runtime_packs.into_iter().find(|r| r.provider == Provider::Cpu).unwrap().state;
+
+    let (manifest, hash) = p.read_pack(&id, &dir).unwrap();
+    assert_eq!((hash.as_str(), manifest.files.len()), (source.sha256.as_str(), 2));
+    let (result, events) = import(None);
+    assert_eq!(code(result), Code::PackUnconfirmed);
+    assert_eq!(failed_code(&events), Some(Code::PackUnconfirmed));
+    assert_eq!(code(import(Some(&"0".repeat(64))).0), Code::PackUnconfirmed);
+    assert_eq!(pack_state(), PackState::Missing);
+
+    fs::write(dir.join("provider.so"), b"tampered!").unwrap();
+    assert_eq!(code(import(Some(&hash)).0), Code::ChecksumMismatch);
+    fs::write(dir.join("provider.so"), b"providex").unwrap();
+    assert_eq!(code(import(Some(&hash)).0), Code::ChecksumMismatch, "same size, other bytes");
+    assert_eq!(pack_state(), PackState::Missing, "nothing placed");
+
+    fs::write(dir.join("provider.so"), b"provider").unwrap();
+    let (result, events) = import(Some(&hash));
+    result.unwrap();
+    assert!(events.iter().all(|e| !matches!(e, ProvisionEventKind::Progress { stage: ProvisionStage::Download, .. })), "verify only");
+    assert!(matches!(events.last(), Some(ProvisionEventKind::Done { already_installed: false, .. })));
+    assert_eq!(pack_state(), PackState::Installed);
+    assert_eq!(fs::read(s.path(&format!("data/runtime/cpu/{LIBRARY}"))).unwrap(), b"runtime library");
+    let stored: ConsentFile = serde_json::from_str(&fs::read_to_string(s.path("data/consent.json")).unwrap()).unwrap();
+    assert_eq!((stored.local_packs[0].pack_id.as_str(), stored.local_packs[0].manifest_sha256.as_str()), (id.as_str(), hash.as_str()));
+    assert!(matches!(import(Some(&hash)).1.last(), Some(ProvisionEventKind::Done { already_installed: true, .. })));
+
+    let other_os = if cfg!(windows) { "cpu-linux" } else { "cpu-windows" };
+    assert_eq!(p.read_pack(other_os, &dir).unwrap_err().code, Code::ManifestInvalid);
+    let mut events = Vec::new();
+    assert_eq!(p.import_pack("job", other_os, &dir, Some(&hash), &CancelToken::default(), &mut |e| events.push(e.kind)).unwrap_err().code, Code::ManifestInvalid);
 }

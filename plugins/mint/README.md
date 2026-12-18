@@ -2,7 +2,7 @@
 
 `org.mint.source.mint` — browse, search and metadata of a Mint library over `/api/v1`, with sign-in brokered by the host (OIDC + PKCE, scopes `openid profile library.read`). The plugin never sees a token: every request is `http.fetch` with `auth: "host-bearer"`.
 
-Capabilities: `browse`, `search`, `metadata`, `resolve`, `likes.read`. `resolve` needs an audio endpoint that Mint does not have yet (below). The plugin detects its absence and degrades to browse-only.
+Capabilities: `browse`, `search`, `metadata`, `resolve`, `likes.read`. `resolve` needs Mint's audio endpoint `GET /api/v1/tracks/{id}/audio`, which older servers lack (below). The plugin detects its absence and degrades to browse-only, as the manifest description says.
 
 ## Build and test
 
@@ -31,7 +31,7 @@ Errors: `{"error":{"status","code","message"}}`; 401 → `unauthenticated`, 403 
 | `GET /playlists/{id}?page=N` | `entries[].track`, `hasMore` |
 | `GET /tracks?ids=` | `items[].id,title,artist,album,thumb,duration` (seconds) |
 
-TrackView: `id`, `title`, `artist`, `album`, `durationSec`, `artworkUrl` (relative `/api/artwork/{id}`, made absolute), `explicit`. Mint exposes no bpm or key.
+TrackView: `id`, `title`, `artist`, `album`, `durationSec`, `artworkUrl` (relative `/api/artwork/{id}`, made absolute), `explicit`, and for a host at plugin API revision 1 `year` (omitted when null) and `updatedAt` as `contentChangeToken`. Mint exposes no bpm, key, genre or label; the player items of `GET /tracks?ids=` carry neither year nor update stamp, so a track fetched that way has neither.
 
 `GET /tracks?ids=` is mounted only when the server runs with `MINT_API_BROWSER_AUDIO=1`; without it, `track.get` for a track not seen while browsing is `not_found`. Artwork is the absolute `/api/artwork/{id}` URL; the host fetches it with the account's token, so it is only emitted for https servers (or http on 127.0.0.1).
 

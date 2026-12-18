@@ -1,7 +1,9 @@
 //! Where the engine's callback gets its stream: a device, or the caller when rendering offline.
-use crate::protocol::{ErrorCode, Host, Mode, SampleFormat};
+use crate::protocol::{ErrorCode, Host, Mode, OutputMode, SampleFormat};
 
+mod null;
 mod offline;
+pub use null::{Null, NULL_FRAMES};
 pub use offline::Offline;
 
 #[cfg(not(windows))]
@@ -33,9 +35,13 @@ impl Default for StreamRequest {
 /// What the backend granted.
 #[derive(Clone, Debug)]
 pub struct StreamInfo {
-    /// `None` for an offline stream, which has no host.
+    /// `None` for the null and the offline stream, which have no device.
     pub host: Option<Host>,
-    pub mode: Mode,
+    /// `None` for the null and the offline stream.
+    pub mode: OutputMode,
+    /// Whether the stream pulls frames by itself in real time (a device or the null backend); an offline stream renders
+    /// when it is asked to.
+    pub realtime: bool,
     pub device_id: String,
     pub name: String,
     pub sample_rate: u32,
@@ -93,11 +99,19 @@ pub trait OutputBackend: Send {
     fn open(&self, request: &StreamRequest, device: Option<&str>, render: RenderFactory) -> Result<Box<dyn Stream>, BackendError>;
 
     fn devices(&self) -> Vec<Device>;
+
+    /// The host the devices belong to; `None` for a backend without devices.
+    fn host(&self) -> Option<Host>;
 }
 
 /// An open stream; dropping it stops it.
 pub trait Stream {
     fn info(&self) -> &StreamInfo;
+
+    /// Whether the device went away and the stream stopped playing.
+    fn lost(&self) -> bool {
+        false
+    }
 
     /// Renders frames of interleaved stereo now. Only an offline stream does; a device pulls by itself and answers `None`.
     fn pull(&mut self, _frames: usize) -> Option<Vec<f32>> {

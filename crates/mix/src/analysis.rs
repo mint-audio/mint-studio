@@ -1,6 +1,8 @@
 // Origin: ~/mint/services/mix-rs/src/song.rs (see PORTING.md): `analyse` is `Song::of` (the 16 kHz front end, the beat
 // tracker, the steady grid `fit` slides onto the drum hits and the choice of the first beat of the bar), and `first_of_bar`
-// and `lower` are Mint's. New in Studio: `metre` (a second look at beats 3/2 or 3/4 apart); the result is shaped for the
+// and `lower` are Mint's (`first_of_bar` changed: it sums the bass onset over each hit instead of taking its peak, hears
+// only the chroma blocks inside each beat, only the tracked beats, and weighs each beat of the bar against its own
+// spread). New in Studio: `metre` (a second look at beats 3/2 or 3/4 apart); the result is shaped for the
 // engine's `beat_grid` and automix's track (beats counted from the first beat); the key comes from the summed chroma as in
 // Mint's v3 analyzer; the track energy, section kinds and `has_voice` are Studio's own rules (see the field docs).
 //! What a song is like before it is mixed: tempo, beat grid, key, energy and sections.
@@ -14,7 +16,7 @@ pub use key::{Key, Mode};
 use crate::audio::{Stereo, RATE};
 use crate::grid::{fit, Grid, Onsets, HOP};
 use crate::track::BeatMap;
-use frontend::{frame_time, Frontend, FrontendOutput, BLOCK_SEC, FRAME_RATE};
+use frontend::{chroma_span, frame_time, Frontend, FrontendOutput, BLOCK_SEC, FRAME_RATE};
 
 /// Grids less sure than this are not used. A wrong beat is worse than none.
 pub const SURE: f64 = 0.55;
@@ -111,7 +113,7 @@ pub fn analyse(sound: &Stereo, voice: Option<&Stereo>) -> Result<Analysis, Analy
     let mut bar = usize::from(found.beats_per_bar);
     let mut whole = found.downbeats.first().and_then(|down| fit(&onsets, &found.beats, *down, 0.0, duration)).map(|grid| metre(grid, &onsets, duration));
     if let Some(grid) = whole.as_mut().filter(|whole| whole.trust >= SURE) {
-        let (four, three) = (first_of_bar(*grid, 4, &heard, &found.downbeats), first_of_bar(*grid, 3, &heard, &found.downbeats));
+        let (four, three) = (first_of_bar(*grid, 4, &heard, &found.beats, &found.downbeats), first_of_bar(*grid, 3, &heard, &found.beats, &found.downbeats));
         // Few songs are waltzes, so it takes a clear one.
         let one;
         (bar, one) = if three.1 > four.1 * 1.5 { (3, three.0) } else { (4, four.0) };
@@ -236,18 +238,29 @@ fn sung(sound: &Stereo, voice: &Stereo, from: f64, to: f64) -> bool {
 }
 
 /// The beat that begins a bar: where the bass hits, the chords change and most of the
-/// analysed bars begin. Gives how many beats to move and how clear it is.
-fn first_of_bar(grid: Grid, bar: usize, heard: &FrontendOutput, downbeats: &[f64]) -> (usize, f64) {
+/// analysed bars begin. Gives how many beats to move and how clear it is. Only the grid's lines from the tracker's
+/// first beat to its last (`beats`) are heard: a silent intro or tail would vote too.
+fn first_of_bar(grid: Grid, bar: usize, heard: &FrontendOutput, beats: &[f64], downbeats: &[f64]) -> (usize, f64) {
     let mut votes = vec![0.0f64; bar];
-    let count = ((heard.duration_sec * RATE as f64 - grid.origin) / grid.period) as i64;
-    let first = (-grid.origin / grid.period).ceil() as i64;
+    let line = |seconds: f64| (seconds * RATE as f64 - grid.origin) / grid.period;
+    let (heard_from, heard_to) = (beats.first().copied().unwrap_or(0.0), beats.last().copied().unwrap_or(heard.duration_sec));
+    let count = (line(heard.duration_sec) as i64).min(line(heard_to).round() as i64 + 1);
+    let first = ((-grid.origin / grid.period).ceil() as i64).max(line(heard_from).round() as i64);
     let time = |k: i64| (grid.origin + k as f64 * grid.period) / RATE as f64;
     let deep = |k: i64| {
         let i = ((time(k) - frame_time(0)) * FRAME_RATE).round() as i64;
-        (-2..=2).filter_map(|d| heard.low_onset.get(usize::try_from(i + d).ok()?)).copied().fold(0.0f32, f32::max) as f64
+        // The bass onset summed over the hit: its peak depends on where the hit falls between two frames, which at
+        // 90 bpm repeats every 3 beats and made 4/4 read as 3/4.
+        (-2..=2).filter_map(|d| heard.low_onset.get(usize::try_from(i + d).ok()?)).map(|v| f64::from(*v)).sum::<f64>()
     };
     let notes = |k: i64| {
-        let (from, to) = ((time(k) / BLOCK_SEC).round().max(0.0) as usize, (time(k + 1) / BLOCK_SEC).round().max(0.0) as usize);
+        // The blocks centred in the beat whose chroma window ends before the next beat: a window reaching into the
+        // next beat hears its hit, which moved each bar's change of notes onto the beat before it. A beat too short
+        // for that takes its first block.
+        let (start, end, (first_from, first_to)) = (time(k), time(k + 1), chroma_span(0));
+        let block = |seconds: f64| seconds / BLOCK_SEC;
+        let from = block(start - (first_from + first_to) / 2.0).ceil().max(0.0) as usize;
+        let to = ((block(end - first_to).floor() + 1.0).max(0.0) as usize).max(from + 1);
         let mut sum = [0.0f64; 12];
         for block in heard.blocks.get(from..to.min(heard.blocks.len())).unwrap_or_default() {
             sum.iter_mut().zip(block.chroma).for_each(|(sum, note)| *sum += f64::from(note));
@@ -259,11 +272,21 @@ fn first_of_bar(grid: Grid, bar: usize, heard: &FrontendOutput, downbeats: &[f64
         (first..count).map(deep).collect(),
         (first..count).map(|k| 1.0 - notes(k).iter().zip(notes(k - 1)).map(|(a, b)| a * b).sum::<f64>()).collect(),
     ];
+    // Each kind votes by how far each beat of the bar stands from the mean, in units of how much that beat varies from
+    // bar to bar: a kind that changes the same way every bar (the bass of a louder kick) outvotes one that changes at
+    // random (the notes of drums alone).
     for values in kinds {
         let mean = values.iter().sum::<f64>() / values.len().max(1) as f64;
-        let spread = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len().max(1) as f64).sqrt().max(1e-9);
+        let (mut sums, mut counts) = (vec![0.0f64; bar], vec![0usize; bar]);
         for (k, value) in (first..).zip(&values) {
-            votes[k.rem_euclid(bar as i64) as usize] += (value - mean) / spread / (values.len() as f64 / bar as f64);
+            let beat = k.rem_euclid(bar as i64) as usize;
+            sums[beat] += value;
+            counts[beat] += 1;
+        }
+        let means: Vec<f64> = sums.iter().zip(&counts).map(|(sum, count)| sum / (*count).max(1) as f64).collect();
+        let within = ((first..).zip(&values).map(|(k, value)| (value - means[k.rem_euclid(bar as i64) as usize]).powi(2)).sum::<f64>() / values.len().max(1) as f64).sqrt().max(1e-9);
+        for (vote, beat_mean) in votes.iter_mut().zip(&means) {
+            *vote += (beat_mean - mean) / within;
         }
     }
     for at in downbeats {

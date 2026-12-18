@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mint-studio.dev/schemas/stem-event.schema.json",
   "title": "Stem job event",
-  "description": "Events the stems domain emits for a split job. Exactly one terminal event (done, failed, cancelled) per job.",
+  "description": "Events the stems domain emits for a split job. Exactly one terminal event (done, failed, cancelled) per job; a batch job may be suspended and resumed in between.",
   "type": "object",
   "required": [
     "type",
@@ -15,7 +15,9 @@
         "stems.progress",
         "stems.done",
         "stems.failed",
-        "stems.cancelled"
+        "stems.cancelled",
+        "stems.suspended",
+        "stems.resumed"
       ]
     },
     "job_id": {
@@ -166,6 +168,37 @@
       "properties": {
         "type": {
           "const": "stems.cancelled"
+        },
+        "job_id": true
+      },
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stems.suspended"
+        },
+        "job_id": true,
+        "reason": {
+          "enum": [
+            "deck_load"
+          ]
+        },
+        "session_kept": {
+          "type": "boolean",
+          "description": "True when the loaded model session stays in memory for the resume."
+        }
+      },
+      "required": [
+        "reason",
+        "session_kept"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "stems.resumed"
         },
         "job_id": true
       },

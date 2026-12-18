@@ -2,6 +2,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use rubato::{FftFixedIn, Resampler};
 use sha2::{Digest, Sha256};
@@ -49,6 +50,22 @@ impl PcmBuffer {
         }
         hex(&hasher.finalize())
     }
+}
+
+/// A track decoded and hashed once, shared by the split and other consumers (analysis) without decoding again.
+#[derive(Debug)]
+pub struct DecodedTrack {
+    /// Stereo f32 at the file's own rate.
+    pub pcm: PcmBuffer,
+    /// [`PcmBuffer::content_hash`] of `pcm`: the stem cache's `track_hash`.
+    pub track_hash: String,
+}
+
+/// Decodes and hashes a file once. Every crate decodes through this so the `track_hash` is identical everywhere.
+pub fn decode_track(path: &Path) -> Result<Arc<DecodedTrack>, SplitError> {
+    let pcm = decode_file(path)?;
+    let track_hash = pcm.content_hash();
+    Ok(Arc::new(DecodedTrack { pcm, track_hash }))
 }
 
 fn decode_failed(message: impl std::fmt::Display) -> SplitError {
@@ -127,9 +144,12 @@ pub fn resample(input: &PcmBuffer, to: u32) -> Result<PcmBuffer, SplitError> {
         out[1].extend_from_slice(&block[1]);
         position = end;
     }
-    let tail = resampler.process_partial(Some(&[&input.channels[0][position..], &input.channels[1][position..]]), None).map_err(|e| fail(&e))?;
-    out[0].extend_from_slice(&tail[0]);
-    out[1].extend_from_slice(&tail[1]);
+    // rubato rejects an empty partial block, which a frame count divisible by the chunk size leaves.
+    if position < input.frames() {
+        let tail = resampler.process_partial(Some(&[&input.channels[0][position..], &input.channels[1][position..]]), None).map_err(|e| fail(&e))?;
+        out[0].extend_from_slice(&tail[0]);
+        out[1].extend_from_slice(&tail[1]);
+    }
     let flush = resampler.process_partial(None::<&[&[f32]]>, None).map_err(|e| fail(&e))?;
     out[0].extend_from_slice(&flush[0]);
     out[1].extend_from_slice(&flush[1]);
@@ -158,17 +178,56 @@ pub fn write_stereo(path: &Path, audio: &Stereo, sample_rate: u32, format: Audio
             writer.finalize().map_err(|e| io(&e))
         }
         AudioFormat::Flac => {
-            use flacenc::component::BitRepr;
-            use flacenc::error::Verify;
-            let interleaved: Vec<i32> = (0..audio[0].len()).flat_map(|i| [to_i16(audio[0][i]), to_i16(audio[1][i])]).collect();
-            let config = flacenc::config::Encoder::default().into_verified().map_err(|e| io(&format!("{e:?}")))?;
-            let source = flacenc::source::MemSource::from_samples(&interleaved, 2, 16, sample_rate as usize);
-            let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).map_err(|e| io(&format!("{e:?}")))?;
-            let mut sink = flacenc::bitsink::ByteSink::new();
-            stream.write(&mut sink).map_err(|e| io(&format!("{e:?}")))?;
+            let bytes = encode_flac(audio, sample_rate).map_err(|e| io(&e))?;
             let mut file = File::create(path).map_err(|e| io(&e))?;
-            file.write_all(sink.as_slice()).map_err(|e| io(&e))?;
+            file.write_all(&bytes).map_err(|e| io(&e))?;
             file.sync_all().map_err(|e| io(&e))
         }
     }
+}
+
+/// The largest block size up to 4096 whose last block is full or at least FLAC's minimum (64 frames), so the
+/// stream holds exactly `frames` frames and every block but the last has the same size.
+fn flac_block_size(frames: usize) -> usize {
+    let min = flacenc::constant::MIN_BLOCK_SIZE;
+    (min..=4096).rev().find(|b| frames % b == 0 || frames % b >= min).unwrap_or(4096)
+}
+
+/// 16-bit stereo FLAC holding exactly the given frames: no padded last block, STREAMINFO as libFLAC writes it.
+fn encode_flac(audio: &Stereo, sample_rate: u32) -> Result<Vec<u8>, String> {
+    use flacenc::component::{BitRepr, Stream};
+    use flacenc::error::Verify;
+    use flacenc::source::{Context, Fill, FrameBuf};
+    let frames = audio[0].len();
+    if frames < flacenc::constant::MIN_BLOCK_SIZE {
+        return Err(format!("FLAC needs at least {} frames, got {frames}", flacenc::constant::MIN_BLOCK_SIZE));
+    }
+    let interleaved: Vec<i32> = (0..frames).flat_map(|i| [to_i16(audio[0][i]), to_i16(audio[1][i])]).collect();
+    let config = flacenc::config::Encoder::default().into_verified().map_err(|e| format!("{e:?}"))?;
+    let block = flac_block_size(frames);
+    let mut stream = Stream::new(sample_rate as usize, 2, 16).map_err(|e| format!("{e:?}"))?;
+    let mut buf = FrameBuf::with_size(2, block.min(frames)).map_err(|e| format!("{e:?}"))?;
+    for (n, chunk) in interleaved.chunks(block * 2).enumerate() {
+        if chunk.len() / 2 != buf.size() {
+            buf = FrameBuf::with_size(2, chunk.len() / 2).map_err(|e| format!("{e:?}"))?;
+        }
+        buf.fill_interleaved(chunk).map_err(|e| format!("{e:?}"))?;
+        let frame = flacenc::encode_fixed_size_frame(&config, &buf, n, stream.stream_info()).map_err(|e| format!("{e:?}"))?;
+        stream.add_frame(frame);
+    }
+    // One context over the whole signal, so the MD5 covers exactly the written samples.
+    let mut whole = Context::new(16, 2, frames);
+    whole.fill_interleaved(&interleaved).map_err(|e| format!("{e:?}"))?;
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).map_err(|e| format!("{e:?}"))?;
+    let mut bytes = sink.as_slice().to_vec();
+    if bytes.len() < 42 || &bytes[0..4] != b"fLaC" || bytes[4] & 0x7f != 0 {
+        return Err("no STREAMINFO block".into());
+    }
+    // STREAMINFO (bytes 8..42): in a fixed-block-size stream the minimum block size excludes the shorter last
+    // block (RFC 9639); flacenc counts it, and decoders then refuse the stream or read it as variable-size.
+    let max = [bytes[10], bytes[11]];
+    bytes[8..10].copy_from_slice(&max);
+    bytes[26..42].copy_from_slice(&whole.md5_digest());
+    Ok(bytes)
 }

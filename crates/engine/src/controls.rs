@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 pub enum Ty {
     Bool,
     Float,
+    Int,
     Enum,
     Trigger,
     Relative,
@@ -74,6 +75,38 @@ pub enum Kind {
     MasterLevel,
     CueLevel,
     RecordActive,
+    BeatJump,
+    Quantize,
+    Slip,
+    Reverse,
+    Censor,
+    Trim,
+    LoopRoll,
+    SavedRecall,
+    SavedPresent,
+    FxRelease,
+    Master,
+    ClockBpm,
+    ClockTap,
+    ClockNudge,
+    ClockSource,
+    ClockMasterDeck,
+    ClockBeatPhase,
+    ClockBarPhase,
+    ClipLaunch,
+    ClipState,
+    RowGain,
+    RowMute,
+    RowFilter,
+    RowCue,
+    RowStop,
+    RowLevel,
+    ColumnLaunch,
+    GridQuantize,
+    GridStop,
+    MasterFxOn,
+    MasterFxMix,
+    MasterFxParam,
 }
 
 pub struct Meta {
@@ -96,23 +129,48 @@ impl Kind {
         let unit = Some((0.0, 1.0));
         let meter = Some((0.0, 4.0));
         match self {
-            Play | Cue | Keylock | LoopActive | StemKill | StemSolo | FxOn | EqKill | Pfl | RecordActive => meta(T::Bool, Rw, None, &[]),
-            CueSet | LoopHalve | LoopDouble | BeatgridTap | BeatgridSetDownbeat | HotcueSet | HotcueClear => meta(T::Trigger, Wo, None, &[]),
-            SeekBeats | Jog | JogSearch | BeatgridShift | LoopMove => meta(T::Relative, Wo, None, &[]),
-            JogTouch | HotcueTrigger => meta(T::Bool, Wo, None, &[]),
+            Play | Cue | Keylock | LoopActive | StemKill | StemSolo | FxOn | EqKill | Pfl | RecordActive | Quantize | Slip | Reverse | RowMute | RowCue | MasterFxOn => meta(T::Bool, Rw, None, &[]),
+            CueSet | LoopHalve | LoopDouble | BeatgridTap | BeatgridSetDownbeat | HotcueSet | HotcueClear | SavedRecall | FxRelease | ClockTap | RowStop | ColumnLaunch | GridStop => meta(T::Trigger, Wo, None, &[]),
+            SeekBeats | Jog | JogSearch | BeatgridShift | LoopMove | BeatJump | ClockNudge => meta(T::Relative, Wo, None, &[]),
+            JogTouch | HotcueTrigger | Censor | ClipLaunch => meta(T::Bool, Wo, None, &[]),
             Tempo => meta(T::Float, Rw, Some((0.5, 2.0)), &[]),
             Pitch => meta(T::Float, Rw, Some((-12.0, 12.0)), &[]),
+            Trim => meta(T::Float, Rw, Some((-24.0, 24.0)), &[]),
+            LoopRoll => meta(T::Float, Wo, Some((0.0, 8.0)), &[]),
             Sync => meta(T::Enum, Rw, None, &["off", "tempo", "phase"]),
-            SyncLocked | HotcueActive | Loaded | Ready => meta(T::Bool, Ro, None, &[]),
+            SyncLocked | HotcueActive | Loaded | Ready | SavedPresent | Master => meta(T::Bool, Ro, None, &[]),
             LoopBeats => meta(T::Float, Rw, Some((0.0, 64.0)), &[]),
-            StemGain | Eq | Gain | MasterGain | CueGain => meta(T::Float, Rw, gain, &[]),
-            StemLevel | Level | MasterLevel | CueLevel => meta(T::Float, Ro, meter, &[]),
-            FxMix | FxParam | Fader | CueMix => meta(T::Float, Rw, unit, &[]),
-            Filter | Crossfader => meta(T::Float, Rw, Some((-1.0, 1.0)), &[]),
+            StemGain | Eq | Gain | MasterGain | CueGain | RowGain => meta(T::Float, Rw, gain, &[]),
+            StemLevel | Level | MasterLevel | CueLevel | RowLevel => meta(T::Float, Ro, meter, &[]),
+            FxMix | FxParam | Fader | CueMix | MasterFxMix | MasterFxParam => meta(T::Float, Rw, unit, &[]),
+            Filter | Crossfader | RowFilter => meta(T::Float, Rw, Some((-1.0, 1.0)), &[]),
             Xfade => meta(T::Enum, Rw, None, &["left", "center", "right"]),
             Bpm => meta(T::Float, Ro, Some((20.0, 400.0)), &[]),
-            Position | BeatPhase => meta(T::Float, Ro, unit, &[]),
+            ClockBpm => meta(T::Float, Rw, Some((20.0, 400.0)), &[]),
+            Position | BeatPhase | ClockBeatPhase | ClockBarPhase => meta(T::Float, Ro, unit, &[]),
+            ClockMasterDeck => meta(T::Int, Ro, Some((0.0, 4.0)), &[]),
             CrossfaderCurve => meta(T::Enum, Rw, None, &["smooth", "sharp", "constant_power", "cut"]),
+            ClockSource => meta(T::Enum, Rw, None, &["deck", "internal"]),
+            ClipState => meta(T::Enum, Ro, None, &["empty", "loaded", "queued", "playing", "stopping"]),
+            GridQuantize => meta(T::Enum, Rw, None, &["off", "beat", "bar", "2bars", "4bars"]),
+        }
+    }
+
+    /// The 1.2 feature the control belongs to, for the controls of features an engine may not serve.
+    pub fn feature(self) -> Option<Feature> {
+        use Kind::*;
+        match self {
+            BeatJump => Some(Feature::QuantizedSeek),
+            Quantize => Some(Feature::QuantizedSeek),
+            Slip => Some(Feature::Slip),
+            Reverse | Censor => Some(Feature::Reverse),
+            Trim => Some(Feature::Trim),
+            SavedRecall | SavedPresent => Some(Feature::SavedLoops),
+            FxRelease => Some(Feature::FxRelease),
+            Master | ClockBpm | ClockTap | ClockNudge | ClockSource | ClockMasterDeck | ClockBeatPhase | ClockBarPhase => Some(Feature::Clock),
+            ClipLaunch | ClipState | RowGain | RowMute | RowFilter | RowCue | RowStop | RowLevel | ColumnLaunch | GridQuantize | GridStop => Some(Feature::PadGrid),
+            MasterFxOn | MasterFxMix | MasterFxParam => Some(Feature::FxMaster),
+            _ => None,
         }
     }
 }
@@ -169,6 +227,38 @@ const TEMPLATES: &[(&str, Kind)] = &[
     ("mixer.cue.mix", Kind::CueMix),
     ("mixer.master.level", Kind::MasterLevel),
     ("mixer.cue.level", Kind::CueLevel),
+    ("deck.{deck}.beatjump", Kind::BeatJump),
+    ("deck.{deck}.quantize", Kind::Quantize),
+    ("deck.{deck}.slip", Kind::Slip),
+    ("deck.{deck}.reverse", Kind::Reverse),
+    ("deck.{deck}.censor", Kind::Censor),
+    ("deck.{deck}.trim", Kind::Trim),
+    ("deck.{deck}.loop.roll", Kind::LoopRoll),
+    ("deck.{deck}.loop.saved.{saved}.recall", Kind::SavedRecall),
+    ("deck.{deck}.loop.saved.{saved}.present", Kind::SavedPresent),
+    ("deck.{deck}.fx.{slot}.release", Kind::FxRelease),
+    ("deck.{deck}.master", Kind::Master),
+    ("clock.bpm", Kind::ClockBpm),
+    ("clock.tap", Kind::ClockTap),
+    ("clock.nudge", Kind::ClockNudge),
+    ("clock.source", Kind::ClockSource),
+    ("clock.master_deck", Kind::ClockMasterDeck),
+    ("clock.beat.phase", Kind::ClockBeatPhase),
+    ("clock.bar.phase", Kind::ClockBarPhase),
+    ("clip.{row}.{column}.launch", Kind::ClipLaunch),
+    ("clip.{row}.{column}.state", Kind::ClipState),
+    ("row.{row}.gain", Kind::RowGain),
+    ("row.{row}.mute", Kind::RowMute),
+    ("row.{row}.filter", Kind::RowFilter),
+    ("row.{row}.cue", Kind::RowCue),
+    ("row.{row}.stop", Kind::RowStop),
+    ("row.{row}.level", Kind::RowLevel),
+    ("column.{column}.launch", Kind::ColumnLaunch),
+    ("grid.quantize", Kind::GridQuantize),
+    ("grid.stop", Kind::GridStop),
+    ("fx.master.{master_slot}.on", Kind::MasterFxOn),
+    ("fx.master.{master_slot}.mix", Kind::MasterFxMix),
+    ("fx.master.{master_slot}.param.{param}", Kind::MasterFxParam),
     ("record.active", Kind::RecordActive),
 ];
 
@@ -180,9 +270,9 @@ pub struct Entry {
     pub path: String,
     pub kind: Kind,
     pub deck: usize,
-    /// The stem, band, slot or hot cue index.
+    /// The stem, band, slot, hot cue, saved loop, row, column or master slot.
     pub a: usize,
-    /// The effect parameter.
+    /// The effect parameter, or the column of a pad.
     pub b: usize,
 }
 
@@ -192,7 +282,8 @@ fn options(placeholder: &str) -> Vec<(String, usize)> {
         "stem" => Stem::ALL.iter().map(|stem| (stem.name().to_owned(), stem.index())).collect(),
         "band" => ["low", "mid", "high"].iter().enumerate().map(|(i, name)| ((*name).to_owned(), i)).collect(),
         "slot" => (0..4).map(|i| ((i + 1).to_string(), i)).collect(),
-        "param" => (0..8).map(|i| ((i + 1).to_string(), i)).collect(),
+        "param" | "saved" | "row" | "column" => (0..8).map(|i| ((i + 1).to_string(), i)).collect(),
+        "master_slot" => (0..2).map(|i| ((i + 1).to_string(), i)).collect(),
         _ => (0..16).map(|i| ((i + 1).to_string(), i)).collect(),
     }
 }
@@ -215,6 +306,7 @@ pub fn catalog() -> Vec<Entry> {
                             match *name {
                                 "deck" => next.deck = *index,
                                 "param" => next.b = *index,
+                                "column" if template.contains("{row}") => next.b = *index,
                                 _ => next.a = *index,
                             }
                             next
@@ -247,12 +339,13 @@ pub fn index() -> &'static Index {
 pub fn default(kind: Kind) -> ControlValue {
     use Kind::*;
     match kind {
-        StemGain | Eq | Gain | MasterGain | CueGain => ControlValue::Number(1.0),
-        FxParam | CueMix => ControlValue::Number(0.5),
+        StemGain | Eq | Gain | MasterGain | CueGain | RowGain => ControlValue::Number(1.0),
+        FxParam | MasterFxParam | CueMix => ControlValue::Number(0.5),
+        Trim => ControlValue::Number(0.0),
         Fader => ControlValue::Number(1.0),
         Xfade => ControlValue::Text("center".into()),
         CrossfaderCurve => ControlValue::Text("constant_power".into()),
-        StemKill | StemSolo | FxOn | EqKill | Pfl => ControlValue::Bool(false),
+        StemKill | StemSolo | FxOn | MasterFxOn | EqKill | Pfl | RowMute | RowCue => ControlValue::Bool(false),
         _ => ControlValue::Number(0.0),
     }
 }
@@ -307,6 +400,9 @@ impl Entry {
         let stem = Stem::ALL[self.a.min(3)];
         let band = BANDS[self.a.min(2)];
         let slot = FxSlot::try_from(self.a as u8 + 1).map_err(invalid);
+        let master_slot = MasterSlot::try_from(self.a as u8 + 1).map_err(invalid);
+        let row = Row::try_from(self.a as u8 + 1).map_err(invalid);
+        let column = Column::try_from(self.b as u8 + 1).map_err(invalid);
         let trigger = |value: &ControlValue| match flag(value) {
             Ok(true) => Ok(()),
             _ => Err(invalid("a trigger is written with true")),
@@ -324,7 +420,57 @@ impl Entry {
                 trigger(value)?;
                 CommandBody::DeckCue { deck, action: CueAction::Set }
             }
-            Kind::SeekBeats => CommandBody::DeckSeek { deck, to: SignedPosition::Beat(SignedBeat { beat: number(value)? }), relative: Some(true), quantize: None },
+            Kind::SeekBeats => CommandBody::DeckSeek { deck, to: SignedPosition::Beat(SignedBeat { beat: number(value)? }), relative: Some(true), quantize: None, timeline: None },
+            Kind::BeatJump => CommandBody::DeckSeek { deck, to: SignedPosition::Beat(SignedBeat { beat: number(value)? }), relative: Some(true), quantize: Some(true), timeline: None },
+            Kind::Quantize => CommandBody::DeckQuantize { deck, on: flag(value)? },
+            Kind::Slip => CommandBody::DeckSlip { deck, on: flag(value)? },
+            Kind::Reverse => CommandBody::DeckReverse { deck, on: flag(value)? },
+            Kind::Censor => CommandBody::DeckCensor { deck, on: flag(value)? },
+            Kind::Trim => CommandBody::DeckTrim { deck, gain_db: ranged(value)? },
+            Kind::LoopRoll => {
+                let beats = number(value)?;
+                if beats == 0.0 {
+                    CommandBody::DeckLoopRoll { deck, beats: RollBeats::try_from(1.0).map_err(invalid)?, on: false }
+                } else {
+                    CommandBody::DeckLoopRoll { deck, beats: RollBeats::try_from(beats).map_err(invalid)?, on: true }
+                }
+            }
+            Kind::SavedRecall => {
+                trigger(value)?;
+                CommandBody::DeckLoopRecall { deck, index: SavedIndex::try_from(self.a as u8 + 1).map_err(invalid)? }
+            }
+            Kind::FxRelease => {
+                trigger(value)?;
+                CommandBody::DeckFxRelease { deck, slot: slot? }
+            }
+            Kind::ClockBpm => CommandBody::ClockSetTempo { bpm: Some(ranged(value)?), beats_per_bar: None, ramp: None },
+            Kind::ClockTap => {
+                trigger(value)?;
+                CommandBody::ClockTap
+            }
+            Kind::ClockNudge => CommandBody::ClockNudge { beats: ranged(value)? },
+            Kind::ClockSource => CommandBody::ClockSourceSet { source: name(value)?, deck: None },
+            Kind::ClipLaunch => CommandBody::ClipLaunch { row: row?, column: column?, quantize: None, action: Some(if flag(value)? { PressAction::Press } else { PressAction::Release }) },
+            Kind::RowGain => CommandBody::RowGain { row: row?, gain: ranged(value)? },
+            Kind::RowMute => CommandBody::RowMute { row: row?, on: flag(value)? },
+            Kind::RowFilter => CommandBody::RowFilter { row: row?, value: ranged(value)? },
+            Kind::RowCue => CommandBody::RowCue { row: row?, on: flag(value)? },
+            Kind::RowStop => {
+                trigger(value)?;
+                CommandBody::ClipStop { row: Some(row?), all: None, quantize: None }
+            }
+            Kind::ColumnLaunch => {
+                trigger(value)?;
+                CommandBody::ColumnLaunch { column: Column::try_from(self.a as u8 + 1).map_err(invalid)?, quantize: None }
+            }
+            Kind::GridQuantize => CommandBody::GridQuantize { value: name(value)? },
+            Kind::GridStop => {
+                trigger(value)?;
+                CommandBody::ClipStop { row: None, all: Some(AllRows::try_from(true).map_err(invalid)?), quantize: None }
+            }
+            Kind::MasterFxOn => CommandBody::FxMasterOn { slot: master_slot?, on: flag(value)? },
+            Kind::MasterFxMix => CommandBody::FxMasterMix { slot: master_slot?, mix: ranged(value)? },
+            Kind::MasterFxParam => CommandBody::FxMasterParam { slot: master_slot?, param: FxParam::try_from(self.b as u8 + 1).map_err(invalid)?, value: ranged(value)? },
             Kind::Jog => CommandBody::DeckJog { deck, delta: number(value)?, mode: None },
             Kind::JogSearch => CommandBody::DeckJog { deck, delta: number(value)?, mode: Some(JogMode::Search) },
             Kind::JogTouch => CommandBody::DeckScratch { deck, on: flag(value)? },
@@ -393,7 +539,9 @@ impl Entry {
                     CommandBody::RecordStop
                 }
             }
-            Kind::SyncLocked | Kind::HotcueActive | Kind::Loaded | Kind::Ready | Kind::Bpm | Kind::Position | Kind::BeatPhase | Kind::Level | Kind::StemLevel | Kind::MasterLevel | Kind::CueLevel => unreachable!("read-only controls are refused above"),
+            Kind::SyncLocked | Kind::HotcueActive | Kind::Loaded | Kind::Ready | Kind::Bpm | Kind::Position | Kind::BeatPhase | Kind::Level | Kind::StemLevel | Kind::MasterLevel | Kind::CueLevel | Kind::SavedPresent | Kind::Master | Kind::ClockMasterDeck | Kind::ClockBeatPhase | Kind::ClockBarPhase | Kind::ClipState | Kind::RowLevel => {
+                unreachable!("read-only controls are refused above")
+            }
         })
     }
 }

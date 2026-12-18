@@ -19,7 +19,10 @@ fn schemas() -> PathBuf {
 
 fn validator(name: &str) -> Validator {
     let read = |n: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(schemas().join(format!("{n}.schema.json"))).unwrap()).unwrap() };
-    let options = jsonschema::options().with_resource("https://mint-studio.dev/schemas/engine-cache-ref.schema.json", Resource::from_contents(read("engine-cache-ref")).unwrap());
+    let mut options = jsonschema::options();
+    for shared in ["engine-cache-ref", "engine-clip-ref", "engine-command"] {
+        options = options.with_resource(format!("https://mint-studio.dev/schemas/{shared}.schema.json"), Resource::from_contents(read(shared)).unwrap());
+    }
     options.build(&read(name)).unwrap()
 }
 
@@ -82,6 +85,8 @@ fn commands_in_events_out_all_schema_valid_and_batched() {
     let has = |name: &'static str| move |all: &[Vec<Value>]| all.iter().flatten().any(|e| e["event"] == name);
 
     assert!(matches!(host.status(), Status::Connected { .. }) || { std::thread::sleep(Duration::from_millis(200)); matches!(host.status(), Status::Connected { .. }) });
+    let Status::Connected { stream } = host.status() else { unreachable!() };
+    assert_eq!((stream["sample_rate"].as_u64(), stream["realtime"].as_bool()), (Some(u64::from(RATE)), Some(false)), "{stream}");
     host.send(command(100, json!({"cmd": "hello", "protocol": {"major": 1, "minor": 0}}))).unwrap();
     wait("hello", &has("hello"));
     let beats: Vec<f64> = (0..40).map(|i| f64::from(i) * 0.5).collect();
