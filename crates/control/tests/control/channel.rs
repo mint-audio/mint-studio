@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use mint_studio_control::channel::{
     attach, port_file_path, read_port_file, serve_channel, write_port_file, AttachError, AuditEntry, ChannelError, ChannelHandle, CloseReason,
-    Hello, ServeOptions,
+    ConnectedClient, Hello, ServeOptions,
 };
 use mint_studio_control::mcp::{McpOptions, McpServer};
 use mint_studio_control::{
@@ -139,6 +139,55 @@ fn hello_sets_permissions() {
     assert_eq!(outside.code(), Some(ErrorCode::RefusedPath));
     let inside = grants.path().join("mix.wav");
     assert!(granted.request(Request::new("export.record", json!({"on": true, "path": inside.to_str().unwrap()}))).unwrap().ok);
+}
+
+/// Waits until `check` holds, for at most 5 s.
+fn eventually(what: &str, check: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !check() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn clients_list_authenticated_connections_in_order_and_report_each_change() {
+    let seen: Arc<Mutex<Vec<Vec<(String, bool)>>>> = Arc::default();
+    let sink = seen.clone();
+    let mut app = app_with(Fake::new(), |options| {
+        options.clients = Arc::new(move |clients: &[ConnectedClient]| sink.lock().unwrap().push(clients.iter().map(|c| (c.name.clone(), c.allow_live)).collect()));
+    });
+    let handle = app.handle.take().unwrap();
+    assert!(handle.clients().is_empty());
+    let (mut refused, mut reader, _) = raw(app.dir.path());
+    refused.write_all(hello(&"A".repeat(43), 1).as_bytes()).unwrap();
+    assert_eq!(read_message(&mut reader)["reason"], "auth_failed");
+
+    let before = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let cli_conn = attach(app.dir.path(), &cli()).unwrap();
+    eventually("the cli joins", || handle.clients().len() == 1);
+    let mcp = attach(app.dir.path(), &Hello { allow_write: Some(true), allow_live: true, grants: Some(vec!["/secret/grant".into()]), ..mcp_hello() }).unwrap();
+    eventually("the mcp client joins", || handle.clients().len() == 2);
+    let clients = handle.clients();
+    assert_eq!(
+        clients.iter().map(|c| (c.kind, c.name.as_str(), c.allow_write, c.allow_live)).collect::<Vec<_>>(),
+        [(ClientKind::Cli, "mint", true, false), (ClientKind::Mcp, "mint mcp", true, true)]
+    );
+    let json = serde_json::to_value(&clients[1]).unwrap();
+    assert_eq!(json.as_object().unwrap().keys().cloned().collect::<Vec<_>>(), ["allow_live", "allow_write", "connected_at", "kind", "name"]);
+    assert_eq!(json["kind"], "mcp");
+    assert!(!json.to_string().contains("/secret/grant"), "grants are never listed");
+    let at = clients[0].connected_at.as_str();
+    assert!(at.ends_with('Z') && at.len() == "2026-01-01T00:00:00.000Z".len() && at >= before.as_str(), "{at}");
+
+    drop(cli_conn);
+    eventually("the cli leaves", || handle.clients().len() == 1);
+    assert_eq!(handle.clients()[0].name, "mint mcp");
+    drop(handle);
+    drop(mcp);
+    let mint = || ("mint".to_owned(), false);
+    let mcp_live = || ("mint mcp".to_owned(), true);
+    assert_eq!(*seen.lock().unwrap(), [vec![mint()], vec![mint(), mcp_live()], vec![mcp_live()], vec![]]);
 }
 
 #[test]

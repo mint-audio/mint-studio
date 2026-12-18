@@ -725,6 +725,7 @@ impl Engine {
             CommandBody::DeckPlay { deck } => self.play(command, *deck, at),
             CommandBody::DeckPause { deck } => self.pause(command, *deck, at),
             CommandBody::DeckCue { deck, action } => self.cue_key(command, *deck, *action),
+            CommandBody::DeckCueSet { deck, position } => self.cue_set(command, *deck, *position),
             CommandBody::DeckSeek { deck, to, relative, quantize, timeline } => self.seek(command, *deck, *to, relative.unwrap_or(false), *quantize, timeline.unwrap_or(false)),
             CommandBody::DeckJog { deck, delta, mode } => self.jog(command, *deck, *delta, *mode),
             CommandBody::DeckTempo { deck, ratio, bpm, ramp } => self.tempo(command, *deck, ratio.map(TempoRatio::get), bpm.map(Bpm::get), *ramp, at),
@@ -1119,6 +1120,7 @@ fn takes_at(body: &CommandBody) -> bool {
             | CommandBody::DeckLoad { .. }
             | CommandBody::DeckEject { .. }
             | CommandBody::DeckCue { .. }
+            | CommandBody::DeckCueSet { .. }
             | CommandBody::DeckSeek { .. }
             | CommandBody::DeckSync { .. }
             | CommandBody::DeckHotcueSet { .. }

@@ -16,6 +16,7 @@
     "grid_locked",
     "busy",
     "read_only",
+    "not_open",
     "schema_too_new",
     "corrupt",
     "io_failed",

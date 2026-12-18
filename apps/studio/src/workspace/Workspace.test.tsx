@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ServicesProvider } from "../services";
 import type { AppWindow } from "../shell/appWindow";
 import type { StudioState } from "../state/studio";
@@ -8,6 +8,8 @@ import { testServices } from "../testServices";
 import { Workspace } from "./Workspace";
 
 let disposers: (() => void)[] = [];
+// Sheets load their code on first open; load it before the clock starts, as a second open in the app would find it.
+beforeAll(async () => { await Promise.all([import("../panels/settings/SettingsPanel")]); });
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
 
 function fakeWindow() {
@@ -162,6 +164,22 @@ describe("Workspace", () => {
     await user.keyboard("{ArrowLeft}");
     await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("studio"));
     await waitFor(() => expect(document.activeElement).toHaveAttribute("type", "search"));
+  });
+
+  it("keeps both workspaces built: a switch hides the other dock's panels instead of rebuilding them", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    const library = screen.getAllByRole("region", { name: "Library" }).find((region) => region.hasAttribute("data-panel-body"))!;
+    expect(library.closest("[data-dock]")).toHaveAttribute("data-dock", "studio");
+    await user.click(screen.getByRole("radio", { name: "Booth" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
+    // The Studio library is out of reach (in the parked dock) but still the same element.
+    expect(library.isConnected).toBe(true);
+    expect(library.closest("[data-dock]")).toHaveAttribute("data-parked");
+    expect(screen.getAllByRole("region", { name: "Library" })).not.toContain(library);
+    await user.click(screen.getByRole("radio", { name: "Studio" }));
+    await waitFor(() => expect(screen.getAllByRole("region", { name: "Library" })).toContain(library));
+    expect(library.closest("[data-dock]")).not.toHaveAttribute("data-parked");
   });
 
   it("marks the panels already open in the Panels menu", async () => {

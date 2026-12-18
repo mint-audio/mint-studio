@@ -19,7 +19,7 @@ use crate::schemas::{contracts, first_error};
 
 pub use client::{attach, AttachError, Attached, Hello};
 pub use port_file::{new_token, port_file_path, read_port_file, write_port_file, PortFile};
-pub use server::{serve_channel, AuditEntry, ChannelHandle, ServeOptions};
+pub use server::{serve_channel, AuditEntry, ChannelHandle, ClientsSink, ConnectedClient, ServeOptions};
 
 /// Most bytes in one message, newline excluded.
 pub const MESSAGE_MAX: usize = 1 << 20;

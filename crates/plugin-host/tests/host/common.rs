@@ -6,6 +6,7 @@ use std::time::Duration;
 use mint_studio_plugin_host::audio::DEFAULT_MAX_AUDIO_BYTES;
 use mint_studio_plugin_host::keychain::MemoryKeychain;
 use mint_studio_plugin_host::runtime::NodeRuntime;
+use mint_studio_plugin_host::state::STATE_FILE_NAME;
 use mint_studio_plugin_host::{Event, HostConfig, PluginState, Registry, Supervision};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -30,7 +31,7 @@ pub fn fast_supervision() -> Supervision {
 pub fn config(data_root: &Path, keychain: Arc<MemoryKeychain>) -> HostConfig {
     HostConfig {
         data_root: data_root.to_owned(),
-        state_file: data_root.join("plugins.json"),
+        state_file: data_root.join(STATE_FILE_NAME),
         audio_cache: data_root.join("audio"),
         max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
         node: NodeRuntime::from_path(),

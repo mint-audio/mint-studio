@@ -57,32 +57,47 @@ function useDeckSize(root: RefObject<HTMLElement | null>, workspace: Workspace):
 export const DECK_MIN_WIDTH: Readonly<Record<Workspace, number>> = { booth: 252, studio: 300 };
 
 /**
- * Tells the dock how much room the deck needs (DESIGN.md, Layouts: minimums are enforced by the dock). The deck's height depends only on
- * its layout, never on its state (every row is a fixed height), so the decks row grows once to fit and never moves when a song loads; the
- * library gives up the room. Cleared when the deck leaves its group.
+ * Tells the dock how much room the deck needs (DESIGN.md, Layouts: minimums are enforced by the dock): the header and the body's declared
+ * height for its layout, never its state (every row is a fixed height), so the decks row grows once to fit and never moves when a song
+ * loads; the library gives up the room. The deck itself fills whatever the row has (Studio's editors take the spare room). It follows the
+ * panel when the dock moves it to another group, and keeps the last minimum while hidden.
  */
-function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTMLElement | null>, workspace: Workspace) {
+function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTMLElement | null>, workspace: Workspace, size: DeckSize) {
   useEffect(() => {
     const element = frame.current;
     const body = element?.parentElement;
     if (!dock || !element || !body || typeof ResizeObserver === "undefined") return undefined;
-    const group = dock.group.api;
+    let group = dock.group.api;
     let last = -1;
     const apply = () => {
+      const header = element.querySelector<HTMLElement>(":scope > .deck-top");
+      const content = element.querySelector<HTMLElement>(":scope > .deck-body");
+      if (element.offsetHeight === 0 || !header || !content) return;
+      // The group's height less the room the panel body gives the frame now, plus the room the frame needs.
       const style = getComputedStyle(body);
-      const chrome = Math.max(0, group.height - dock.height);
-      const height = Math.ceil(element.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + chrome);
+      const room = body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const needs = header.offsetHeight + parseFloat(getComputedStyle(element).rowGap) + parseFloat(getComputedStyle(content).minHeight);
+      const height = Math.ceil(group.height - room + needs);
       if (height === last) return;
       last = height;
       group.setConstraints({ minimumHeight: height, minimumWidth: DECK_MIN_WIDTH[workspace] });
     };
+    const moved = dock.onDidGroupChange(() => {
+      group.setConstraints({ minimumHeight: 0, minimumWidth: 0 });
+      group = dock.group.api;
+      last = -1;
+      apply();
+    });
+    const resized = dock.onDidDimensionsChange(apply);
     const observer = new ResizeObserver(apply);
     observer.observe(element);
     return () => {
       observer.disconnect();
+      moved.dispose();
+      resized.dispose();
       group.setConstraints({ minimumHeight: 0, minimumWidth: 0 });
     };
-  }, [dock, frame, workspace]);
+  }, [dock, frame, workspace, size]);
 }
 
 /** A drop onto an audible deck waits here for a hold (DESIGN.md, Booth rules: Hold to confirm). */
@@ -116,7 +131,7 @@ function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: Deck
   if (slot.stage === "preparing" || slot.stage === "loading") {
     const what = slot.stage === "loading" ? "Handing the song to the engine" : slot.splitStage ? STAGE_LABEL[slot.splitStage] : "Preparing stems";
     const percent = slot.stage === "preparing" && slot.jobId ? ` ${Math.round(slot.splitFraction * 100)}%` : "";
-    return <span className="deck-status" data-kind="pending" role="status">{what}{percent}…</span>;
+    return <span className="deck-status" data-kind="pending" role="status"><span className="deck-status-text">{what}{percent}…</span></span>;
   }
   if (slot.stage !== "ready") return <span className="deck-status" data-kind="idle" />;
   if (slot.error) {
@@ -128,7 +143,7 @@ function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: Deck
     );
   }
   if (analysis.state === "pending") {
-    return <span className="deck-status" data-kind="pending" role="status">Analysing{analysis.fraction === null ? "…" : ` ${Math.round(analysis.fraction * 100)}%`}</span>;
+    return <span className="deck-status" data-kind="pending" role="status"><span className="deck-status-text">Analysing{analysis.fraction === null ? "…" : ` ${Math.round(analysis.fraction * 100)}%`}</span></span>;
   }
   const failed = analysis.state === "failed" ? { what: "Analysis", message: analysis.message } : stored.state === "failed" ? { what: "Library", message: stored.message } : null;
   if (failed) {
@@ -140,7 +155,7 @@ function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: Deck
     );
   }
   const stems = slot.run ? `Stems ${slot.cached ? "from cache" : `split on ${slot.run.provider.toUpperCase()}`}` : slot.transport.stems ? "Stems ready" : "Mix only";
-  return <span className="deck-status" data-kind="idle">{stems}</span>;
+  return <span className="deck-status" data-kind="idle"><span className="deck-status-text" title={stems}>{stems}</span></span>;
 }
 
 /**
@@ -208,9 +223,10 @@ function ReadyDeck({ deck, slot, workspace, size, analysis, stored, alert }: {
         </div>
       );
     }
+    // Booth m has no room for key lock on the loop strip: it sits under the tempo fader.
     const tempo = (
       <div className="deck-tempo" data-orientation="vertical" role="group" aria-label={`Tempo, deck ${letter}`}>
-        <TempoFader deck={deck} slot={slot} orientation="vertical" />
+        {size === "m" ? <div className="deck-fader-stack"><TempoFader deck={deck} slot={slot} orientation="vertical" />{keylock}</div> : <TempoFader deck={deck} slot={slot} orientation="vertical" />}
         {bends}
       </div>
     );
@@ -228,7 +244,7 @@ function ReadyDeck({ deck, slot, workspace, size, analysis, stored, alert }: {
         <BoothModeSwitch deck={deck} />
         {pads}
         {tempo}
-        <div className="deck-loops">{loops}{keylock}</div>
+        <div className="deck-loops">{loops}</div>
       </div>
     );
   }
@@ -287,7 +303,7 @@ export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelAp
   const analysis = useDeckAnalysis(deck);
   const root = useRef<HTMLDivElement>(null);
   const size = useDeckSize(root, workspace);
-  useDockMinimum(dock, root, workspace);
+  useDockMinimum(dock, root, workspace, size);
   const [over, setOver] = useState(false);
   const [pending, setPending] = useState<PendingDrop | null>(null);
   const say = useHint();

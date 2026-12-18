@@ -90,8 +90,8 @@ function HotCuePads({ deck, slot, stored, page, studio }: { deck: DeckId; slot: 
             key={index}
             label={label}
             top={`${index}`}
-            corner={lit && seconds !== undefined ? formatTime(seconds) : undefined}
-            main={lit ? (name || `Cue ${index}`) : "+"}
+            corner={lit && name && seconds !== undefined ? formatTime(seconds) : undefined}
+            main={lit ? (name || (seconds !== undefined ? formatTime(seconds) : `Cue ${index}`)) : "+"}
             lit={lit}
             empty={!lit}
             tone={((index - 1) % 8) + 1}
@@ -344,7 +344,8 @@ function FxPads({ deck }: { deck: DeckId }) {
 
 /**
  * The pad mode as one select (Studio, and Booth's narrow deck): Studio lists hot cues 1–8 and 9–16 as two entries, so the pads keep
- * their width. The select carries its own name, so the hint bar and screen readers say what it is for.
+ * their width; Booth's narrow deck uses the chips' short names so the choice reads in full. The select carries its own name, so the hint
+ * bar and screen readers say what it is for.
  */
 export function PadModeSelect({ deck, workspace }: { deck: DeckId; workspace: Workspace }) {
   const [view, setView] = useDeckView(deck);
@@ -367,8 +368,8 @@ export function PadModeSelect({ deck, workspace }: { deck: DeckId; workspace: Wo
           <option value="hotcue:1">Cues 1–8</option>
           <option value="hotcue:2">Cues 9–16</option>
         </>
-      ) : <option value="hotcue">{PAD_MODE_LABEL.hotcue}</option>}
-      {PAD_MODES.filter((one) => one !== "hotcue").map((one) => <option key={one} value={one}>{PAD_MODE_LABEL[one]}</option>)}
+      ) : <option value="hotcue">{PAD_MODE_SHORT.hotcue}</option>}
+      {PAD_MODES.filter((one) => one !== "hotcue").map((one) => <option key={one} value={one}>{(studio ? PAD_MODE_LABEL : PAD_MODE_SHORT)[one]}</option>)}
     </select>
   );
 }

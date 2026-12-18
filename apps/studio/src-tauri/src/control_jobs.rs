@@ -1,7 +1,7 @@
 //! Job commands (`docs/control.md`, Jobs): each runs its owner's job on the executor's job thread, reports progress to
 //! the control job, cancels through the owner when asked and answers the owner's report.
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
@@ -64,9 +64,11 @@ impl ShellBackend {
         let p = call.params;
         match call.spec.id.as_str() {
             "library.scan" => {
-                let plugin_id = p["plugin_id"].as_str().unwrap_or_default().to_owned();
                 let full = p["full"].as_bool().unwrap_or(false);
-                self.library_job(job, || tauri::async_runtime::block_on(self.library.scan_start(&plugin_id, full)))
+                match p["plugin_id"].as_str() {
+                    Some(plugin_id) => self.library_job(job, || tauri::async_runtime::block_on(self.library.scan_start(plugin_id, full))),
+                    None => self.scan_every_index(full, job),
+                }
             }
             "library.import_rekordbox" => {
                 let request: RekordboxImport = input(p)?;
@@ -92,6 +94,25 @@ impl ShellBackend {
             "export.set" => self.export_set(p, job),
             other => Err(BackendError::Internal(format!("{other} is a job the app does not run"))),
         }
+    }
+
+    /// `library.scan` without a source: each running source that keeps an index in turn; answers `{scans}`, one
+    /// `{plugin_id, library_job, counts, report}` per source.
+    fn scan_every_index(&self, full: bool, job: &JobHandle) -> BackendResult<Value> {
+        let sources = self.library.index_sources();
+        if sources.is_empty() {
+            return Err(BackendError::owner(Domain::Library, "source_unavailable", "no running source keeps an index"));
+        }
+        let mut scans = Vec::with_capacity(sources.len());
+        for plugin_id in sources {
+            if job.is_cancelled() {
+                return Err(BackendError::Cancelled);
+            }
+            let mut scanned = self.library_job(job, || tauri::async_runtime::block_on(self.library.scan_start(&plugin_id, full)))?;
+            scanned["plugin_id"] = json!(plugin_id);
+            scans.push(scanned);
+        }
+        Ok(json!({"scans": scans}))
     }
 
     /// Starts a library job and follows its `library.job` events to the end.
@@ -327,10 +348,17 @@ impl ShellBackend {
         Ok((rate, p["bit_depth"].as_u64().unwrap_or(24)))
     }
 
-    /// Renders through the live engine's offline export and follows it to `export.done`.
+    /// Renders through the live engine's offline export into a temp file beside `path`, follows it to `export.done` and
+    /// renames the file onto `path`.
     fn render(&self, job: &JobHandle, path: &str, rate: u32, bit_depth: u64, frames: u64, script: Vec<Value>) -> BackendResult<Value> {
+        let written = write_beside(Path::new(path), |temp| self.render_to(job, temp, rate, bit_depth, frames, script))?;
+        Ok(json!({"path": path, "frames": written}))
+    }
+
+    /// Runs `export.start` writing `path`; answers the frames `export.done` reports.
+    fn render_to(&self, job: &JobHandle, path: &Path, rate: u32, bit_depth: u64, frames: u64, script: Vec<Value>) -> BackendResult<Value> {
         let command = json!({
-            "cmd": "export.start", "export_id": job.id(), "path": path, "format": "wav", "sample_rate": rate, "bit_depth": bit_depth,
+            "cmd": "export.start", "export_id": job.id(), "path": path.to_string_lossy(), "format": "wav", "sample_rate": rate, "bit_depth": bit_depth,
             "duration_frames": frames, "script": script,
         });
         const STEPS: u64 = 1000;
@@ -347,7 +375,7 @@ impl ShellBackend {
             running.join().unwrap_or_else(|_| Err(crate::live::EngineFailure { code: "internal".into(), message: "the export wait panicked".into() }))
         })
         .map_err(engine_failure)?;
-        Ok(json!({"path": done["path"], "frames": done["frames"]}))
+        Ok(done["frames"].clone())
     }
 
     /// `export.track`: the track, or one of its edit lists, from its stems through a fresh offline deck.
@@ -401,6 +429,25 @@ impl ShellBackend {
     }
 }
 
+/// Runs `write` on a new temp file beside `path`, then renames it onto `path`: a link already at `path` is replaced,
+/// never followed, so the file written is the one the client's grants were checked against. The folder must exist;
+/// the temp file is removed when `write` or the rename fails.
+fn write_beside<T>(path: &Path, write: impl FnOnce(&Path) -> BackendResult<T>) -> BackendResult<T> {
+    let io_error = |message: String| BackendError::owner(Domain::Engine, "io_error", message);
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io_error(format!("{} names no file", path.display())));
+    };
+    if !folder.is_dir() {
+        return Err(io_error(format!("the folder of {} does not exist", path.display())));
+    }
+    let temp = folder.join(format!(".{}.{}.part", name.to_string_lossy(), ulid::Ulid::new()));
+    let written = write(&temp).and_then(|value| std::fs::rename(&temp, path).map(|()| value).map_err(|e| io_error(format!("{}: {e}", path.display()))));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
 /// The time of a (fractional) beat on a grid, extended at `bpm` past its ends.
 fn beat_time(beats: &[f64], bpm: f64, beat: f64) -> f64 {
     let period = 60.0 / bpm.max(1.0);
@@ -425,7 +472,33 @@ fn unowned(error: BackendError) -> LibraryError {
 
 #[cfg(test)]
 mod tests {
-    use super::beat_time;
+    use super::{beat_time, write_beside, BackendError};
+
+    #[test]
+    fn a_render_lands_by_rename_and_leaves_nothing_behind_when_it_fails() {
+        let root = crate::testutil::scratch_dir("control-write-beside");
+        let target = root.join("mix.wav");
+        std::fs::write(&target, b"old").unwrap();
+        write_beside(&target, |temp| {
+            assert_eq!(temp.parent(), target.parent(), "the temp file is beside the target");
+            assert_ne!(temp, target.as_path());
+            std::fs::write(temp, b"new").map_err(|e| BackendError::Internal(e.to_string()))
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new", "an existing output is replaced");
+
+        let failed = write_beside(&target, |temp| -> Result<(), BackendError> {
+            std::fs::write(temp, b"partial").unwrap();
+            Err(BackendError::Cancelled)
+        });
+        assert!(matches!(failed, Err(BackendError::Cancelled)));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new", "a failed render leaves the target alone");
+        let left: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, [std::ffi::OsString::from("mix.wav")], "no temp file is left");
+
+        let missing = write_beside(&root.join("nowhere/mix.wav"), |_| -> Result<(), BackendError> { unreachable!("nothing is written into a missing folder") });
+        assert!(matches!(missing, Err(BackendError::Owner { code, .. }) if code == "io_error"));
+    }
 
     #[test]
     fn beat_times_follow_the_grid_and_extend_at_its_tempo() {

@@ -1,5 +1,5 @@
+import { lazySheet } from "../lazySheet";
 import type { PanelDescriptor } from "../types";
-import { PluginsPanel } from "./PluginsPanel";
 import "./plugins.css";
 
-export const panel: PanelDescriptor = { id: "plugins", title: "Plugins", component: PluginsPanel, workspaces: ["studio"], sheet: true };
+export const panel: PanelDescriptor = { id: "plugins", title: "Plugins", component: lazySheet("Plugins", () => import("./PluginsPanel").then((module) => module.PluginsPanel)), workspaces: ["studio"], sheet: true };

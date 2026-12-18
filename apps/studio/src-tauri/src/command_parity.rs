@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 /// prep job cancel the UI does not call yet, and the automix check behind `automix_apply`.
 const UNLISTED: [&str; 6] = ["document_list", "document_read", "document_write", "document_remove", "track_cancel", "automix_check"];
 
-/// Listed but not registered: the control crate exposes no list of the channel's connections.
-const NOT_REGISTERED: [&str; 1] = ["control_clients"];
-
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -175,13 +172,10 @@ fn call_sites(commands: &BTreeSet<String>) -> Vec<(String, PathBuf, Option<Vec<S
 #[test]
 fn every_listed_command_is_registered_and_every_registered_one_listed() {
     let (listed, registered) = (listed(), registered());
-    let missing: Vec<&String> = listed.iter().filter(|c| !registered.contains(*c) && !NOT_REGISTERED.contains(&c.as_str())).collect();
+    let missing: Vec<&String> = listed.iter().filter(|c| !registered.contains(*c)).collect();
     assert!(missing.is_empty(), "listed in TAURI_COMMANDS.md, not registered: {missing:?}");
     let unlisted: Vec<&String> = registered.iter().filter(|c| !listed.contains(*c) && !UNLISTED.contains(&c.as_str())).collect();
     assert!(unlisted.is_empty(), "registered, not in TAURI_COMMANDS.md: {unlisted:?}");
-    for name in NOT_REGISTERED {
-        assert!(listed.contains(name) && !registered.contains(name), "{name} is no longer an exception");
-    }
 }
 
 #[test]

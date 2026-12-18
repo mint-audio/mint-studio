@@ -8,6 +8,8 @@ import type { PanelDescriptor, Region } from "../panels/types";
 /** Booth deck panels: four 56 px pads in a row (DESIGN.md, Layouts), and the height every performance control fits in. */
 export const BOOTH_DECK_WIDTH = 252;
 export const BOOTH_DECK_HEIGHT = 360;
+/** Studio's decks row: the compact deck's transport, readouts, hot cues, loops and tempo under its tab, without scrolling. */
+const STUDIO_DECK_HEIGHT = 344;
 /** Booth's right column at its narrowest: what is left of the 1440 px window beside two decks and the mixer. */
 const BOOTH_COLUMN = 632;
 
@@ -23,8 +25,8 @@ interface Sizes {
 }
 
 const SIZES: Readonly<Record<LayoutKey, Sizes>> = {
-  "studio-2": { waveforms: 180, decks: 300, mixer: 360 },
-  "studio-4": { waveforms: 200, decks: 300, mixer: 440 },
+  "studio-2": { waveforms: 180, decks: STUDIO_DECK_HEIGHT, mixer: 360 },
+  "studio-4": { waveforms: 200, decks: STUDIO_DECK_HEIGHT, mixer: 440 },
   "booth-2": { waveforms: 200, decks: BOOTH_DECK_HEIGHT, mixer: 296, column: 640, side: 600 },
   "booth-4": { waveforms: 256, decks: BOOTH_DECK_HEIGHT, mixer: 272, column: 640, side: 600 },
 };
@@ -49,7 +51,7 @@ export function panelMinimum(id: string, workspace: Workspace, decks: DeckCount)
     case "mixer": return { width: booth ? SIZES[`booth-${decks}`].mixer : decks === 2 ? 296 : 360, height: booth ? BOOTH_DECK_HEIGHT : 220 };
     case "waveforms": return { width: 400, height: (booth ? 80 : 60) * decks };
     case "library": return { width: 360, height: 200 };
-    case "pads": return booth ? { width: BOOTH_COLUMN, height: 560 } : { width: 360, height: 240 };
+    case "pads": return booth ? { width: BOOTH_COLUMN, height: 560 } : { width: 360, height: 200 };
     case "effects": return booth ? { width: BOOTH_COLUMN, height: 134 } : { width: 320, height: 200 };
     default: return { width: 320, height: 200 };
   }

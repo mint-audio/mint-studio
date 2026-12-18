@@ -58,6 +58,7 @@
     { "properties": { "cmd": { "const": "deck.play" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
     { "properties": { "cmd": { "const": "deck.pause" }, "deck": { "$ref": "#/$defs/deck" } }, "required": ["deck"] },
     { "properties": { "cmd": { "const": "deck.cue" }, "deck": { "$ref": "#/$defs/deck" }, "action": { "enum": ["press", "release", "set"] } }, "required": ["deck", "action"] },
+    { "properties": { "cmd": { "const": "deck.cue.set" }, "deck": { "$ref": "#/$defs/deck" }, "position": { "$ref": "#/$defs/position" } }, "required": ["deck", "position"] },
     {
       "properties": {
         "cmd": { "const": "deck.seek" },

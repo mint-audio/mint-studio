@@ -190,17 +190,8 @@ impl ShellBackend {
             "deck.hotcue.set" | "deck.hotcue.clear" => vec![json!({"cmd": "deck.hotcue.set", "deck": deck, "index": p["index"], "position": ms(before)})],
             "deck.loop.save" if before.is_null() => vec![json!({"cmd": "deck.loop.saved.set", "deck": deck, "index": p["index"], "loop": null})],
             "deck.loop.save" => vec![json!({"cmd": "deck.loop.saved.set", "deck": deck, "index": p["index"], "loop": {"start": {"beat": before["start_beat"]}, "beats": before["beats"]}})],
-            "deck.cue.set" => {
-                if live.is_playing() {
-                    return Err(engine_failure("deck_playing", format!("deck {deck} is playing; pause it to put its cue point back")));
-                }
-                let here = live.state["position_frame"].as_u64().unwrap_or(0);
-                vec![
-                    json!({"cmd": "deck.seek", "deck": deck, "to": ms(before)}),
-                    json!({"cmd": "deck.cue", "deck": deck, "action": "set"}),
-                    json!({"cmd": "deck.seek", "deck": deck, "to": {"frame": here}}),
-                ]
-            }
+            "deck.cue.set" if before["ms"].is_null() => return Err(engine_failure("invalid_value", format!("deck {deck} had no cue point to restore"))),
+            "deck.cue.set" => vec![json!({"cmd": "deck.cue.set", "deck": deck, "position": ms(before)})],
             "deck.beatgrid.shift" => vec![json!({"cmd": "deck.beatgrid.shift", "deck": deck, "ms": -p["ms"].as_f64().unwrap_or(0.0)})],
             "deck.beatgrid.scale" => vec![json!({"cmd": "deck.beatgrid.scale", "deck": deck, "factor": if p["factor"].as_f64() == Some(2.0) { 0.5 } else { 2.0 }})],
             "deck.beatgrid.set_bpm" if before.is_null() => vec![json!({"cmd": "deck.beatgrid.reset", "deck": deck})],

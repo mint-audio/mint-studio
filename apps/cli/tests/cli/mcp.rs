@@ -1,7 +1,9 @@
-//! `mint mcp` over stdio, headless: initialize, the tool list, a read tool and a write refused without --allow-write.
+//! `mint mcp` over stdio, headless: initialize, the tool list, a read tool, a write refused without --allow-write and
+//! the folders it may read.
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{ChildStdin, ChildStdout, Stdio};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 
 use serde_json::{json, Value};
 
@@ -59,4 +61,61 @@ fn an_mcp_session_reads_and_is_refused_writes_without_allow_write() {
     drop(session);
     assert!(child.wait().unwrap().success());
     assert_eq!(mint_json(&data, &["crate", "list"]).result()["nodes"], json!([]));
+}
+
+/// `mint mcp` on `data` with stderr captured, initialized.
+fn start(data: &Path) -> (Child, Session) {
+    let mut child = command(data).arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut session = Session { stdin: child.stdin.take().unwrap(), stdout: BufReader::new(child.stdout.take().unwrap()) };
+    session.call(1, "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}));
+    session.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    (child, session)
+}
+
+/// The error code of `track.lookup` on `path` (a read path param), or `None` when the path was allowed.
+fn lookup_refusal(session: &mut Session, id: u64, path: &Path) -> Option<String> {
+    let reply = session.call(id, "tools/call", json!({"name": "execute", "arguments": {"command": "track.lookup", "params": {"path": text(path)}}}));
+    let code = reply["structuredContent"]["error"]["code"].as_str().map(str::to_owned);
+    code.filter(|code| code == "refused_path")
+}
+
+/// Ends the session and returns what it wrote to stderr.
+fn stop(mut child: Child, session: Session) -> String {
+    drop(session);
+    let mut stderr = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    assert!(child.wait().unwrap().success());
+    stderr
+}
+
+#[test]
+fn headless_mcp_reads_inside_the_local_files_folders_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, granted, other) = (dir.path().join("data"), dir.path().join("music"), dir.path().join("private"));
+    for folder in [&data, &granted, &other] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let inside = kicks(&granted.join("delta.wav"), 122.0, 4.0, 440.0);
+    let outside = kicks(&other.join("secret.wav"), 122.0, 4.0, 440.0);
+    let state = json!({"version": 1, "plugins": {"org.mint.source.local-files": {"enabled": true, "folders": [text(&granted)]}}});
+    std::fs::write(data.join(mint_studio_plugin_host::state::STATE_FILE_NAME), state.to_string()).unwrap();
+
+    let (child, mut session) = start(&data);
+    assert_eq!(lookup_refusal(&mut session, 2, &inside), None, "a Local files folder is readable");
+    assert_eq!(lookup_refusal(&mut session, 3, &outside).as_deref(), Some("refused_path"));
+    #[cfg(unix)]
+    {
+        let link = granted.join("escape.wav");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert_eq!(lookup_refusal(&mut session, 4, &link).as_deref(), Some("refused_path"), "a link does not leave the folder");
+    }
+    assert_eq!(stop(child, session), "");
+
+    std::fs::write(data.join(mint_studio_plugin_host::state::STATE_FILE_NAME), "{not json").unwrap();
+    let (child, mut session) = start(&data);
+    assert_eq!(lookup_refusal(&mut session, 2, &inside).as_deref(), Some("refused_path"), "no folders when the state cannot be read");
+    assert_eq!(lookup_refusal(&mut session, 3, &data.join("library")), None, "the data dir stays readable");
+    let stderr = stop(child, session);
+    assert!(stderr.contains("the Local files folders are not readable"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(data.join(mint_studio_plugin_host::state::STATE_FILE_NAME)).unwrap(), "{not json", "the file is left as it is");
 }

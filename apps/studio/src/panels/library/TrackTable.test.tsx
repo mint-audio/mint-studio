@@ -25,14 +25,15 @@ function setup() {
     status: { kind: "ready" }, total: TOTAL, rows, facets: {}, reach, retry: () => undefined, indexOf: (uid) => rows.findIndex((row) => row.uid === uid),
   };
   const onSelect = vi.fn();
+  const onScrollTop = vi.fn();
   const actions = { pair: () => [1, 2], freeDeck: () => 1, say: vi.fn(), load: vi.fn(async () => undefined), relocate: vi.fn() } as unknown as LibraryActions;
   const edits: TableEdits = { rate: vi.fn(), openRating: vi.fn(), openColour: vi.fn(), openTags: vi.fn(), comment: vi.fn() };
   const view = render(
     <TrackTable variant="studio" label="Tracks" paged={paged} columns={DEFAULT_COLUMNS} sort={[]} onSort={vi.fn()} selected={[]} active={0} onSelect={onSelect}
-      scrollTop={0} onScrollTop={vi.fn()} notation="camelot" reference={{ key: null, bpm: null, name: null }} catalog={null} plugins={[]}
+      scrollTop={0} onScrollTop={onScrollTop} notation="camelot" reference={{ key: null, bpm: null, name: null }} catalog={null} plugins={[]}
       jobs={{ analysis: {}, stems: {}, deckJobs: 0 }} decks={[1, 2]} audible={new Set()} actions={actions} edits={edits} onMenu={vi.fn()} />,
   );
-  return { ...view, rows, reach, onSelect };
+  return { ...view, rows, reach, onSelect, onScrollTop };
 }
 
 const shownRows = (grid: HTMLElement) => within(grid).queryAllByRole("row").filter((row) => row.getAttribute("aria-rowindex") !== "1");
@@ -56,6 +57,28 @@ describe("track table at 100,000 rows", () => {
     expect(rows.some((row) => row.getAttribute("aria-rowindex") === String(50_000 + 2))).toBe(true);
     expect(within(grid).getByText("Song 50000")).toBeInTheDocument();
     expect(Math.max(...reach.mock.calls.map(([index]) => index as number))).toBeGreaterThan(50_000);
+  });
+
+  it("keeps the scroll position for the other workspace once scrolling rests, not on every scroll event", () => {
+    vi.useFakeTimers();
+    try {
+      const { onScrollTop, unmount } = setup();
+      const grid = screen.getByRole("grid", { name: "Tracks" });
+      for (const top of [320, 640, 960]) {
+        grid.scrollTop = top;
+        fireEvent.scroll(grid);
+      }
+      expect(onScrollTop).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(250);
+      expect(onScrollTop).toHaveBeenCalledTimes(1);
+      expect(onScrollTop).toHaveBeenLastCalledWith(960);
+      grid.scrollTop = 1280;
+      fireEvent.scroll(grid);
+      unmount();
+      expect(onScrollTop).toHaveBeenLastCalledWith(1280);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("extends the selection with Shift and jumps to the last row with Ctrl+End", () => {

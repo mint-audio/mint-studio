@@ -1,5 +1,5 @@
 import { DockviewReact, type AnnouncementEvent, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from "dockview-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FunctionComponent } from "react";
+import { Activity, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type FunctionComponent } from "react";
 import type { Workspace as WorkspaceName } from "../bridge/control";
 import { bindKeymap } from "../commands/keymap";
 import { CommandFailure } from "../commands/types";
@@ -19,11 +19,31 @@ import { applyDefaultLayout, DOCK_MINIMUM, openPanel, restoreLayout } from "./la
 import { DEFAULT_PROFILE, layoutKey, type DimLevel, type LayoutKey } from "./profiles";
 import { SheetHost } from "./SheetHost";
 import { TopBar } from "./TopBar";
-import { useProfileSettings } from "./useProfile";
+import { DockWorkspaceContext, useProfileSettings } from "./useProfile";
 import { WorkspaceContext, type WorkspaceActions } from "./WorkspaceContext";
 import "./workspace.css";
 
-const COMPONENTS = Object.fromEntries(PANELS.filter((panel) => !panel.sheet).map((panel) => [panel.id, panel.component])) as Record<string, FunctionComponent<IDockviewPanelProps>>;
+const WORKSPACES: readonly WorkspaceName[] = ["studio", "booth"];
+type PerDock<T> = Record<WorkspaceName, T>;
+
+/** Whether a panel's dock is the one on screen. */
+const DockShownContext = createContext(true);
+
+/**
+ * Both workspaces' docks stay built, so a switch only shows the other one (DESIGN.md, Switching: immediate). A panel in the hidden dock
+ * keeps its state but is paused: its effects, and with them its engine subscriptions and frame callbacks, are released until it is
+ * shown again (DESIGN.md, Canvas performance).
+ */
+function paused(Panel: ComponentType): FunctionComponent<IDockviewPanelProps> {
+  function DockPanel() {
+    // The same element every render, so showing or hiding the dock re-renders nothing inside the panel.
+    const panel = useMemo(() => <Panel />, []);
+    return <Activity mode={useContext(DockShownContext) ? "visible" : "hidden"}>{panel}</Activity>;
+  }
+  return DockPanel;
+}
+
+const COMPONENTS = Object.fromEntries(PANELS.filter((panel) => !panel.sheet).map((panel) => [panel.id, paused(panel.component)])) as Record<string, FunctionComponent<IDockviewPanelProps>>;
 
 const AUTOSAVE_MS = 600;
 const DIM: Readonly<Record<DimLevel, number>> = { 100: 1, 70: 0.7, 45: 0.45 };
@@ -54,13 +74,13 @@ const FOCUS_FRAMES = 30;
  * After a switch (DESIGN.md, Switching): Booth focuses the first deck's play button (deck A, else the leftmost), Studio the library
  * search. Panels mount over the next frames, so it looks once per frame until the target is there.
  */
-function focusAfterSwitch(workspace: WorkspaceName): () => void {
+function focusAfterSwitch(workspace: WorkspaceName, root: HTMLElement): () => void {
   let frame = 0;
   let left = FOCUS_FRAMES;
   const shown = (element: Element) => (typeof element.checkVisibility === "function" ? element.checkVisibility() : true);
   const find = (): HTMLElement | null => {
-    if (workspace === "studio") return document.querySelector<HTMLElement>("[data-panel-body] input[type=search], [data-panel-body] .search-input");
-    const decks = [...document.querySelectorAll<HTMLElement>("[data-panel-body]")].filter((body) => /^Deck [A-D]$/.test(body.getAttribute("aria-label") ?? ""));
+    if (workspace === "studio") return root.querySelector<HTMLElement>("[data-panel-body] input[type=search], [data-panel-body] .search-input");
+    const decks = [...root.querySelectorAll<HTMLElement>("[data-panel-body]")].filter((body) => /^Deck [A-D]$/.test(body.getAttribute("aria-label") ?? ""));
     const deck = decks.find((body) => body.getAttribute("aria-label") === "Deck A") ?? decks[0];
     // An empty deck has no play button to take focus (or a disabled one): the deck itself does, and Tab goes on into it.
     const play = deck?.querySelector<HTMLButtonElement>(".play-button");
@@ -100,15 +120,19 @@ export function Workspace({ appWindow }: WorkspaceProps) {
   const closeSheet = useCallback(() => setSheet(null), []);
   const closeHelp = useCallback(() => setHelp(false), []);
   const closePalette = useCallback(() => setPalette(false), []);
-  /** Panels in the dock now, for the Panels menu's check marks. */
-  const [openPanels, setOpenPanels] = useState<ReadonlySet<string>>(new Set());
-  const api = useRef<DockviewApi | null>(null);
-  const frame = useRef<HTMLDivElement>(null);
+  /** Panels in each dock now, for the Panels menu's check marks. */
+  const [openPanels, setOpenPanels] = useState<PerDock<ReadonlySet<string>>>({ studio: new Set(), booth: new Set() });
+  const docks = useRef<PerDock<DockviewApi | null>>({ studio: null, booth: null });
+  const frames = useRef<PerDock<HTMLDivElement | null>>({ studio: null, booth: null });
+  /** The layout each dock shows, and whether it changed since it was last saved. */
+  const shown = useRef<PerDock<LayoutKey | null>>({ studio: null, booth: null });
+  const dirty = useRef<PerDock<boolean>>({ studio: false, booth: false });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loading = useRef(false);
-  const shown = useRef<LayoutKey | null>(null);
   const key = layoutKey(settings.workspace, settings.decks);
   const locked = settings.workspace === "booth" && settings.boothLocked;
+  /** The dock on screen. */
+  const active = useCallback(() => docks.current[profiles.state.get().settings.workspace], [profiles]);
 
   useEffect(() => {
     void recents.load().catch((error: unknown) => studio.fail("Command palette", `Recent commands could not be read: ${error instanceof Error ? error.message : String(error)}`));
@@ -118,28 +142,46 @@ export function Workspace({ appWindow }: WorkspaceProps) {
     if (problem) studio.fail("Profile", problem);
   }, [problem, studio]);
 
+  /** Saves the layouts that changed since they were shown or last saved. */
   const saveNow = useCallback(async () => {
-    if (api.current && shown.current) await profiles.saveLayout(shown.current, api.current.toJSON());
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    for (const workspace of WORKSPACES) {
+      const api = docks.current[workspace];
+      const layout = shown.current[workspace];
+      if (!api || !layout || !dirty.current[workspace]) continue;
+      dirty.current[workspace] = false;
+      await profiles.saveLayout(layout, api.toJSON());
+    }
   }, [profiles]);
 
-  /** Shows the active profile's layout for the current workspace and deck count, or the default with a hint when it is unusable. */
-  const show = useCallback(() => {
-    if (!api.current) return;
-    const { workspace, decks } = profiles.state.get().settings;
+  /**
+   * Shows in a workspace's dock the active profile's layout for the current deck count (unless it shows it already, or `again`), or the
+   * default with a hint when the saved one is unusable.
+   */
+  const show = useCallback((workspace: WorkspaceName, again = false) => {
+    const api = docks.current[workspace];
+    if (!api) return;
+    const { decks } = profiles.state.get().settings;
     const next = layoutKey(workspace, decks);
+    if (shown.current[workspace] === next && !again) return;
     loading.current = true;
     // The frame's minimum changes with the layout; size the dock to it now, not on its next resize event, so the layout's sizes fit.
-    if (frame.current) api.current.layout(frame.current.clientWidth, frame.current.clientHeight);
+    const frame = frames.current[workspace];
+    if (frame) api.layout(frame.clientWidth, frame.clientHeight);
     try {
       const saved = profiles.layout(next);
-      if (!restoreLayout(api.current, saved, workspace, decks) && saved !== null) {
+      if (!restoreLayout(api, saved, workspace, decks) && saved !== null) {
         studio.fail("Layout", `The saved ${workspace === "booth" ? "Booth" : "Studio"} layout for ${decks} decks could not be used. Showing the default.`);
       }
-      shown.current = next;
+      shown.current[workspace] = next;
+      dirty.current[workspace] = false;
     } finally {
       loading.current = false;
     }
   }, [profiles, studio]);
+
+  const showAgain = useCallback(() => WORKSPACES.forEach((workspace) => show(workspace, true)), [show]);
 
   const setWorkspace = useCallback(async (workspace: WorkspaceName) => {
     if (profiles.state.get().settings.workspace === workspace) return;
@@ -181,19 +223,21 @@ export function Workspace({ appWindow }: WorkspaceProps) {
     return false;
   }), [studio, windowControl]);
 
+  // A deck count change lays out both docks; a workspace switch only shows the other, already built one.
   const shownWorkspace = useRef(settings.workspace);
   useEffect(() => {
-    if (!api.current || shown.current === key) return;
-    show();
+    WORKSPACES.forEach((workspace) => show(workspace));
     // Only a workspace switch moves focus; a deck count change leaves it where the DJ put it.
-    if (shownWorkspace.current === settings.workspace) return;
+    const root = frames.current[settings.workspace];
+    if (shownWorkspace.current === settings.workspace || !root) return;
     shownWorkspace.current = settings.workspace;
-    return focusAfterSwitch(settings.workspace);
+    return focusAfterSwitch(settings.workspace, root);
   }, [key, settings.workspace, show]);
 
   const actions = useMemo<WorkspaceActions>(() => ({
     openPanel: (id) => {
-      if (!api.current) return;
+      const api = active();
+      if (!api) return;
       const { workspace, decks, boothLocked } = profiles.state.get().settings;
       const descriptor = panelById(id);
       if (descriptor?.sheet) {
@@ -201,20 +245,23 @@ export function Workspace({ appWindow }: WorkspaceProps) {
         else hints.say(`${descriptor.title} is not available in ${workspace === "booth" ? "Booth" : "Studio"}`);
         return;
       }
-      if (workspace === "booth" && boothLocked && !api.current.getPanel(id)) {
+      if (workspace === "booth" && boothLocked && !api.getPanel(id)) {
         hints.say(`Unlock the Booth layout to add ${panelTitle(id)}`);
         return;
       }
-      if (openPanel(api.current, id, workspace, decks)) focusBody(panelTitle(id));
+      if (openPanel(api, id, workspace, decks)) focusBody(panelTitle(id));
       else hints.say(`${panelTitle(id)} is not available in ${workspace === "booth" ? "Booth" : "Studio"}`);
     },
     resetLayout: () => {
-      if (!api.current || !shown.current) return;
       const { workspace, decks } = profiles.state.get().settings;
-      void profiles.resetLayout(shown.current);
+      const api = docks.current[workspace];
+      const layout = shown.current[workspace];
+      if (!api || !layout) return;
+      dirty.current[workspace] = false;
+      void profiles.resetLayout(layout);
       loading.current = true;
       try {
-        applyDefaultLayout(api.current, workspace, decks);
+        applyDefaultLayout(api, workspace, decks);
       } finally {
         loading.current = false;
       }
@@ -226,34 +273,33 @@ export function Workspace({ appWindow }: WorkspaceProps) {
     switchProfile: async (name) => {
       await saveNow();
       await profiles.open(name);
-      shown.current = null;
-      show();
+      showAgain();
     },
     deleteProfile: async (name) => {
       await profiles.remove(name);
       await profiles.open(DEFAULT_PROFILE);
-      shown.current = null;
-      show();
+      showAgain();
     },
     setWorkspace: (workspace) => void setWorkspace(workspace),
     setDecks: (decks) => void setDecks(decks).catch((error: unknown) => hints.say(error instanceof Error ? error.message : String(error))),
     setBoothLocked: (boothLocked) => void profiles.update({ boothLocked }),
     setDim: (dim) => void profiles.update({ dim }),
-  }), [hints, profiles, saveNow, setDecks, setWorkspace, show]);
+  }), [active, hints, profiles, saveNow, setDecks, setWorkspace, showAgain]);
 
-  const onReady = useCallback((event: DockviewReadyEvent) => {
-    api.current = event.api;
-    const listOpen = () => setOpenPanels(new Set(event.api.panels.map((panel) => panel.id)));
+  const onReady = useMemo(() => Object.fromEntries(WORKSPACES.map((workspace) => [workspace, (event: DockviewReadyEvent) => {
+    docks.current[workspace] = event.api;
+    const listOpen = () => setOpenPanels((all) => ({ ...all, [workspace]: new Set(event.api.panels.map((panel) => panel.id)) }));
     event.api.onDidAddPanel(listOpen);
     event.api.onDidRemovePanel(listOpen);
     event.api.onDidLayoutChange(() => {
       if (loading.current) return;
+      dirty.current[workspace] = true;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void saveNow(), AUTOSAVE_MS);
     });
-    show();
-    void control.setWorkspace(profiles.state.get().settings.workspace);
-  }, [control, profiles, saveNow, show]);
+    show(workspace);
+    if (workspace === profiles.state.get().settings.workspace) void control.setWorkspace(workspace);
+  }])) as PerDock<(event: DockviewReadyEvent) => void>, [control, profiles, saveNow, show]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -278,7 +324,7 @@ export function Workspace({ appWindow }: WorkspaceProps) {
       commands.provide("panel_close", () => {
         if (sheet) closeSheet();
         else if (locked) hints.say("Unlock the Booth layout to close panels");
-        else api.current?.activePanel?.api.close();
+        else active()?.activePanel?.api.close();
       }),
       commands.provide("deck_layout", ({ count }) => setDecks(count)),
       commands.provide("booth_lock", ({ locked: next }) => void profiles.update({ boothLocked: next ?? !profiles.state.get().settings.boothLocked })),
@@ -295,21 +341,39 @@ export function Workspace({ appWindow }: WorkspaceProps) {
       }),
     ];
     return () => stops.forEach((stop) => stop());
-  }, [actions, closeSheet, commands, hints, locked, profiles, quit, setDecks, setWorkspace, sheet, theme]);
+  }, [actions, active, closeSheet, commands, hints, locked, profiles, quit, setDecks, setWorkspace, sheet, theme]);
 
   const dim = settings.workspace === "booth" ? DIM[settings.dim] : 1;
+  const shownPanels = openPanels[settings.workspace];
   const quitPrompt = useMemo(() => (quitAsk ? { onQuit: () => void windowControl.quit(), onCancel: () => setQuitAsk(false) } : null), [quitAsk, windowControl]);
   return (
     <HintProvider value={hints}>
       <WorkspaceContext.Provider value={actions}>
         <div className="workspace" data-workspace={settings.workspace} data-decks={settings.decks} data-locked={locked || undefined} style={{ "--studio-dim": dim } as CSSProperties}>
-          <TopBar onHelp={() => setHelp((open) => !open)} quit={quitPrompt} openPanels={sheet ? new Set([...openPanels, sheet.id]) : openPanels} />
+          <TopBar onHelp={() => setHelp((open) => !open)} quit={quitPrompt} openPanels={sheet ? new Set([...shownPanels, sheet.id]) : shownPanels} />
           {/* Next to its trigger in the tab order: Tab from the sheet goes on into the desk, never off the page. */}
           {help ? <HelpSheet onClose={closeHelp} workspace={settings.workspace} /> : null}
-          <main className={`app-main${locked ? " is-locked" : ""}`} inert={sheet !== null}>
-            <div ref={frame} className="dock-frame" style={{ minWidth: DOCK_MINIMUM[key].width, minHeight: DOCK_MINIMUM[key].height }}>
-              <DockviewReact className="studio-dock" components={COMPONENTS} onReady={onReady} locked={locked} disableDnd={locked} announcer={announce} />
-            </div>
+          <main className="app-main" inert={sheet !== null}>
+            {WORKSPACES.map((workspace) => {
+              const here = workspace === settings.workspace;
+              const still = workspace === "booth" && settings.boothLocked;
+              const minimum = DOCK_MINIMUM[layoutKey(workspace, settings.decks)];
+              return (
+                <div
+                  key={workspace} ref={(element) => { frames.current[workspace] = element; }} className={`dock-frame${still ? " is-locked" : ""}`}
+                  data-dock={workspace} data-parked={here ? undefined : true} aria-hidden={here ? undefined : true}
+                  style={{ minWidth: minimum.width, minHeight: minimum.height }}
+                >
+                  <DockWorkspaceContext.Provider value={workspace}>
+                    <DockShownContext.Provider value={here}>
+                      <DockviewReact
+                        className="studio-dock" components={COMPONENTS} onReady={onReady[workspace]} locked={still} disableDnd={still} announcer={announce}
+                      />
+                    </DockShownContext.Provider>
+                  </DockWorkspaceContext.Provider>
+                </div>
+              );
+            })}
           </main>
           <HintBar workspace={settings.workspace} decks={settings.decks} />
           {sheet ? <SheetHost id={sheet.id} returnTo={sheet.returnTo} onClose={closeSheet} /> : null}

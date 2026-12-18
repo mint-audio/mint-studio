@@ -641,18 +641,40 @@ impl Engine {
         self.ack(command);
     }
 
+    /// `deck.cue.set`: stores the cue point at a source position, leaving playback and any cue preview as they are.
+    pub(super) fn cue_set(&mut self, command: &Command, deck: Deck, position: Position) {
+        let Some(index) = self.loaded(command, deck) else { return };
+        let Some(frame) = self.stored_frame(command, index, position) else { return };
+        self.slots[index].cue_point = frame;
+        self.ack(command);
+        self.cues_changed(index);
+    }
+
     pub(super) fn hotcue_set(&mut self, command: &Command, deck: Deck, cue: usize, position: Option<Position>) {
         let Some(index) = self.loaded(command, deck) else { return };
         let frame = match position {
             None => self.predicted(index, self.frame()),
-            Some(position) => match self.slots[index].position_frames(position) {
+            Some(position) => match self.stored_frame(command, index, position) {
                 Some(frame) => frame,
-                None => return self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "the deck has no beat grid", Some(deck)),
+                None => return,
             },
         };
         self.slots[index].hotcues[cue] = Some(frame.clamp(0.0, self.slots[index].frames()));
         self.ack(command);
         self.cues_changed(index);
+    }
+
+    /// The source frame a cue setter stores for `position`, clamped to the track; `invalid_value` for a beat on a
+    /// gridless deck.
+    fn stored_frame(&mut self, command: &Command, index: usize, position: Position) -> Option<f64> {
+        let slot = &self.slots[index];
+        match slot.position_frames(position) {
+            Some(frame) => Some(frame.clamp(0.0, slot.frames())),
+            None => {
+                self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "the deck has no beat grid", Some(deck_of(index)));
+                None
+            }
+        }
     }
 
     pub(super) fn hotcue_clear(&mut self, command: &Command, deck: Deck, cue: usize) {

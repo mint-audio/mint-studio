@@ -168,6 +168,14 @@
 /* Below the layout's minimum (inline, from layout.ts) the dock scrolls; panels never squeeze over each other. */
 .workspace .app-main { min-width: 0; overflow: auto; }
 .dock-frame { width: 100%; height: 100%; }
+/*
+ * The other workspace's dock stays built but parked: laid out at the size it will have when shown (so its layout keeps its sizes), out
+ * of sight, out of the scroll area, and unreachable by pointer, keyboard and screen readers. Its panels are paused (Workspace.tsx).
+ */
+.dock-frame[data-parked] {
+  position: fixed; top: 48px; left: var(--studio-space-1); width: calc(100vw - 2 * var(--studio-space-1)); height: calc(100vh - 48px - 28px - var(--studio-space-1));
+  visibility: hidden; pointer-events: none;
+}
 .topbar-field { display: inline-flex; align-items: center; gap: var(--studio-space-1); }
 .topbar-label { font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
 .topbar .lock-button[aria-pressed] { color: var(--studio-muted); background: transparent; }

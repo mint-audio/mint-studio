@@ -321,6 +321,7 @@ Each `TEMPO {Inizio (s), Bpm, Metro "n/d", Battito}` is one grid marker `{positi
 | `grid_locked` | Grid change on a locked grid |
 | `busy` | Write lock not acquired in 5 s, or the same job already running |
 | `read_only` | Write on a read-only handle |
+| `not_open` | Reported by the host (app shell, `mint` CLI), never by the crate: a call arrived while no library is open because `Library::open` failed (its own error, e.g. `schema_too_new`, `corrupt` or `io_failed`, is reported once when opening and named in the message) or has not finished |
 | `schema_too_new` | The file was written by a newer version |
 | `corrupt` | Corruption found and recovery itself failed (e.g. the directory is not writable) |
 | `io_failed` | File system error (clip store, backup, export) |

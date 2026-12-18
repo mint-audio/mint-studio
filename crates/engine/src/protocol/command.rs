@@ -238,6 +238,8 @@ pub enum CommandBody {
     DeckPause { deck: Deck },
     #[serde(rename = "deck.cue")]
     DeckCue { deck: Deck, action: CueAction },
+    #[serde(rename = "deck.cue.set")]
+    DeckCueSet { deck: Deck, position: Position },
     #[serde(rename = "deck.seek")]
     DeckSeek {
         deck: Deck,

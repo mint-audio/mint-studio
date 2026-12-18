@@ -227,10 +227,20 @@ async fn paths_from_the_webview_stay_where_the_user_and_the_library_put_them() {
     assert!(service.club_export(&input(json!({"target": text(&outside), "scope": "all"}))).is_ok(), "a chosen folder is an export target");
 }
 
-#[test]
-fn a_library_that_cannot_open_answers_with_its_own_code() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_library_that_cannot_open_answers_not_open_naming_why() {
     let root = crate::testutil::scratch_dir("library-unopened");
     std::fs::write(root.join("library"), b"a file where the folder should be").unwrap();
-    assert_eq!(open(&root.join("library")).err().map(|e| e.code), Some(ErrorCode::IoFailed));
+    let opened = open(&root.join("library"));
+    assert_eq!(opened.as_ref().err().map(|e| e.code), Some(ErrorCode::IoFailed));
+    let paths = PluginPaths { data_root: root.join("plugin-data"), state_file: root.join("plugins.json"), audio_cache: root.join("audio") };
+    let plugins = Arc::new(PluginService::with_keychain(paths, node_runtime(None), Arc::new(MemoryKeychain::default())).unwrap());
+    let analysis = Arc::new(AnalysisService::start(&root.join("cache"), ModelSet::none(), 1, None, Arc::new(|_| {})));
+    let deps = Deps { plugins, analysis, cache_dir: root.join("cache"), models_dir: root.join("models"), runtime: Handle::current() };
+    let service = LibraryService::new(opened, root.join("library"), deps, Arc::new(|_| {}));
+    let refused = service.library().err().expect("no library is open");
+    assert_eq!(refused.code, ErrorCode::NotOpen);
+    assert!(refused.message.contains("io_failed"), "the open's own error is named: {}", refused.message);
+    assert_eq!(service.tracks_query(&Query::new(1)).unwrap_err().code, ErrorCode::NotOpen);
     assert!(artwork_url("01HZX3K5Q8W2N6M4R7T9V1B3C5").ends_with("/01HZX3K5Q8W2N6M4R7T9V1B3C5"));
 }

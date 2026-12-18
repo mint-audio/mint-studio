@@ -459,6 +459,52 @@ fn cue_and_hot_cues_return_the_playhead() {
     assert!(state(&mut engine, 1).1.abs_diff(44_100) < 300);
 }
 
+fn cue_point_of(events: &[Event]) -> Option<(Option<f64>, f64)> {
+    events.iter().find_map(|e| if let EventBody::DeckCuesChanged { cue_point, .. } = &e.body { Some((cue_point.beat.map(|beat| beat.get()), cue_point.ms.get())) } else { None })
+}
+
+#[test]
+fn cue_set_stores_the_cue_point_while_the_deck_plays_without_moving_it() {
+    let mut engine = two_decks("cue-set");
+    engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, RATE as usize / 2);
+    let (_, before, ..) = state(&mut engine, 1);
+    engine.handle_text(&command(3, r#""cmd":"deck.cue.set","deck":1,"position":{"beat":2}"#));
+    let events = engine.poll();
+    assert_eq!(acked(&events), [3]);
+    assert_eq!(cue_point_of(&events), Some((Some(2.0), 1000.0)));
+    run(&mut engine, RATE as usize / 2);
+    let (playing, after, ..) = state(&mut engine, 1);
+    assert!(playing && after > before + 10_000, "the deck plays on: {before} then {after}");
+    // The stored cue point is the one a press returns to.
+    engine.handle_text(&command(4, r#""cmd":"deck.cue","deck":1,"action":"press""#));
+    run(&mut engine, RATE as usize / 2);
+    let (playing, position, ..) = state(&mut engine, 1);
+    assert!(!playing && position.abs_diff(44_100) < 300, "playing {playing} at {position}");
+}
+
+#[test]
+fn cue_set_is_not_quantized_and_clamps_to_the_track() {
+    let mut engine = two_decks("cue-set-exact");
+    engine.handle_text(&command(2, r#""cmd":"deck.quantize","deck":1,"on":true"#));
+    engine.handle_text(&command(3, r#""cmd":"deck.cue.set","deck":1,"position":{"ms":1010}"#));
+    assert_eq!(cue_point_of(&engine.poll()).map(|(_, ms)| ms), Some(1010.0), "quantize snaps presses, not stored cues");
+    engine.handle_text(&command(4, r#""cmd":"deck.cue.set","deck":1,"position":{"frame":1000000000000}"#));
+    let end = cue_point_of(&engine.poll()).expect("deck.cues.changed").1;
+    engine.handle_text(&command(5, r#""cmd":"deck.hotcue.set","deck":1,"index":1,"position":{"frame":1000000000000}"#));
+    let hot = engine.poll().iter().find_map(|e| if let EventBody::DeckCuesChanged { hot_cues, .. } = &e.body { Some(hot_cues[0].ms.get()) } else { None });
+    assert!(end > 1010.0 && hot == Some(end), "both clamp to the track's end: {end} and {hot:?}");
+}
+
+#[test]
+fn cue_set_refuses_at_and_an_empty_deck() {
+    let mut engine = two_decks("cue-set-refused");
+    engine.handle_text(&command(2, r#""cmd":"deck.cue.set","deck":1,"position":{"ms":0},"at":{"frame":100000}"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::UnsupportedCommand, Some(2)));
+    engine.handle_text(&command(3, r#""cmd":"deck.cue.set","deck":3,"position":{"ms":0}"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::DeckEmpty, Some(3)));
+}
+
 #[test]
 fn pre_fader_listen_reaches_the_headphones_while_the_master_is_silent() {
     let mut engine = two_decks("pfl");
@@ -752,6 +798,7 @@ fn a_deck_without_a_grid_plays_and_refuses_beats_until_it_gets_one() {
         (5, r#""cmd":"deck.tempo","deck":1,"bpm":130"#),
         (6, r#""cmd":"deck.loop.roll","deck":1,"beats":1,"on":true"#),
         (7, r#""cmd":"deck.beatgrid.shift","deck":1,"ms":10"#),
+        (11, r#""cmd":"deck.cue.set","deck":1,"position":{"beat":1}"#),
     ] {
         engine.handle_text(&command(seq, refused));
         assert_eq!(error_of(&engine.poll()), (ErrorCode::InvalidValue, Some(seq)), "{refused}");

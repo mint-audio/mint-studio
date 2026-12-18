@@ -151,6 +151,18 @@ describe("library panel", () => {
     expect(within(form).getAllByRole("group", { name: /^Rule \d/ }).length).toBeGreaterThanOrEqual(2);
   });
 
+  it("names tree rows once, and focuses a new smart crate's row to name it in place", async () => {
+    const services = demoServices();
+    await show(services);
+    const tree = screen.getByRole("tree", { name: "Sources and crates" });
+    expect(within(tree).getByRole("treeitem", { name: "Gigs, folder, 96 tracks" })).toBeInTheDocument();
+    expect(within(tree).getByRole("treeitem", { name: /^Mint, signed out$/ })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Smart/ }));
+    const name = await within(tree).findByRole("textbox", { name: "Rename New smart crate" });
+    expect(name).toHaveFocus();
+    expect(tree.getAttribute("aria-activedescendant")).toBe(name.closest("[role=treeitem]")!.id);
+  });
+
   it("suggests what plays well next only once the master deck has an analysed track", async () => {
     const services = demoServices();
     const grid = await show(services);

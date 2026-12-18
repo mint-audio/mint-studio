@@ -268,4 +268,22 @@ describe("mixer panel", () => {
     await act(async () => { await services.profiles.update({ workspace: "studio" }); });
     expect(screen.getByRole("button", { name: "Mixer page: Pad grid rows" })).toBeInTheDocument();
   });
+
+  it("in Booth with four decks every strip keeps all three EQ bands with their kills, the filter, its cue and its fader", async () => {
+    const services = await connected();
+    await act(async () => { await services.profiles.update({ workspace: "booth", decks: 4 }); });
+    const strips = await screen.findAllByRole("region", { name: /^Channel [A-D]/ });
+    expect(strips.map((strip) => strip.getAttribute("aria-label")?.slice(8, 9))).toEqual(["C", "A", "B", "D"]);
+    for (const strip of strips) {
+      const letter = strip.getAttribute("aria-label")!.slice(8, 9);
+      const inStrip = within(strip);
+      for (const band of ["high", "mid", "low"]) {
+        expect(inStrip.getByRole("slider", { name: `EQ ${band}, deck ${letter}` })).toBeInTheDocument();
+        expect(inStrip.getByRole("button", { name: `Kill ${band}, deck ${letter}` })).toBeInTheDocument();
+      }
+      expect(inStrip.getByRole("slider", { name: `Filter, deck ${letter}` })).toBeInTheDocument();
+      expect(inStrip.getByRole("button", { name: `Headphone cue, deck ${letter}` })).toBeInTheDocument();
+      expect(inStrip.getByRole("slider", { name: `Channel fader, deck ${letter}` })).toBeInTheDocument();
+    }
+  });
 });

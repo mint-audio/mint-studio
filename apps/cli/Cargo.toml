@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 mint-studio-control = { path = "../../crates/control", features = ["headless"] }
+mint-studio-plugin-host = { path = "../../crates/plugin-host" }
 mint-studio-stems = { path = "../../crates/stems" }
 clap = { version = "4", features = ["derive"] }
 ctrlc = "3"

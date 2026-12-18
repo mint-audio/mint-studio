@@ -251,11 +251,12 @@
 }
 
 /* A Booth strip too narrow for its page beside its fader (Booth 4 in the 272 px column of its default layout): one column like a
-   hardware channel, the cue key, the page (it scrolls, with its edges marked) and at the bottom the fader with its own meter, so
-   every channel fader stays on screen at full size. 44 + 4 + 44 + 4 + 2: a knob, its key, the fader and the meter. */
+   hardware channel: the cue key, the page one band high (a knob over its key; it snaps from band to band, with its edges marked)
+   and at the bottom the fader with its own meter, so every channel fader stays on screen. 44 + 4 + 44 + 4 + 2: a knob, its key,
+   the fader and the meter. */
 @container mx-strip-booth (max-width: 97.98px) {
-  .mx-strip-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(var(--mx-cell), 1fr) minmax(8.5rem, 1.3fr); grid-template-areas: "pfl" "page" "fader"; }
-  .mx-page { justify-content: flex-start; }
+  .mx[data-workspace="booth"] .mx-strip-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(2 * var(--mx-cell) + var(--mx-gap)) minmax(8.5rem, 1fr); grid-template-areas: "pfl" "page" "fader"; }
+  .mx-page { justify-content: flex-start; scroll-snap-type: y mandatory; }
   .mx-fader-body { position: static; grid-template-columns: var(--mx-meter) var(--mx-cell); justify-content: center; }
   .mx-fader-body > .mx-meter { position: static; padding: 0 0 0.5625rem; }
   .mx-fader-body > .mx-meter .mx-clip { position: static; }
@@ -278,11 +279,14 @@
 /* A strip too narrow for a knob and its key side by side (only below the default layouts' widths): rows stack and the page
    scrolls, with its edges marked; the fader keeps the strip's full height. */
 @container mx-cell (max-width: calc(2 * 2rem + 2px - 0.02px)) {
-  .mx-row { flex-direction: column; align-items: stretch; scroll-snap-align: none; }
+  .mx-row { flex-direction: column; align-items: stretch; gap: 0; scroll-snap-align: none; }
   .mx-row > * { scroll-snap-align: start; }
   .mx-row > .studio-knob { align-self: center; }
+  .mx-row > .mx-key:not(.mx-row-sends .mx-key) { margin-left: 0; }
   .mx-row-sends { display: flex; }
   .mx-caption { display: none; }
+  .mx-row-filter > .mx-caption { display: flex; flex: none; align-items: center; min-height: 0; }
+  .mx-row-filter > .mx-caption .mx-key-value { display: none; }
 }
 
 /* Booth: larger type, the critical layer stays at full opacity while labels follow the dimmer. */
@@ -302,8 +306,11 @@
   .mx-row { flex-direction: column; align-items: stretch; scroll-snap-align: none; }
   .mx-row > * { scroll-snap-align: start; }
   .mx-row > .studio-knob { align-self: center; }
+  .mx-row > .mx-key:not(.mx-row-sends .mx-key) { margin-left: 0; }
   .mx-row-sends { display: flex; }
   .mx-caption { display: none; }
+  .mx-row-filter > .mx-caption { display: flex; flex: none; align-items: center; min-height: 0; }
+  .mx-row-filter > .mx-caption .mx-key-value { display: none; }
 }
 /* A narrow master page: master and headphones side by side, the master effects below them across both. */
 @container mx-deskpage (max-width: 22rem) {

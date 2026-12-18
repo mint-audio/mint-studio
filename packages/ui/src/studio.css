@@ -141,10 +141,15 @@ select.studio-input { padding-right: var(--studio-space-6); }
   .studio-progress-bar { forced-color-adjust: none; background: Highlight; }
   .studio-state-failed { border-left-color: CanvasText; }
   :where(.studio-button, .studio-input, .studio-slider, .studio-knob-dial, .studio-row, [tabindex]):focus-visible { outline: 2px solid Highlight; }
-  /* The floor for every chosen or pressed control a panel draws itself: zero specificity, so a panel's own forced-colours rule wins. */
+  /*
+   * The floor for every chosen or pressed control a panel draws itself: zero specificity, so a panel's own forced-colours rule wins.
+   * Its content is unforced too, so text inside it takes HighlightText whatever colour a panel gave it (a deck letter, a stem name);
+   * that is the one place an `!important` is needed, because the panel's class rule would otherwise beat a zero-specificity one.
+   */
   :where(button[aria-pressed="true"], [role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]):where(:not(:disabled, [aria-disabled="true"])) {
     forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: HighlightText;
   }
+  :where([aria-pressed="true"], [role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]):where(:not(:disabled, [aria-disabled="true"])) :where(*) { color: inherit !important; }
 }
 
 /* Glyphs stroke at the theme's icon weight. */

@@ -68,6 +68,9 @@ pub struct Run {
     pub commands: Vec<ScheduledCommand>,
     pub on_finish: Vec<Value>,
     pub on_stop: Vec<Value>,
+    /// The engine `tag` every scheduled command carries instead of the compiled one, and that `stop` withdraws; `None`
+    /// keeps the compiled tags and withdraws by client.
+    pub tag: Option<String>,
 }
 
 struct State {
@@ -82,11 +85,13 @@ struct State {
     outbox: Vec<String>,
     on_finish: Vec<Value>,
     on_stop: Vec<Value>,
+    /// The last run's `tag`.
+    tag: Option<String>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { queue: VecDeque::new(), pending: Vec::new(), total: 0, sent: 0, active: false, seq: SEQ_BASE, outbox: Vec::new(), on_finish: Vec::new(), on_stop: Vec::new() }
+        State { queue: VecDeque::new(), pending: Vec::new(), total: 0, sent: 0, active: false, seq: SEQ_BASE, outbox: Vec::new(), on_finish: Vec::new(), on_stop: Vec::new(), tag: None }
     }
 }
 
@@ -130,7 +135,17 @@ impl Automix {
     pub fn play(&self, run: Run) -> usize {
         let mut state = self.state();
         let first = state.seq + 1;
-        let queue: VecDeque<Queued> = run.commands.iter().zip(first..).map(|(c, seq)| Queued { at: c.at, text: serde_json::to_string(&c.wire(seq)).expect("a command serializes") }).collect();
+        let queue: VecDeque<Queued> = run
+            .commands
+            .into_iter()
+            .zip(first..)
+            .map(|(mut c, seq)| {
+                if c.at.is_some() && run.tag.is_some() {
+                    c.tag = run.tag.clone();
+                }
+                Queued { at: c.at, text: serde_json::to_string(&c.wire(seq)).expect("a command serializes") }
+            })
+            .collect();
         let total = queue.len();
         state.seq += total as u64;
         state.queue = queue;
@@ -140,17 +155,22 @@ impl Automix {
         state.active = true;
         state.on_finish = run.on_finish;
         state.on_stop = run.on_stop;
+        state.tag = run.tag;
         total
     }
 
-    /// Stops sending, withdraws what the engine still holds from automix (`schedule.cancel`), then sends the run's
-    /// `on_stop` commands.
+    /// Stops sending, withdraws what the engine still holds of the run (`schedule.cancel` by its tag, else everything
+    /// from automix), then sends the run's `on_stop` commands.
     pub fn stop(&self) {
         let mut state = self.state();
         state.queue.clear();
         state.pending.clear();
         let was_active = std::mem::replace(&mut state.active, false);
-        let cancel = state.envelope(json!({"cmd": "schedule.cancel", "match": {"client": "automix"}}));
+        let matching = match &state.tag {
+            Some(tag) => json!({"tag": tag}),
+            None => json!({"client": "automix"}),
+        };
+        let cancel = state.envelope(json!({"cmd": "schedule.cancel", "match": matching}));
         state.outbox.push(cancel);
         if was_active {
             let restore = std::mem::take(&mut state.on_stop);
@@ -241,6 +261,30 @@ mod tests {
         let result = automix.apply(arrangement, request["tracks"].clone(), 44_100, None).unwrap();
         assert!(result["commands"].as_u64().unwrap() > 10);
         assert_eq!(automix.status()["active"], true);
+    }
+
+    #[test]
+    fn a_tagged_run_carries_its_tag_and_is_withdrawn_by_it() {
+        let request = request();
+        let arrangement = plan_request(request.clone()).unwrap();
+        let (arrangement, tracks) = parse_set(arrangement, request["tracks"].clone()).unwrap();
+        let commands = compile(&arrangement, &tracks, &CompileOptions::new(44_100, Playback::Live)).unwrap();
+        let automix = Automix::default();
+        automix.play(Run { commands, tag: Some("control.set".into()), ..Run::default() });
+        let sent: Vec<Value> = automix.state().queue.iter().map(|q| serde_json::from_str(&q.text).unwrap()).collect();
+        assert!(sent.iter().any(|c| c.get("at").is_some()), "the run schedules commands");
+        for command in &sent {
+            let expected = if command.get("at").is_some() { json!("control.set") } else { Value::Null };
+            assert_eq!(command.get("tag").cloned().unwrap_or(Value::Null), expected, "{command}");
+        }
+        automix.stop();
+        let cancel: Value = serde_json::from_str(&automix.state().outbox[0]).unwrap();
+        assert_eq!((&cancel["cmd"], &cancel["match"]), (&json!("schedule.cancel"), &json!({"tag": "control.set"})));
+
+        automix.play(Run::default());
+        automix.stop();
+        let cancel: Value = serde_json::from_str(automix.state().outbox.last().unwrap()).unwrap();
+        assert_eq!(cancel["match"], json!({"client": "automix"}), "an untagged run is withdrawn by client");
     }
 
     #[test]

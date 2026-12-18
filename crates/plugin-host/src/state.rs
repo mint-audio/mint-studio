@@ -13,6 +13,9 @@ use crate::settings::Settings;
 /// The version of the state file layout this host reads and writes.
 pub const STATE_VERSION: u32 = 1;
 
+/// The state file's name inside the app's data folder, where the app keeps it.
+pub const STATE_FILE_NAME: &str = "plugins.json";
+
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
     #[error("cannot read the plugin state file {path}: {source}")]
@@ -21,6 +24,8 @@ pub enum StateError {
     Write { path: String, source: std::io::Error },
     #[error("the plugin state file {path} is version {found}, written by a newer Mint Studio; this one reads version {STATE_VERSION}")]
     Newer { path: String, found: u32 },
+    #[error("the plugin state file {path} cannot be understood: {reason}")]
+    Unreadable { path: String, reason: String },
 }
 
 /// What the user decided for one plugin.
@@ -50,6 +55,44 @@ struct VersionOnly {
     version: u32,
 }
 
+enum Parsed {
+    Current(BTreeMap<String, SavedPlugin>),
+    Newer(u32),
+    Unreadable(String),
+}
+
+fn parse(bytes: &[u8]) -> Parsed {
+    if let Ok(VersionOnly { version }) = serde_json::from_slice(bytes) {
+        if version > STATE_VERSION {
+            return Parsed::Newer(version);
+        }
+    }
+    match serde_json::from_slice::<Document>(bytes) {
+        Ok(Document { version: STATE_VERSION, plugins }) => Parsed::Current(plugins),
+        Ok(Document { version, .. }) => Parsed::Unreadable(format!("it is version {version}, not {STATE_VERSION}")),
+        Err(e) => Parsed::Unreadable(e.to_string()),
+    }
+}
+
+/// The `user-selected` roots granted to plugin `id`, read from the state file in `app_data` for tools that run
+/// without the plugin runtime. Starts no plugin and writes nothing: a missing file or an unknown plugin has no roots,
+/// and an unreadable file or one from a newer host is an error and left as it is. Roots are returned as saved, so one
+/// on a drive that is not connected is still listed.
+pub fn granted_roots(app_data: &Path, id: &str) -> Result<Vec<PathBuf>, StateError> {
+    let path = app_data.join(STATE_FILE_NAME);
+    let shown = path.display().to_string();
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(StateError::Read { path: shown, source }),
+    };
+    match parse(&bytes) {
+        Parsed::Current(plugins) => Ok(plugins.get(id).map(|saved| saved.folders.iter().map(PathBuf::from).collect()).unwrap_or_default()),
+        Parsed::Newer(found) => Err(StateError::Newer { path: shown, found }),
+        Parsed::Unreadable(reason) => Err(StateError::Unreadable { path: shown, reason }),
+    }
+}
+
 pub(crate) struct StateFile {
     path: PathBuf,
     plugins: Mutex<BTreeMap<String, SavedPlugin>>,
@@ -65,15 +108,10 @@ impl StateFile {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((StateFile { path, plugins: Mutex::default() }, None)),
             Err(source) => return Err(StateError::Read { path: shown, source }),
         };
-        if let Ok(VersionOnly { version }) = serde_json::from_slice(&bytes) {
-            if version > STATE_VERSION {
-                return Err(StateError::Newer { path: shown, found: version });
-            }
-        }
-        match serde_json::from_slice::<Document>(&bytes) {
-            Ok(Document { version: STATE_VERSION, plugins }) => Ok((StateFile { path, plugins: Mutex::new(plugins) }, None)),
-            Ok(Document { version, .. }) => Self::set_aside(path, &format!("it is version {version}, not {STATE_VERSION}")),
-            Err(e) => Self::set_aside(path, &e.to_string()),
+        match parse(&bytes) {
+            Parsed::Current(plugins) => Ok((StateFile { path, plugins: Mutex::new(plugins) }, None)),
+            Parsed::Newer(found) => Err(StateError::Newer { path: shown, found }),
+            Parsed::Unreadable(reason) => Self::set_aside(path, &reason),
         }
     }
 

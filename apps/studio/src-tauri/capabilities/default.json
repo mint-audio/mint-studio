@@ -64,6 +64,7 @@
     "allow-suggest-stop-preview",
     "allow-control-run",
     "allow-control-answer",
+    "allow-control-clients",
     "allow-control-set-workspace",
     "allow-library-tracks-query",
     "allow-library-tracks-get",

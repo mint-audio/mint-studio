@@ -1,12 +1,14 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { setupFlowFor } from "../panels/setup/flow";
 import { ServicesProvider } from "../services";
 import { testServices } from "../testServices";
 import { Workspace } from "./Workspace";
 
 let disposers: (() => void)[] = [];
+// Sheets load their code on first open; load it before the clock starts, as a second open in the app would find it.
+beforeAll(async () => { await Promise.all([import("../panels/setup/SetupPanel"), import("../panels/settings/SettingsPanel")]); });
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
 
 async function mount(prepare?: (services: ReturnType<typeof testServices>) => void) {
@@ -25,7 +27,8 @@ describe("Studio sheets", () => {
   it("opens Setup by itself on first run when no stem model is installed", async () => {
     await mount((services) => services.mock.setup.setDemoState("not_installed"));
     expect(await screen.findByRole("dialog", { name: "Setup" }, { timeout: 4000 })).toBeInTheDocument();
-    expect(screen.getByRole("tablist", { name: "Setup steps" })).toBeInTheDocument();
+    // The sheet's code loads on first open: a skeleton holds its place until then.
+    expect(await screen.findByRole("tablist", { name: "Setup steps" })).toBeInTheDocument();
   });
 
   it("does not open Setup when everything is installed and an output plays", async () => {

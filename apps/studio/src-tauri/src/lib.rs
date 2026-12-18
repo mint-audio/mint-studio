@@ -127,7 +127,7 @@ pub struct AppState {
 
 impl AppState {
     fn library(&self) -> Result<&Library, AnalysisFailure> {
-        self.library_service.library().map_err(|e| AnalysisFailure { code: "cache_io_failed", message: format!("the library is not open: {e}") })
+        self.library_service.library().map_err(|e| AnalysisFailure { code: "not_open", message: e.message })
     }
 }
 
@@ -569,7 +569,7 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
             let _ = analysis_events.emit("analysis://event", event);
         }),
     ));
-    let plugin_paths = PluginPaths { data_root: paths.data.join("plugin-data"), state_file: paths.data.join("plugins.json"), audio_cache: paths.cache.join("audio") };
+    let plugin_paths = PluginPaths { data_root: paths.data.join("plugin-data"), state_file: paths.data.join(mint_studio_plugin_host::state::STATE_FILE_NAME), audio_cache: paths.cache.join("audio") };
     let plugins = Arc::new(PluginService::new(plugin_paths, plugins::node_runtime(app.path().resource_dir().ok().as_deref()))?);
     let notices = app.clone();
     let hardware = Arc::new(HardwareService::new(
@@ -611,6 +611,7 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
     let sample_rate = Arc::new(Mutex::new(44_100));
     let suggester = Arc::new(Suggester::new(library_service.clone(), analysis.clone(), paths.cache.clone(), live.clone(), automix.clone(), sample_rate.clone()));
     let requests = app.clone();
+    let clients_changed = app.clone();
     let control = Arc::new(ControlService::new(
         control::Services {
             library: library_service.clone(),
@@ -625,6 +626,9 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
         },
         Arc::new(move |request| {
             let _ = requests.emit("control://request", request);
+        }),
+        Arc::new(move |clients: &[mint_studio_control::channel::ConnectedClient]| {
+            let _ = clients_changed.emit("control://clients", clients);
         }),
         paths.data.clone(),
         &app.package_info().version.to_string(),
@@ -717,7 +721,7 @@ pub fn run() {
             setup::setup_import_file, setup::setup_inspect_pack, setup::setup_import_pack, setup::setup_cancel, setup::setup_discard,
             setup::setup_use_sources, setup::setup_first_run, setup::setup_benchmark,
             suggest::suggest_run, suggest::suggest_preview, suggest::suggest_stop_preview,
-            control::control_run, control::control_answer, control::control_set_workspace,
+            control::control_run, control::control_answer, control::control_clients, control::control_set_workspace,
             library_commands::library_tracks_query, library_commands::library_tracks_get, library_commands::library_tracks_lookup,
             library_commands::library_tracks_ensure, library_commands::library_tracks_update, library_commands::library_tracks_tag,
             library_commands::library_tracks_set_content_hash, library_commands::library_tracks_relocate, library_commands::library_tracks_remove,

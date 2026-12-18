@@ -34,7 +34,7 @@
 - **Read before editing:** [docs/library.md](../../docs/library.md), [docs/architecture.md](../../docs/architecture.md)
 - **Contracts owned:** Library store, crates and rekordbox exchange ([docs/library.md](../../docs/library.md))
 
-### Owned files (172)
+### Owned files (173)
 
 - `crates/library/` `Cargo.toml`
 - `crates/library/migrations/` `0001_initial.sql`, `0002_artwork_embedded.sql`
@@ -53,7 +53,7 @@
 - `schemas/fixtures/library-edit-list/invalid/` `empty-name.json`, `fractional-beats.json`, `no-regions.json`, `region-extra-field.json`
 - `schemas/fixtures/library-edit-list/valid/` `extended-intro.json`
 - `schemas/fixtures/library-error-code/invalid/` `unknown-code.json`
-- `schemas/fixtures/library-error-code/valid/` `grid-locked.json`
+- `schemas/fixtures/library-error-code/valid/` `grid-locked.json`, `not-open.json`
 - `schemas/fixtures/library-event/invalid/` `done-with-error.json`, `external-with-detail.json`, `failed-without-error.json`, `unknown-type.json`
 - `schemas/fixtures/library-event/valid/` `changed-external.json`, `changed-merge.json`, `import-done.json`, `recovered-empty.json`, `scan-running.json`
 - `schemas/fixtures/library-export-report/invalid/` `copied-without-path.json`, `rendered-without-source.json`, `skipped-with-path.json`, `unknown-warning.json`, `xml-elsewhere.json`

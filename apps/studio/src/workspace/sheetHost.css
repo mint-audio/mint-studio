@@ -17,6 +17,7 @@
 .side-sheet-head .icon-button { width: 2rem; min-height: 2rem; }
 .side-sheet-body { min-height: 0; }
 .side-sheet-body > .panel-body { height: 100%; }
+.side-sheet-pending { padding: var(--studio-space-6); }
 
 @keyframes side-sheet-fade { from { opacity: 0; } }
 @keyframes side-sheet-in { from { transform: translateX(2rem); opacity: 0; } }

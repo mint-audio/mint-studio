@@ -61,7 +61,7 @@ function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement |
   return (
     <div className="deck-box deck-time" data-hint={`Remaining and elapsed time, deck ${letter}`}>
       <span className="deck-box-head">
-        <span className="deck-label">Remain</span>
+        <span className="deck-label deck-remain-label">Remain</span>
         <span ref={label} className="deck-end-label" />
       </span>
       <span className="deck-sub deck-elapsed-line"><span className="deck-label">Elapsed</span> <span ref={elapsed} className="deck-elapsed">0:00.0</span></span>

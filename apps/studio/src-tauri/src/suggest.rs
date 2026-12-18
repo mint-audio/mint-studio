@@ -24,6 +24,10 @@ use crate::AppState;
 /// Most candidates one suggestion reads (`automix-suggest-request`).
 const MAX_CANDIDATES: usize = 20_000;
 const STEMS: [&str; 4] = ["voice", "drums", "bass", "rest"];
+/// The engine `tag` of what `set.play` and `set.preview` schedule, which `set.stop` withdraws (`docs/control.md`).
+const SET_TAG: &str = "control.set";
+/// `lead_bars` and `tail_bars` of a preview (`docs/automix.md`, Preview).
+const PREVIEW_BARS: std::ops::RangeInclusive<u8> = 1..=16;
 
 /// A rejection: automix's error kind or diagnostic code (`preview`, `decks_exceeded`, …), or the library's code.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -230,8 +234,12 @@ impl Suggester {
     }
 
     /// `set.preview`: plans the change from `from` into `to` and plays it on the cue output only, holding the master clock
-    /// where it is; answers the preview arrangement.
+    /// where it is; answers the preview arrangement. Bar counts outside 1–16 are refused before anything stops.
     pub fn preview(&self, input: &PreviewInput) -> Result<Arrangement, SuggestFailure> {
+        let bars = [("lead_bars", input.lead_bars), ("tail_bars", input.tail_bars)];
+        if let Some((name, Some(n))) = bars.into_iter().find(|(_, n)| n.is_some_and(|n| !PREVIEW_BARS.contains(&n))) {
+            return Err(SuggestFailure::new("request", format!("{name} is {n}; a preview takes 1–16 bars")));
+        }
         if *self.playing.lock().unwrap_or_else(|p| p.into_inner()) == Some(Playing::Set) && self.automix.is_active() {
             return Err(SuggestFailure::new("busy", "a set is playing; stop it before previewing a transition"));
         }
@@ -285,7 +293,7 @@ impl Suggester {
         let mut on_stop: Vec<Value> = allocated(&commands).into_iter().flat_map(|deck| [json!({"cmd": "deck.pause", "deck": deck}), json!({"cmd": "deck.eject", "deck": deck})]).collect();
         on_stop.extend(restores(&commands));
         on_stop.push(give_back.clone());
-        self.automix.play(Run { commands, on_finish: vec![give_back], on_stop });
+        self.automix.play(Run { commands, on_finish: vec![give_back], on_stop, tag: Some(SET_TAG.into()) });
         *self.playing.lock().unwrap_or_else(|p| p.into_inner()) = Some(Playing::Preview);
         Ok(arrangement)
     }
@@ -320,7 +328,7 @@ impl Suggester {
         if self.automix.is_active() {
             self.automix.stop();
         }
-        let total = self.automix.play(Run { commands, ..Run::default() });
+        let total = self.automix.play(Run { commands, tag: Some(SET_TAG.into()), ..Run::default() });
         *self.playing.lock().unwrap_or_else(|p| p.into_inner()) = Some(Playing::Set);
         Ok(json!({"commands": total, "songs": arrangement.songs.len()}))
     }

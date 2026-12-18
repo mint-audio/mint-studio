@@ -137,7 +137,11 @@ fn a_deck_without_an_edit_list_renders_the_same_bytes() {
     heard.extend(play(&mut engine, 25_600).0);
     assert!(!events.iter().any(|e| matches!(e.body, EventBody::Error { .. })), "{events:?}");
     assert!(heard.iter().filter(|s| s.abs() > 0.1).count() > heard.len() / 2, "the deck was heard");
-    assert_eq!(fingerprint(&heard), 11_862_659_104_918_603_513);
+    // The pinned value is bit-exact, and sine and stretch maths differ in the last bit between platforms' maths
+    // libraries, so the pin is checked on the platform it was taken on.
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert_eq!(fingerprint(&heard), 11_862_659_104_918_603_513);
+    }
 }
 
 /// Bars 1–4, 9–12 and 1–4 again (from 1), as regions of source beats.
@@ -375,6 +379,13 @@ fn hot_cues_and_the_cue_land_on_the_first_occurrence_of_their_source_frame() {
     engine.handle_text(&command(3, r#""cmd":"deck.hotcue.trigger","deck":1,"index":2,"action":"press""#));
     engine.handle_text(&command(4, r#""cmd":"deck.cue","deck":1,"action":"press""#));
     assert_eq!(errors(&engine.poll()), [(InvalidValue, Some(3)), (InvalidValue, Some(4))], "source beats 20 and 24 are in no region");
+    // A cue point is stored in source time wherever it lies; a press lands on the first occurrence.
+    engine.handle_text(&command(5, r#""cmd":"deck.cue.set","deck":1,"position":{"beat":20}"#));
+    assert_eq!(errors(&engine.poll()), [], "a source position in no region is stored");
+    engine.handle_text(&command(6, r#""cmd":"deck.cue.set","deck":1,"position":{"beat":36}"#));
+    engine.handle_text(&command(7, r#""cmd":"deck.cue","deck":1,"action":"press""#));
+    let (_, beat, edit, playing, _) = deck_state(&mut engine);
+    assert!(!playing && (beat - 36.0).abs() < 0.1 && edit.unwrap().region == 1, "the cue stops the deck at source beat 36 in region 1: {beat}");
 }
 
 #[test]

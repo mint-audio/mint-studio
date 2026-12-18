@@ -45,6 +45,17 @@ fn unknown_command_and_invalid_params() {
 }
 
 #[test]
+fn track_override_takes_only_the_library_override_fields() {
+    let (_, exec) = attached(Fake::new());
+    for field in ["title", "artist", "album", "genre", "label", "year", "key"] {
+        let r = exec.run(Request { dry_run: true, ..Request::new("track.override", json!({"uid": T1, "overrides": {field: "x"}})) }, &Client::ui());
+        assert!(r.ok, "{field}: {r:?}");
+    }
+    let r = run(&exec, &Client::ui(), "track.override", json!({"uid": T1, "overrides": {"comment_source": "x"}}));
+    assert_eq!(r.code(), Some(ErrorCode::InvalidParams), "the source comment is the source's, not an override");
+}
+
+#[test]
 fn dry_run_checks_and_lists_calls_without_running() {
     let (fake, exec) = attached(Fake::new());
     let r = exec.run(Request { dry_run: true, ..Request::new("track.rate", json!({"uids": [T1], "rating": 4})) }, &Client::ui());

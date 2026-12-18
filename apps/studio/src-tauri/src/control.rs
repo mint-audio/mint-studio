@@ -4,15 +4,16 @@
 //! (`control://request`, answered by `control_answer`), so each command has one implementation.
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use mint_studio_control::channel::{serve_channel, AuditEntry, ChannelHandle, ServeOptions};
+use mint_studio_control::channel::{serve_channel, AuditEntry, ChannelHandle, ClientsSink, ConnectedClient, ServeOptions};
+use mint_studio_plugin_host::state::granted_roots;
 use mint_studio_control::{Backend, BackendError, BackendResult, Call, ChannelEvent, Client, ClientKind, Domain, ErrorBody, ErrorCode, Executor, JobHandle, Mode, PathAccess, Request, Scope, Workspace};
-use mint_studio_library::{Library, LibraryError, LibraryEvent, Subscription, Tx};
+use mint_studio_library::{EnsureTrack, FileFacts, Library, LibraryError, LibraryEvent, LookupTrack, SourceTrack, Subscription, Tx, FILE_PLUGIN};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::State;
@@ -118,6 +119,17 @@ pub(crate) fn automix_error(error: SuggestFailure) -> BackendError {
     BackendError::owner(domain, error.code, error.message)
 }
 
+/// The `path` param as its file location names it: absolute with links resolved; `not_found` when it is no file.
+fn file_location(params: &Value) -> BackendResult<PathBuf> {
+    let path = Path::new(params["path"].as_str().unwrap_or_default());
+    let real = path.canonicalize().map_err(|e| BackendError::owner(Domain::Library, "not_found", format!("{}: {e}", path.display())))?;
+    if real.is_file() {
+        Ok(real)
+    } else {
+        Err(BackendError::owner(Domain::Library, "not_found", format!("{} is not a file", path.display())))
+    }
+}
+
 pub(crate) fn invalid(message: impl Into<String>) -> BackendError {
     BackendError::owner(Domain::App, "invalid_params", message)
 }
@@ -182,6 +194,42 @@ impl ShellBackend {
         out.map_err(library_error)
     }
 
+    /// A file's track by its file location, `None` when no track has that location.
+    fn by_location(&self, real: &Path) -> BackendResult<Option<Value>> {
+        let location = LookupTrack::Location { plugin_id: FILE_PLUGIN.into(), track_id: real.to_string_lossy().into_owned() };
+        match self.lib(|tx| tx.tracks_lookup(&location)) {
+            Ok(track) => Ok(Some(json_of(track)?)),
+            Err(BackendError::Owner { code, .. }) if code == "not_found" => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `track.lookup`: the track with this file location, else the track whose content hash the decoded file has.
+    fn lookup(&self, real: &Path) -> BackendResult<Value> {
+        if let Some(track) = self.by_location(real)? {
+            return Ok(track);
+        }
+        let decoded = mint_studio_stems::audio::decode_track(real).map_err(|e| BackendError::owner(Domain::Stems, e.code.to_string(), e.message))?;
+        let hash = LookupTrack::Hash { content_hash: decoded.track_hash.clone() };
+        let track = self.lib(|tx| tx.tracks_lookup(&hash)).map_err(|e| match e {
+            BackendError::Owner { code, .. } if code == "not_found" => BackendError::owner(Domain::Library, "not_found", format!("{} is not in the library", real.display())),
+            other => other,
+        })?;
+        json_of(track)
+    }
+
+    /// `track.add`: the track with this file location, else a new one with it.
+    fn add(&self, real: &Path) -> BackendResult<Value> {
+        if let Some(track) = self.by_location(real)? {
+            return Ok(track);
+        }
+        let text = real.to_string_lossy().into_owned();
+        let size_bytes = std::fs::metadata(real).map(|m| m.len()).map_err(|e| BackendError::owner(Domain::Library, "not_found", format!("{text}: {e}")))?;
+        let title = real.file_stem().map_or_else(|| text.clone(), |s| s.to_string_lossy().into_owned());
+        let ensure = EnsureTrack { plugin_id: FILE_PLUGIN.into(), track: SourceTrack { id: text.clone(), title, ..SourceTrack::default() }, file: Some(FileFacts { path: text, size_bytes }) };
+        json_of(self.lib(|tx| tx.tracks_ensure(&ensure))?)
+    }
+
     fn set_workspace(&self, workspace: Workspace) {
         *self.workspace.lock().unwrap_or_else(|p| p.into_inner()) = workspace;
     }
@@ -220,6 +268,8 @@ impl Backend for ShellBackend {
                 json_of(self.suggester.suggest(&input).map_err(automix_error)?)
             }
             "track.relocate" => self.relocate(call.params),
+            "track.lookup" => self.lookup(&file_location(call.params)?),
+            "track.add" => self.add(&file_location(call.params)?),
             _ if call.spec.undoable => self.library_undoable(call),
             _ => self.forwarder.run(call),
         }
@@ -282,24 +332,34 @@ pub struct ControlService {
     channel: Mutex<Option<ChannelHandle>>,
     library_events: Mutex<Option<Subscription>>,
     data_dir: PathBuf,
+    /// Told the channel's connected clients on every change (`control://clients`).
+    clients: ClientsSink,
 }
+
+/// The Local files source, whose folders remote clients may read.
+const LOCAL_FILES: &str = "org.mint.source.local-files";
 
 /// How often the channel's `decks`, `clock` and `grid` events are refreshed (the bus throttles them to 4 Hz).
 const LIVE_EVENTS: Duration = Duration::from_millis(250);
 
 impl ControlService {
-    pub fn new(services: Services, emit: EmitRequest, data_dir: PathBuf, version: &str) -> Self {
+    pub fn new(services: Services, emit: EmitRequest, clients: ClientsSink, data_dir: PathBuf, version: &str) -> Self {
         let forwarder = Arc::new(Forwarder::new(emit));
         let backend = Arc::new(ShellBackend::new(services, forwarder.clone()));
         let executor = Arc::new(Executor::new(backend.clone(), Mode::Attached, version));
-        ControlService { executor, backend, forwarder, channel: Mutex::new(None), library_events: Mutex::new(None), data_dir }
+        ControlService { executor, backend, forwarder, channel: Mutex::new(None), library_events: Mutex::new(None), data_dir, clients }
     }
 
     /// Opens the control channel (`<data dir>/control/port.json`); remote requests are audited without their params.
+    /// Remote clients may read the data dir and the Local files source's folders.
     pub fn serve(&self) {
         let audit = Arc::new(|entry: &AuditEntry| eprintln!("control: {:?} {} ran {}: {}", entry.client, entry.name, entry.command, entry.outcome));
         let mut options = ServeOptions::new(&self.data_dir, audit);
-        options.read_roots.extend(self.backend.library.picks().folders());
+        match granted_roots(&self.data_dir, LOCAL_FILES) {
+            Ok(roots) => options.read_roots.extend(roots),
+            Err(e) => eprintln!("control: the Local files folders are not readable by remote clients: {e}"),
+        }
+        options.clients = self.clients.clone();
         match serve_channel(self.executor.clone(), &self.data_dir, options) {
             Ok(handle) => *self.channel.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle),
             Err(e) => {
@@ -340,6 +400,11 @@ impl ControlService {
 
     pub fn answer(&self, token: u64, response: Value) -> bool {
         self.forwarder.answer(token, response)
+    }
+
+    /// The channel's authenticated connections, in the order they connected; none while no channel runs.
+    pub fn clients(&self) -> Vec<ConnectedClient> {
+        self.channel.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(ChannelHandle::clients).unwrap_or_default()
     }
 
     pub fn set_workspace(&self, workspace: Workspace) {
@@ -388,6 +453,11 @@ pub async fn control_run(state: State<'_, AppState>, request: Value) -> Result<V
 #[tauri::command]
 pub fn control_answer(state: State<'_, AppState>, token: u64, response: Value) -> bool {
     state.control.answer(token, response)
+}
+
+#[tauri::command]
+pub fn control_clients(state: State<'_, AppState>) -> Vec<ConnectedClient> {
+    state.control.clients()
 }
 
 #[tauri::command]

@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+
 use super::client::probe;
 use super::framing::{read_frame, read_frame_by, write_message, FrameError};
 use super::port_file::{new_token, port_file_path, read_port_file, write_port_file, PortFile};
@@ -28,6 +30,22 @@ pub struct AuditEntry {
 
 pub type AuditSink = Arc<dyn Fn(&AuditEntry) + Send + Sync>;
 
+/// One authenticated connection, for the app's "Remote control" indicator (docs/control.md, Clients). Never carries
+/// grants or the token.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ConnectedClient {
+    pub kind: ClientKind,
+    pub name: String,
+    pub allow_write: bool,
+    pub allow_live: bool,
+    /// RFC 3339 UTC with milliseconds: when its `welcome` was sent.
+    pub connected_at: String,
+}
+
+/// Called with the whole client list, in connection order, each time a connection joins or leaves. It runs while the
+/// list is locked, so calls arrive in order; it must not call [`ChannelHandle::clients`].
+pub type ClientsSink = Arc<dyn Fn(&[ConnectedClient]) + Send + Sync>;
+
 /// How the server runs.
 #[derive(Clone)]
 pub struct ServeOptions {
@@ -38,6 +56,8 @@ pub struct ServeOptions {
     /// A connection with no message for this long is closed (5 minutes).
     pub idle_timeout: Duration,
     pub audit: AuditSink,
+    /// Told of every change to the client list; [`ServeOptions::new`] ignores them.
+    pub clients: ClientsSink,
 }
 
 impl ServeOptions {
@@ -47,6 +67,7 @@ impl ServeOptions {
             handshake_timeout: Duration::from_secs(2),
             idle_timeout: Duration::from_secs(300),
             audit,
+            clients: Arc::new(|_: &[ConnectedClient]| {}),
         }
     }
 }
@@ -55,6 +76,12 @@ impl ServeOptions {
 const MAX_HANDSHAKES: usize = 32;
 
 type Writer = Arc<Mutex<TcpStream>>;
+
+/// An authenticated connection: where to write and who it is.
+struct Connection {
+    writer: Writer,
+    client: ConnectedClient,
+}
 
 /// One taken slot of a connection count, given back on drop.
 struct Slot<'a>(&'a AtomicUsize);
@@ -86,7 +113,21 @@ struct Shared {
     /// Connections still in their handshake (at most `MAX_HANDSHAKES`).
     handshaking: AtomicUsize,
     stopping: AtomicBool,
-    connections: Mutex<Vec<Writer>>,
+    connections: Mutex<Vec<Connection>>,
+}
+
+impl Shared {
+    /// Changes the connection list and tells the clients sink, both under the lock. A change that leaves the list as
+    /// it was tells nothing.
+    fn change_connections(&self, change: impl FnOnce(&mut Vec<Connection>)) {
+        let mut connections = self.connections.lock().expect("connections lock");
+        let before = connections.len();
+        change(&mut connections);
+        if connections.len() != before {
+            let clients: Vec<ConnectedClient> = connections.iter().map(|c| c.client.clone()).collect();
+            (self.options.clients)(&clients);
+        }
+    }
 }
 
 /// The running server; dropping it says `app_quit` to every client, stops listening and removes the port file.
@@ -105,6 +146,11 @@ impl ChannelHandle {
     pub fn port_file(&self) -> &Path {
         &self.port_file
     }
+
+    /// The authenticated connections, in the order they connected.
+    pub fn clients(&self) -> Vec<ConnectedClient> {
+        self.shared.connections.lock().expect("connections lock").iter().map(|c| c.client.clone()).collect()
+    }
 }
 
 impl Drop for ChannelHandle {
@@ -114,8 +160,9 @@ impl Drop for ChannelHandle {
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
         }
-        let connections = std::mem::take(&mut *self.shared.connections.lock().expect("connections lock"));
-        for writer in connections {
+        let mut connections = Vec::new();
+        self.shared.change_connections(|list| connections = std::mem::take(list));
+        for Connection { writer, .. } in connections {
             let mut stream = writer.lock().expect("writer lock");
             let _ = write_message(&mut *stream, &Message::Closing { reason: CloseReason::AppQuit });
             let _ = stream.shutdown(Shutdown::Both);
@@ -232,7 +279,14 @@ fn serve_connection(stream: TcpStream, shared: &Arc<Shared>) {
     if !send(&writer, &welcome) {
         return;
     }
-    shared.connections.lock().expect("connections lock").push(writer.clone());
+    let connected = ConnectedClient {
+        kind: client.kind,
+        name: client.name.clone(),
+        allow_write: client.allow_write,
+        allow_live: client.allow_live,
+        connected_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    };
+    shared.change_connections(|list| list.push(Connection { writer: writer.clone(), client: connected }));
     let _ = reader.get_ref().set_read_timeout(Some(shared.options.idle_timeout));
 
     let closed = Arc::new(AtomicBool::new(false));
@@ -292,7 +346,7 @@ fn serve_connection(stream: TcpStream, shared: &Arc<Shared>) {
     // responses then have nowhere to go.
     closed.store(true, Ordering::SeqCst);
     let _ = writer.lock().expect("writer lock").shutdown(Shutdown::Both);
-    shared.connections.lock().expect("connections lock").retain(|w| !Arc::ptr_eq(w, &writer));
+    shared.change_connections(|list| list.retain(|c| !Arc::ptr_eq(&c.writer, &writer)));
 }
 
 fn code_name(code: crate::protocol::ErrorCode) -> String {

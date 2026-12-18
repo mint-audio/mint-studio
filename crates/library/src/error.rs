@@ -17,6 +17,7 @@ pub enum ErrorCode {
     GridLocked,
     Busy,
     ReadOnly,
+    NotOpen,
     SchemaTooNew,
     Corrupt,
     IoFailed,

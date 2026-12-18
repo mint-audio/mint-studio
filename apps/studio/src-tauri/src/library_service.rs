@@ -142,9 +142,9 @@ impl LibraryService {
         }
     }
 
-    /// The open library, or why it is not open (with the open's own error code).
+    /// The open library, or `not_open` naming why the open failed (that error itself was reported once, at open).
     pub fn library(&self) -> Result<&Library> {
-        self.library.as_ref().map_err(Clone::clone)
+        self.library.as_ref().map_err(|e| error(ErrorCode::NotOpen, format!("the library is not open: {e}")))
     }
 
     pub fn handle(&self) -> Option<&Library> {
@@ -439,6 +439,12 @@ impl LibraryService {
                 eprintln!("library: {e}");
             }
         }
+    }
+
+    /// The sources `library.scan` covers when it names none: every running source that keeps an index.
+    pub fn index_sources(&self) -> Vec<String> {
+        let registry = self.plugins.registry();
+        registry.list().into_iter().map(|status| status.id).filter(|id| check_indexed(registry, id).is_ok()).collect()
     }
 
     /// Local folder sources with `index` are kept in the library without being asked; remote ones only on demand.

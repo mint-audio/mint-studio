@@ -4,7 +4,7 @@ import { formatTime } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useServices, useStore, useStudio } from "../../services";
 import { baseName, folderOf, formatBytes } from "./labels";
-import { recordingsLog, type RecordingEntry } from "./recordings";
+import { recordingsLog, type RecordingEntry } from "./recordingsLog";
 
 const WHEN = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 

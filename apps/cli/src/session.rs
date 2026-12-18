@@ -11,6 +11,7 @@ use mint_studio_control::channel::{attach, AttachError, Attached, Hello};
 use mint_studio_control::headless::HeadlessBackend;
 use mint_studio_control::mcp::{Local, McpOptions, McpServer};
 use mint_studio_control::{Client, ClientKind, ErrorBody, ErrorCode, EventKind, Executor, Mode, Refusal, Registry, Request, Response, Workspace};
+use mint_studio_plugin_host::state::granted_roots;
 use serde_json::{json, Value};
 
 use crate::human;
@@ -252,7 +253,7 @@ impl Session {
         let refusal = if no_attach { Refusal::NotHeadless } else { Refusal::NoApp };
         match headless(&data_dir, workspace, refusal, true) {
             Ok(exec) => {
-                let client = Client::mcp(allow_write, allow_live, vec![data_dir.clone()], grants);
+                let client = Client::mcp(allow_write, allow_live, read_roots(&data_dir), grants);
                 finish(McpServer::new(Local { exec, client }, options).serve(stdin, stdout))
             }
             Err(error) => {
@@ -261,6 +262,20 @@ impl Session {
             }
         }
     }
+}
+
+/// The Local files source (plugins/local-files/manifest.json).
+const LOCAL_FILES: &str = "org.mint.source.local-files";
+
+/// What headless MCP may read besides its grants: the data dir and the folders granted to the Local files source,
+/// from the plugin state file. When that file cannot be read, says so on stderr and goes on without those folders.
+fn read_roots(data_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![data_dir.to_path_buf()];
+    match granted_roots(data_dir, LOCAL_FILES) {
+        Ok(folders) => roots.extend(folders),
+        Err(e) => eprintln!("mint mcp: the Local files folders are not readable: {e}"),
+    }
+    roots
 }
 
 fn finish(served: std::io::Result<()>) -> u8 {

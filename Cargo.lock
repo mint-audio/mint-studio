@@ -1819,6 +1819,7 @@ dependencies = [
  "ctrlc",
  "hound",
  "mint-studio-control",
+ "mint-studio-plugin-host",
  "mint-studio-stems",
  "serde_json",
  "tempfile",

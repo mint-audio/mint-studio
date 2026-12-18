@@ -142,10 +142,11 @@ export function TrackTable(props: TrackTableProps) {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveScroll = useRef(props.onScrollTop);
   saveScroll.current = props.onScrollTop;
+  const scrolledTo = useRef(props.scrollTop);
   const flushScroll = useCallback(() => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    if (scroller.current) saveScroll.current(scroller.current.scrollTop);
+    saveScroll.current(scrolledTo.current);
   }, []);
   useEffect(() => () => { if (saveTimer.current) flushScroll(); }, [flushScroll]);
 
@@ -581,8 +582,9 @@ export function TrackTable(props: TrackTableProps) {
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onBlur={() => { if (holding !== null) cancelHold(true); }}
-      onScroll={() => {
+      onScroll={(event) => {
         measure();
+        scrolledTo.current = event.currentTarget.scrollTop;
         if (saveTimer.current) clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(flushScroll, SCROLL_SAVE_MS);
       }}

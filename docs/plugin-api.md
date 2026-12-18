@@ -243,6 +243,16 @@ The Mint source's manifest declares `resolve`, and the plugin narrows it at runt
 - Every failure reaches the user with the plugin's name and a reason.
 - Updates keep settings and permissions unless the new manifest requests more, in which case the user is asked again and the plugin stays disabled until they agree.
 
+## Host integration
+
+Tools that run without the plugin runtime, such as the `mint` command line and its MCP server, read the folders the user granted to a plugin with `mint_studio_plugin_host::state::granted_roots(app_data, plugin_id)`. It reads the saved state file (`state::STATE_FILE_NAME`, `plugins.json`, in the app's data folder) and returns the plugin's granted `user-selected` roots as absolute paths. It starts no plugin and writes nothing:
+
+- a missing state file or a plugin with no record has no roots;
+- roots are returned as saved, so one on a drive that is not connected is still listed and the caller reports it when it cannot be read;
+- an unreadable file (`StateError::Unreadable`) or one from a newer host (`StateError::Newer`) is an error and is left as it is; only the app sets an unreadable file aside.
+
+Callers apply the same rule as the host: read only inside those roots, resolving links without leaving a root.
+
 ## Versioning
 
 `apiVersion` bumps only on breaking changes; additive changes (new optional fields, new capabilities, a new `auth.kind`, new extension points) keep `"1"`. Manifests and exchanges are validated strictly against the schemas of the declared `apiVersion`; an additive change extends those schemas, and a host at an older minor revision rejects what it does not know rather than guessing. The SDK (`packages/plugin-sdk`) provides types and a test harness. Plugin `version` follows semver independently.

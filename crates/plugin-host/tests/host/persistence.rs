@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mint_studio_plugin_host::keychain::MemoryKeychain;
-use mint_studio_plugin_host::state::STATE_VERSION;
+use mint_studio_plugin_host::state::{granted_roots, StateError, STATE_VERSION};
 use mint_studio_plugin_host::{HostError, PluginState, Registry};
 use serde_json::{json, Value};
 
@@ -102,4 +102,56 @@ async fn a_state_file_from_a_newer_host_is_not_touched() {
     let opened = Registry::new(config(scratch.path(), Arc::new(MemoryKeychain::default())));
     assert!(matches!(opened, Err(HostError::State(_))));
     assert!(std::fs::read_to_string(&file).unwrap().contains("future"));
+}
+
+fn listing(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()).map(|p| (p.display().to_string(), std::fs::read(&p).unwrap())).collect();
+    entries.sort();
+    entries
+}
+
+#[tokio::test]
+async fn granted_roots_are_read_from_the_app_data_folder_without_a_runtime() {
+    let scratch = scratch_dir();
+    let dir = plugin_dir(scratch.path(), "saved", manifest());
+    let music = scratch.path().join("music");
+    let gone = scratch.path().join("unplugged");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::create_dir_all(&gone).unwrap();
+    let registry = open(scratch.path());
+    registry.install(&dir, Default::default()).unwrap();
+    registry.grant_folder(ID, &music).await.unwrap();
+    registry.grant_folder(ID, &gone).await.unwrap();
+    let saved = registry.saved(ID).folders;
+    drop(registry);
+    std::fs::remove_dir(&gone).unwrap();
+
+    let before = listing(scratch.path());
+    let roots = granted_roots(scratch.path(), ID).unwrap();
+    assert_eq!(roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>(), saved, "every saved root, an unavailable one too");
+    assert!(roots[0].ends_with("music") && roots[0].is_absolute());
+    assert!(granted_roots(scratch.path(), "org.test.other").unwrap().is_empty(), "an unknown plugin has no roots");
+    assert_eq!(listing(scratch.path()), before, "nothing is written");
+}
+
+#[test]
+fn granted_roots_of_a_missing_state_file_are_empty_and_nothing_is_created() {
+    let scratch = scratch_dir();
+    assert!(granted_roots(scratch.path(), ID).unwrap().is_empty());
+    assert!(listing(scratch.path()).is_empty());
+}
+
+#[test]
+fn granted_roots_refuse_an_unreadable_or_newer_file_and_leave_it_alone() {
+    let scratch = scratch_dir();
+    let file = scratch.path().join("plugins.json");
+    std::fs::write(&file, b"{ \"org.test.saved\": { \"enabled\": true } }").unwrap();
+    let before = listing(scratch.path());
+    assert!(matches!(granted_roots(scratch.path(), ID), Err(StateError::Unreadable { .. })));
+    assert_eq!(listing(scratch.path()), before, "an unreadable file is not set aside by a reader");
+
+    std::fs::write(&file, format!("{{\"version\": {}, \"plugins\": {{}}}}", STATE_VERSION + 1)).unwrap();
+    let before = listing(scratch.path());
+    assert!(matches!(granted_roots(scratch.path(), ID), Err(StateError::Newer { found, .. }) if found == STATE_VERSION + 1));
+    assert_eq!(listing(scratch.path()), before);
 }
