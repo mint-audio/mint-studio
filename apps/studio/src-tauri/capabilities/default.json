@@ -7,6 +7,9 @@
   ],
   "permissions": [
     "core:default",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:webview:allow-set-webview-zoom",
     "dialog:allow-open",
     "opener:allow-open-url",
     "allow-document-list",
@@ -18,7 +21,6 @@
     "allow-engine-reconnect",
     "allow-track-prepare",
     "allow-track-cancel",
-    "allow-track-waveform",
     "allow-analysis-result",
     "allow-analysis-submit",
     "allow-analysis-batch",

@@ -6,6 +6,7 @@ import { commandSpec, shortcutLabel } from "../commands/registry";
 import { DECK_LETTER, formatClock } from "../components/format";
 import { Icon } from "../components/Icon";
 import { PANELS, panelFits } from "../panels/registry";
+import { SetChip } from "../panels/set/SetChip";
 import { useServices, useStudio } from "../services";
 import { ClockDisplay } from "../shell/ClockDisplay";
 import { EngineHealth } from "../shell/EngineHealth";
@@ -55,11 +56,11 @@ function RecordButton() {
 }
 
 /** The Panels menu: each panel of this workspace, a check mark on the ones already open (choosing one of those brings it forward). */
-function PanelsMenu({ openPanels }: { openPanels: ReadonlySet<string> }) {
-  const workspace = useWorkspace();
-  const { workspace: mode, decks, boothLocked } = useProfileSettings();
-  const panels = PANELS.filter((panel) => panelFits(panel, mode, decks));
-  const locked = mode === "booth" && boothLocked;
+/**
+ * A top bar popover: closes on a click outside it and on Esc (focus back to its trigger); on opening, focus goes to the first element
+ * matching `first`.
+ */
+function usePopover(first: string) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -74,12 +75,21 @@ function PanelsMenu({ openPanels }: { openPanels: ReadonlySet<string> }) {
     };
     window.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKey);
-    root.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    root.current?.querySelector<HTMLElement>(first)?.focus();
     return () => {
       window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [first, open]);
+  return { open, setOpen, root, trigger };
+}
+
+function PanelsMenu({ openPanels }: { openPanels: ReadonlySet<string> }) {
+  const workspace = useWorkspace();
+  const { workspace: mode, decks, boothLocked } = useProfileSettings();
+  const panels = PANELS.filter((panel) => panelFits(panel, mode, decks));
+  const locked = mode === "booth" && boothLocked;
+  const { open, setOpen, root, trigger } = usePopover("[role=menuitem]");
   const moveFocus = (event: ReactKeyboardEvent) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
@@ -126,9 +136,56 @@ function PanelsMenu({ openPanels }: { openPanels: ReadonlySet<string> }) {
 }
 
 const DIMS: readonly SegmentOption<DimLevel>[] = [
-  { value: 100, label: "100", hint: "Dimmer off: chrome at full brightness" }, { value: 70, label: "70", hint: "Dim chrome and labels to 70 %" },
-  { value: 45, label: "45", hint: "Dim chrome and labels to 45 %; decks stay bright" },
+  { value: 100, label: "100 %", hint: "Dimmer off: chrome at full brightness" }, { value: 70, label: "70 %", hint: "Dim chrome and labels to 70 %" },
+  { value: 45, label: "45 %", hint: "Dim chrome and labels to 45 %; decks stay bright" },
 ];
+
+/** Booth's dimmer, `Dim 100 % | 70 % | 45 %`. */
+function DimSwitch() {
+  const workspace = useWorkspace();
+  const { dim } = useProfileSettings();
+  return (
+    <span className="topbar-field">
+      <span className="topbar-label" aria-hidden="true">Dim</span>
+      <SegmentedControl label="Dimmer" value={dim} options={DIMS} onChange={workspace.setDim} command="view.dim" size="booth" />
+    </span>
+  );
+}
+
+function DeckCountField() {
+  return (
+    <span className="topbar-field">
+      <span className="topbar-label" aria-hidden="true">Decks</span>
+      <DeckCountSwitch />
+    </span>
+  );
+}
+
+/**
+ * Booth below 1680 px wide: the deck count and dimmer sit under one button that shows both values, so the bar keeps the clock's source
+ * and engine health in words (DESIGN.md, Top bar). At 1680 and wider they sit in the bar and this button is hidden.
+ */
+function BoothViewMenu() {
+  const { decks, dim } = useProfileSettings();
+  const { open, setOpen, root, trigger } = usePopover("[role=radio][tabindex='0']");
+  return (
+    <div className="menu booth-view-menu" ref={root}>
+      <button
+        ref={trigger} type="button" className="studio-button studio-button-ghost topbar-button booth-view-trigger" aria-haspopup="true" aria-expanded={open}
+        aria-label={`Decks ${decks}, dimmer ${dim} %`} data-hint="Deck count and dimmer" onClick={() => setOpen(!open)}
+      >
+        <span className="topbar-label">Decks</span><strong>{decks}</strong>
+        <span className="topbar-label">Dim</span><strong>{dim} %</strong>
+      </button>
+      {open ? (
+        <div className="menu-popover booth-view-popover" role="group" aria-label="Deck count and dimmer">
+          <DeckCountField />
+          <DimSwitch />
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** The decks the two-deck layout hides. */
 const HIDDEN: readonly DeckId[] = [3, 4];
@@ -239,12 +296,13 @@ export interface TopBarProps {
 }
 
 /**
- * The 48 px bar over every layout: workspace switch, the clock in the middle, then the deck count, Booth's dimmer and lock, engine health,
+ * The 48 px bar over every layout: workspace switch (with Booth's chip for a playing set), the clock in the middle, then the deck count, Booth's dimmer and lock, engine health,
  * record, the palette, panels, help and settings.
  */
 export function TopBar({ onHelp, quit = null, openPanels = new Set() }: TopBarProps) {
   const workspace = useWorkspace();
   const { commands } = useServices();
+  const say = useHint();
   const settings = useProfileSettings();
   const booth = settings.workspace === "booth";
   return (
@@ -260,21 +318,19 @@ export function TopBar({ onHelp, quit = null, openPanels = new Set() }: TopBarPr
           onChange={workspace.setWorkspace}
         />
         <HiddenDecks />
+        {booth ? <SetChip booth /> : null}
       </div>
       <ClockDisplay />
       <div className="topbar-end">
         {quit ? <QuitAsk onQuit={quit.onQuit} onCancel={quit.onCancel} /> : (
           <>
-            <span className="topbar-field">
-              <span className="topbar-label" aria-hidden="true">Decks</span>
-              <DeckCountSwitch />
-            </span>
             {booth ? (
               <>
-                <span className="topbar-field">
-                  <span className="topbar-label" aria-hidden="true">Dim</span>
-                  <SegmentedControl label="Dimmer, percent" value={settings.dim} options={DIMS} onChange={workspace.setDim} command="view.dim" size="booth" />
+                <span className="booth-view-inline">
+                  <DeckCountField />
+                  <DimSwitch />
                 </span>
+                <BoothViewMenu />
                 <button
                   type="button" className="studio-button studio-button-ghost icon-button lock-button" aria-pressed={settings.boothLocked}
                   aria-label="Lock Booth layout" data-command="view.booth.lock"
@@ -282,7 +338,7 @@ export function TopBar({ onHelp, quit = null, openPanels = new Set() }: TopBarPr
                   onClick={() => workspace.setBoothLocked(!settings.boothLocked)}
                 ><Icon name={settings.boothLocked ? "lock" : "unlock"} size={16} /></button>
               </>
-            ) : null}
+            ) : <DeckCountField />}
             <span className="topbar-divider" aria-hidden="true" />
             <EngineHealth />
             <RecordButton />
@@ -298,11 +354,13 @@ export function TopBar({ onHelp, quit = null, openPanels = new Set() }: TopBarPr
               type="button" className="studio-button studio-button-ghost icon-button" aria-label="Keyboard shortcuts" data-command="view.help" data-hint="Keyboard shortcuts"
               {...{ [HELP_TRIGGER]: "" }} onClick={onHelp}
             ><Icon name="help" size={18} /></button>
-            {booth ? null : (
-              <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Settings" data-command="view.settings" data-hint="Settings" onClick={() => void commands.run("view.settings")}>
-                <Icon name="settings" size={18} />
-              </button>
-            )}
+            {/* In both workspaces, so the right cluster keeps its shape; Booth opens no sheets (DESIGN.md, What each shows), so there it is disabled. */}
+            <button
+              type="button" className="studio-button studio-button-ghost icon-button" aria-label="Settings" aria-disabled={booth || undefined} data-command="view.settings"
+              data-hint="Settings" data-hint-disabled="Settings open in Studio" onClick={() => (booth ? say("Settings open in Studio") : void commands.run("view.settings"))}
+            >
+              <Icon name="settings" size={18} />
+            </button>
           </>
         )}
       </div>

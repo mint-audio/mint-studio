@@ -238,7 +238,7 @@ rekordbox's `DJ_PLAYLISTS` XML (UTF-8; a BOM is accepted on read). Import and ex
 | XML | Library | Import | Export |
 | --- | --- | --- | --- |
 | `TrackID` | – | Key for `PLAYLISTS` entries with `KeyType="0"` | Sequential 1… in export order |
-| `Location` | primary location file path | See [Location](#location); matches an existing location first | Primary local file; tracks without one are left out (`lost: remote_tracks`) |
+| `Location` | primary location file path | See [Location](#location); matches an existing location first | The primary location's local file, else another location's (an `app.mint.studio.file` location or a known `file.path`, `ok` first); tracks with no local file on any location are left out (`lost: remote_tracks`) |
 | `Name`, `Artist`, `Album`, `Genre`, `Year`, `Label` | `meta` | Created track: applied as overrides where they differ from the file's tags. Matched: per `on_conflict` (merge fills empty fields) | Effective values; `Year` omitted if null |
 | `Composer`, `Remixer`, `Grouping`, `Mix`, `TrackNumber`, `DiscNumber` | `meta.extra` | Stored | Written back |
 | `Comments` | `user.comment` | merge: only if empty | `user.comment`, else `source_comment`; with `tags_to_comment` appends ` /* Tag1 / Tag2 */` |
@@ -289,7 +289,7 @@ Each `TEMPO {Inizio (s), Bpm, Metro "n/d", Battito}` is one grid marker `{positi
 ### What is lost
 
 - **Import** (XML → library): fade marks, load marks after the first, multiple meters, `TotalTime`/`Kind`/`BitRate`/`SampleRate`/`Size` (recomputed), `AverageBpm` as truth (hint only), anything rekordbox does not put in XML (My Tag, hot cue banks, phrase analysis, artwork).
-- **Export** (library → XML): tags (unless `tags_to_comment`), smart crate rules, edit lists, clips, pad grid presets, sets, history, `active_loop`, hot cues 9–16 as hot cues, cue beat positions, grid lock, energy, loudness, sections, stems, remote tracks without a local file.
+- **Export** (library → XML): tags (unless `tags_to_comment`), smart crate rules, edit lists, clips, pad grid presets, sets, history, `active_loop`, hot cues 9–16 as hot cues, cue beat positions, grid lock, energy, loudness, sections, stems, tracks without a local file on any location (`remote_tracks`).
 
 ## Export for club
 

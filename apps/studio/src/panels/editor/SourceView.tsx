@@ -1,9 +1,9 @@
-import { useMemo, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useMemo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { usePalette } from "../../components/palette";
 import { useFrame } from "../../components/useFrame";
 import { useServices } from "../../services";
 import { barScale, drawBarLines, drawSections, drawSpan, drawUnused, drawWave, timeScale, type Box } from "./draw";
-import { barAtTime, sourceLabel, type Block, type Span } from "./model";
+import { barAtTime, sectionAt, sourceLabel, sourceSections, type Block, type Span } from "./model";
 import { useCanvasPaint } from "./useCanvas";
 import type { EditorTrack, Wave } from "./useEditorData";
 import { stepSelection } from "./selection";
@@ -19,7 +19,8 @@ export interface SourceViewProps {
   readonly wave: Wave;
   readonly cursor: number;
   readonly selection: Span | null;
-  readonly onChange: (cursor: number, selection: Span | null) => void;
+  /** `announce`: a pointer gesture settled, so the editor says what is selected (the slider's value text speaks for the keys). */
+  readonly onChange: (cursor: number, selection: Span | null, announce: boolean) => void;
   /** Enter on the ruler: insert the selected source bars at the timeline cursor. */
   readonly onInsert: () => void;
 }
@@ -77,26 +78,37 @@ export function SourceView({ track, blocks, active, wave, cursor, selection, onC
     event.currentTarget.focus();
     const bar = barOf(event);
     if (event.shiftKey) {
-      onChange(bar, stepSelection(cursor, selection, bar));
+      onChange(bar, stepSelection(cursor, selection, bar), true);
       return;
     }
     drag.current = bar;
-    onChange(bar, null);
+    onChange(bar, null, false);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const anchor = drag.current;
     if (anchor === null) return;
     const bar = barOf(event);
-    if (bar === anchor) onChange(anchor, null);
-    else onChange(bar >= anchor ? bar + 1 : bar, bar >= anchor ? { from: anchor, to: bar + 1 } : { from: bar, to: anchor + 1 });
+    if (bar === anchor) onChange(anchor, null, false);
+    else onChange(bar >= anchor ? bar + 1 : bar, bar >= anchor ? { from: anchor, to: bar + 1 } : { from: bar, to: anchor + 1 }, false);
   };
-  const onPointerUp = () => { drag.current = null; };
+  const onPointerUp = () => {
+    const dragged = drag.current !== null && selection !== null;
+    drag.current = null;
+    if (dragged) onChange(cursor, selection, true);
+  };
+  const sections = useMemo(() => sourceSections(track.sections, bars), [track.sections, bars]);
+  /** A double-click selects the section under the pointer, in whole bars. */
+  const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const span = sectionAt(sections, barAtTime(bars, ((event.clientX - box.left) / Math.max(1, box.width)) * duration), bars.count);
+    if (span) onChange(span.to, span, true);
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const by = event.ctrlKey || event.metaKey ? 4 : 1;
     const go = (next: number) => {
       const clamped = Math.max(0, Math.min(bars.count, next));
-      onChange(clamped, event.shiftKey ? stepSelection(cursor, selection, clamped) : null);
+      onChange(clamped, event.shiftKey ? stepSelection(cursor, selection, clamped) : null, false);
     };
     switch (event.key) {
       case "ArrowLeft": go(cursor - by); break;
@@ -108,7 +120,7 @@ export function SourceView({ track, blocks, active, wave, cursor, selection, onC
       case "Enter": onInsert(); break;
       case "Escape":
         if (!selection) return;
-        onChange(cursor, null);
+        onChange(cursor, null, false);
         break;
       default: return;
     }
@@ -136,6 +148,7 @@ export function SourceView({ track, blocks, active, wave, cursor, selection, onC
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onDoubleClick={onDoubleClick}
       />
     </div>
   );

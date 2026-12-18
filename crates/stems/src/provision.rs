@@ -407,25 +407,31 @@ impl Provisioner {
     }
 
     fn step(&self, asset: Asset) -> Result<PlanStep, ProvisionError> {
-        let (remaining_bytes, available, license) = match asset.kind {
+        let (remaining_bytes, available, license, unavailable) = match asset.kind {
             AssetKind::Model => {
                 let status = self.model_status(&asset.id)?;
                 let needs = self.needs_consent(&asset, false)?;
-                (status.size_bytes - status.downloaded_bytes, status.source_configured || status.state == ModelState::Unchecked, needs.then_some(status.license))
+                let unavailable = format!("No download source is configured for {}; choose a sources file or the weights file.", status.name);
+                (status.size_bytes - status.downloaded_bytes, status.source_configured || status.state == ModelState::Unchecked, needs.then_some(status.license), unavailable)
             }
             AssetKind::AnalysisModel => {
                 let status = self.analysis_status(&asset.id)?;
                 let needs = self.needs_consent(&asset, false)?;
-                (status.size_bytes - status.downloaded_bytes, status.source_configured || status.state == ModelState::Unchecked, needs.then_some(status.license))
+                let unavailable = format!("No download source is configured for {}; choose a sources file or the model file.", status.name);
+                (status.size_bytes - status.downloaded_bytes, status.source_configured || status.state == ModelState::Unchecked, needs.then_some(status.license), unavailable)
             }
-            AssetKind::RuntimePack => (0, self.sources.runtime_packs.contains_key(&asset.id), None),
+            AssetKind::RuntimePack => {
+                let provider = Provider::ALL.into_iter().find(|p| pack_id(*p) == asset.id).map_or("ONNX Runtime", pack_label);
+                let unavailable = format!("No download is published for the {provider} runtime pack ({}) yet; choose a sources file or a runtime pack folder.", asset.id);
+                (0, self.sources.runtime_packs.contains_key(&asset.id), None, unavailable)
+            }
         };
-        let (state, blocked_code) = match (available, &license) {
-            (false, _) => (StepState::Blocked, Some(Code::SourceMissing)),
-            (true, Some(_)) => (StepState::NeedsConsent, None),
-            (true, None) => (StepState::Ready, None),
+        let (state, blocked_code, blocked_reason) = match (available, &license) {
+            (false, _) => (StepState::Blocked, Some(Code::SourceMissing), Some(unavailable)),
+            (true, Some(_)) => (StepState::NeedsConsent, None, None),
+            (true, None) => (StepState::Ready, None, None),
         };
-        Ok(PlanStep { asset, state, remaining_bytes, license, blocked_code })
+        Ok(PlanStep { asset, state, remaining_bytes, license, blocked_code, blocked_reason })
     }
 
     /// The first provider of the OS order that the model allows, with a discrete device that has the VRAM it needs (CUDA,
@@ -830,6 +836,44 @@ fn read_pack_bytes(pack_id: &str, dir: &Path) -> Result<(PackManifest, String, V
     let manifest = parse_manifest(&bytes, pack_id, provider).map_err(|why| ProvisionError::new(Code::ManifestInvalid, format!("{}: {why}", path.display())))?;
     let sha = crate::registry::hex(&Sha256::digest(&bytes));
     Ok((manifest, sha, bytes))
+}
+
+impl ProvisionStatus {
+    /// What a person reads first: whether a stem model and a runtime are installed, what that means for the decks, and the next
+    /// step, one sentence per line.
+    pub fn summary(&self) -> String {
+        let usable = |state: ModelState| matches!(state, ModelState::Installed | ModelState::Unchecked);
+        let mut lines = Vec::new();
+        let installed: Vec<&str> = self.models.iter().filter(|m| usable(m.state)).map(|m| m.name.as_str()).collect();
+        if installed.is_empty() {
+            let default = self.models.iter().find(|m| m.model_id == DEFAULT_MODEL).or(self.models.first());
+            let install = default.map_or(String::new(), |m| format!(" to install {} ({} MB)", m.name, (m.size_bytes + 500_000) / 1_000_000));
+            lines.push(format!("No stem model installed. Decks play the full mix. Run `mint stems setup`{install}."));
+        } else {
+            lines.push(format!("Stem model installed: {}.", installed.join(", ")));
+        }
+        let ready = |p: &&PackStatus| matches!(p.state, PackState::Installed | PackState::Unmanaged);
+        let runtimes: Vec<&str> = self.runtime_packs.iter().filter(ready).map(|p| p.pack_id.as_str()).collect();
+        if !runtimes.is_empty() {
+            lines.push(format!("ONNX Runtime installed: {}.", runtimes.join(", ")));
+        } else if self.runtime_packs.iter().any(|p| p.source_configured) {
+            lines.push("No ONNX Runtime pack installed; `mint stems setup` installs one.".to_owned());
+        } else {
+            lines.push(format!("No ONNX Runtime pack installed, and none is published for {} yet; choose a sources file or a runtime pack folder.", self.os));
+        }
+        for pack in self.runtime_packs.iter().filter(|p| p.provider.is_gpu() && !p.devices.is_empty() && !ready(p) && !p.source_configured) {
+            lines.push(format!("{} found, but no {} runtime pack is published for {} yet; stems split on the CPU.", pack.devices.join(", "), label(pack.provider), self.os));
+        }
+        lines.join("\n")
+    }
+}
+
+/// Name of a provider's runtime pack in a sentence ("the CPU runtime pack", "the CUDA runtime pack").
+fn pack_label(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Cpu => "CPU",
+        other => label(other),
+    }
 }
 
 fn label(provider: Provider) -> &'static str {

@@ -57,6 +57,11 @@ export class MockSetup implements SetupBridge {
     }
   }
 
+  /** Whether the stem model is installed: without it the mock host's splits fail as the shell's do (`model_missing`). */
+  stemModelInstalled(): boolean {
+    return this.downloaded.has(keyOf({ kind: "model", id: STEM_MODEL }));
+  }
+
   /** Demo control: the next download stops part-way with `source_unreachable`; Retry resumes it. */
   failNextDownload(): void {
     this.failDownload = true;

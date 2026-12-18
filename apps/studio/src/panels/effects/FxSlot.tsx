@@ -1,4 +1,4 @@
-import { Knob, Slider } from "@mint-studio/ui";
+import { Knob } from "@mint-studio/ui";
 import { STEM_NAMES, type StemName } from "../../bridge/engine";
 import { STEM_LABEL } from "../../components/format";
 import { Icon } from "../../components/Icon";
@@ -33,14 +33,15 @@ function OnButton({ model, booth }: { model: SlotModel; booth: boolean }) {
 }
 
 /**
- * Echo-out: on deck slots whose unit has `release: true`, enabled while the slot is on and the deck has a song. Studio shows it only for
- * such units; Booth keeps its place (Booth rules, fixed positions) and says why it is off.
+ * Echo-out on deck slots (feature `fx_release`): one press fills an empty slot with the catalog's first echo-out unit, makes it audible and on,
+ * then pauses the deck at its next beat. Studio shows it on empty slots and echo-out units; Booth keeps its place (fixed positions). Every
+ * disabled state names its reason in the hint bar and the tooltip.
  */
 function ReleaseButton({ model, booth }: { model: SlotModel; booth: boolean }) {
-  if (model.target.kind !== "deck" || !model.canRelease) return booth ? <span className="fx-release-space" aria-hidden="true" /> : null;
-  if (!model.unit?.release && !booth) return null;
-  const why = !model.unit?.release ? (model.unitId === null ? "Choose an effect first" : `${model.unit?.name ?? "This effect"} has no echo out`)
-    : !model.live ? "Load a song on the deck first" : !model.on ? "Switch the slot on first" : null;
+  if (model.target.kind !== "deck" || !model.canRelease) return null;
+  if (!booth && model.unitId !== null && !model.unit?.release) return null;
+  const why = model.releaseBlocked;
+  const echoing = model.unitId === null ? "loads an echo effect, then the deck pauses at its next beat" : "the deck pauses at its next beat";
   return (
     <button
       type="button"
@@ -49,9 +50,9 @@ function ReleaseButton({ model, booth }: { model: SlotModel; booth: boolean }) {
       data-releasing={model.releasing || undefined}
       aria-disabled={why !== null || undefined}
       aria-label={`Echo out, ${model.name}${model.releasing ? ", pausing at the next beat" : ""}`}
-      title={booth ? undefined : model.releasing ? "Echo out: pausing at the next beat" : "Echo out"}
+      title={why ?? (model.releasing ? "Echo out: pausing at the next beat" : `Echo out: ${echoing}`)}
       data-command="fx.deck.release"
-      data-hint="Echo out: the deck pauses at its next beat and the effect's tail rings on"
+      data-hint={`Echo out: ${echoing} and the effect's tail rings on`}
       data-hint-disabled={why ?? undefined}
       onClick={() => {
         if (why === null && !model.releasing) void model.release();
@@ -123,13 +124,13 @@ function MixKnob({ model, booth }: { model: SlotModel; booth: boolean }) {
   );
 }
 
-/** The slot's body: "Choose an effect" (empty), a unit the catalog does not list (unavailable), or its mix and parameters. */
-function SlotBody({ model, booth, withMix }: { model: SlotModel; booth: boolean; withMix: boolean }) {
+/** The slot's body: a note (empty), a unit the catalog does not list (unavailable), or its mix and parameters. */
+function SlotBody({ model, booth }: { model: SlotModel; booth: boolean }) {
   if (model.unitId === null) {
+    if (!booth) return null;
     return (
       <p className="fx-slot-state" data-state="empty">
-        <Icon name="plus" size={14} />
-        <span>Choose an effect</span>
+        {model.target.kind === "deck" && model.canRelease ? "Choose an effect, or press Echo out to load one." : "Choose an effect above."}
       </p>
     );
   }
@@ -144,7 +145,7 @@ function SlotBody({ model, booth, withMix }: { model: SlotModel; booth: boolean;
   }
   return (
     <div className="fx-params">
-      {withMix ? <MixKnob model={model} booth={booth} /> : null}
+      <MixKnob model={model} booth={booth} />
       {[...model.unit.params].sort((a, b) => Number(a.scale === "steps") - Number(b.scale === "steps")).map((param) => <ParamControl key={param.index} model={model} param={param} booth={booth} />)}
     </div>
   );
@@ -170,56 +171,47 @@ function SlotLine({ model }: { model: SlotModel }) {
   );
 }
 
-/** A Studio slot: picker, on, echo-out, mix and every catalog parameter, stem routing and the refusal line. */
-export function StudioSlot({ model }: { model: SlotModel }) {
+/**
+ * One effect slot, the same in both workspaces (DESIGN.md, Effects): name, unit picker, echo-out, on, mix knob, every catalog parameter, stem
+ * routing and the refusal line. Booth makes it bigger and reserves the body so choosing a unit moves nothing (Booth rules).
+ */
+export function SlotCard({ model, booth }: { model: SlotModel; booth: boolean }) {
   return (
-    <article className="fx-slot" aria-label={model.name} data-on={model.on || undefined} data-empty={model.unitId === null || undefined}>
+    <article className="fx-slot" aria-label={model.name} data-booth={booth || undefined} data-on={model.on || undefined} data-empty={model.unitId === null || undefined}>
       <header className="fx-slot-head">
         <SlotTag model={model} />
-        <UnitPicker slot={model.name} catalog={model.catalog} unitId={model.unitId} unit={model.unit} command={`${group(model)}.unit`} onChoose={(unit) => void model.chooseUnit(unit)} />
-        <ReleaseButton model={model} booth={false} />
-        <OnButton model={model} booth={false} />
+        <UnitPicker slot={model.name} catalog={model.catalog} unitId={model.unitId} unit={model.unit} command={`${group(model)}.unit`} booth={booth} onChoose={(unit) => void model.chooseUnit(unit)} />
+        <ReleaseButton model={model} booth={booth} />
+        <OnButton model={model} booth={booth} />
       </header>
-      {model.unitId === null ? null : <SlotBody model={model} booth={false} withMix />}
-      {model.unit ? <Routing model={model} booth={false} /> : null}
+      <SlotBody model={model} booth={booth} />
+      {model.unit ? <Routing model={model} booth={booth} /> : null}
       <SlotLine model={model} />
     </article>
   );
 }
 
-/** A Booth row: show-parameters toggle, unit quick-select, a large on button and the mix as a wide bar. */
-export function BoothRow({ model, shown, onShow }: { model: SlotModel; shown: boolean; onShow: () => void }) {
+/** A Booth slot chooser: the slot's tag, its effect and whether it is on and how wet; pressing it shows that slot's card. */
+export function SlotChooser({ model, shown, onShow }: { model: SlotModel; shown: boolean; onShow: () => void }) {
+  const effect = model.unit?.name ?? (model.unitId === null ? "Empty" : model.unitId);
+  const state = model.unitId === null ? "" : model.on ? `, on, mix ${percent(model.mix)}` : ", off";
   return (
-    <div className="fx-row" role="group" aria-label={model.name} data-master={model.target.kind === "master" || undefined} data-on={model.on || undefined} data-shown={shown || undefined} data-failed={model.error !== null || undefined}>
-      <button type="button" className="fx-row-show" aria-pressed={shown} aria-label={`Show parameters of ${model.name}`} onClick={onShow}>
-        <SlotTag model={model} />
-        {model.error ? <Icon name="warning" size={12} /> : null}
-      </button>
-      <UnitPicker slot={model.name} catalog={model.catalog} unitId={model.unitId} unit={model.unit} command={`${group(model)}.unit`} booth onChoose={(unit) => void model.chooseUnit(unit)} />
-      <OnButton model={model} booth />
-      <div className="fx-row-mix" data-hint={`Mix of ${model.name}`}>
-        <Slider label={`Mix, ${model.name}`} value={model.mix} min={0} max={1} step={0.05} defaultValue={AUDIBLE_MIX} valueText={`Mix, ${percent(model.mix)} wet`} disabled={model.unitId === null} onChange={(value) => void model.setMix(value)} />
-        <span className="fx-row-mix-label" aria-hidden="true">Mix</span>
-        <span className="fx-row-mix-value" aria-hidden="true">{percent(model.mix)}</span>
-      </div>
-    </div>
-  );
-}
-
-/** The Booth's shown slot: its parameters, stem routing and echo-out, large; the refusal line at the bottom. */
-export function BoothDetail({ model }: { model: SlotModel }) {
-  return (
-    <section className="fx-detail" aria-label={`${model.name} parameters`}>
-      <h3 className="fx-detail-title">
-        <SlotTag model={model} />
-        <span className="fx-detail-name">{model.unit?.name ?? (model.unitId === null ? "Empty slot" : model.unitId)}</span>
-      </h3>
-      <div className="fx-detail-body">
-        <SlotBody model={model} booth withMix={false} />
-      </div>
-      <Routing model={model} booth />
-      <ReleaseButton model={model} booth />
-      <SlotLine model={model} />
-    </section>
+    <button
+      type="button"
+      className="fx-chooser"
+      aria-pressed={shown}
+      aria-label={`Show ${model.name}: ${effect}${state}`}
+      data-master={model.target.kind === "master" || undefined}
+      data-on={model.on || undefined}
+      data-empty={model.unitId === null || undefined}
+      data-failed={model.error !== null || undefined}
+      data-hint={`Show ${model.name}`}
+      onClick={onShow}
+    >
+      <SlotTag model={model} />
+      <span className="fx-chooser-name">{effect}</span>
+      {model.error ? <Icon name="warning" size={14} /> : <span className="fx-on-led" aria-hidden="true" />}
+      <span className="fx-chooser-mix" aria-hidden="true" style={{ inlineSize: `${model.unitId === null ? 0 : Math.round(model.mix * 100)}%` }} />
+    </button>
   );
 }

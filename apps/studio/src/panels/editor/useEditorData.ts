@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnalysisError, type AnalysisGrid, type AnalysisResult, type Section } from "../../bridge/analysis";
 import type { BeatGrid, DeckId } from "../../bridge/engine";
 import { gridAsBeatGrid, type EditList, type Uid } from "../../bridge/library";
-import type { WaveformData } from "../../bridge/waveform";
-import type { MixWaveform } from "../../bridge/waveformV2";
+import type { MixWaveform, StemsWaveform } from "../../bridge/waveformV2";
 import { DECK_LETTER } from "../../components/format";
 import { useServices, useStore, useStudio } from "../../services";
 import { barsOf, type Bars } from "./model";
@@ -52,7 +51,7 @@ function useDeckSource(deck: DeckId | null): SourceState {
   const grid = slot?.grid ?? null;
   const uid = slot?.trackUid ?? null;
   const song = slot?.track ?? null;
-  const hash = slot?.transport.stems?.track_hash ?? slot?.analysis?.track_hash ?? null;
+  const hash = slot?.transport.trackHash ?? slot?.analysis?.track_hash ?? null;
   const result = useAnalysisResult(hash, slot?.analysis ?? null);
   const duration = slot ? slot.transport.durationFrames / slot.transport.sampleRate : 0;
   // One object per track and grid, so the editor's work keyed on it does not restart on every deck.state.
@@ -194,7 +193,7 @@ export function useVersions(track: Uid | null): { readonly versions: Versions; r
 export type Wave =
   | { readonly state: "pending" }
   | { readonly state: "mix"; readonly data: MixWaveform }
-  | { readonly state: "stems"; readonly data: WaveformData }
+  | { readonly state: "stems"; readonly data: StemsWaveform }
   | { readonly state: "failed"; readonly message: string };
 
 /**

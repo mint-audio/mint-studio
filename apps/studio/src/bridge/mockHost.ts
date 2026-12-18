@@ -1,10 +1,10 @@
-import { DEMO_GPU, demoCatalog, entryByHash, gridBeats, hashHex, LOCAL_SOURCE as LOCAL_ID, MINT_SOURCE as MINT_ID, sourceTrack, STEM_MODEL, type CatalogEntry } from "./mock/catalog";
+import { analysisResultOf, DEMO_GPU, demoCatalog, gridBeats, hashHex, LOCAL_SOURCE as LOCAL_ID, MINT_SOURCE as MINT_ID, sourceTrack, STEM_MODEL, type CatalogEntry } from "./mock/catalog";
+import type { MockAnalysis } from "./mock/analysis";
 import type { MockLibrary } from "./mock/library";
+import type { MockSetup } from "./mock/setup";
 import { HostError, type Accelerator, type HardwareBridge, type HardwareNotice, type HardwareSnapshot, type AuthState, type HostBridge, type PluginInfo, type PreparedTrack, type SourceBrowse, type StemJobEvent, type Track } from "./host";
-import type { EngineBridge, StemCacheRef } from "./engine";
+import type { EngineBridge } from "./engine";
 import { MockAutomix } from "./mock/automix";
-import { mockWaveform } from "./mockWaveform";
-import { parseWaveform, type WaveformData } from "./waveform";
 
 export interface MockHostOptions {
   /** Milliseconds each call takes; 0 in tests. */
@@ -14,6 +14,10 @@ export interface MockHostOptions {
   readonly library?: MockLibrary;
   /** The engine the set player drives when a set plays; without one a set only reports itself running. */
   readonly engine?: EngineBridge;
+  /** The analysis a prep job analyses through and whose stems waveforms a finished split makes available. */
+  readonly analysis?: MockAnalysis;
+  /** Stem setup: a split fails with `model_missing` while it has no stem model installed. */
+  readonly setup?: MockSetup;
 }
 
 /** Where the nominal grid of a track the catalog does not know starts, in seconds. */
@@ -78,6 +82,11 @@ class MockHardware implements HardwareBridge {
     this.notices.add(listener);
     return () => this.notices.delete(listener);
   }
+
+  /** Test control: delivers a notice as the shell's `hardware://notice` would (a controller press, a hot-plug). */
+  notify(notice: HardwareNotice): void {
+    for (const listener of this.notices) listener(notice);
+  }
 }
 
 /** In-memory host with fictional plugins and tracks. It answers like docs/plugin-api.md says a host would; it does no real work. */
@@ -90,14 +99,14 @@ export class MockHost implements HostBridge {
   private readonly changed = new Set<() => void>();
   private readonly stemListeners = new Set<(event: StemJobEvent) => void>();
   private readonly cached = new Set<string>();
-  /** What `waveform` draws for each prepared track hash. */
-  private readonly shapes = new Map<string, { seconds: number; bpm: number | null; firstBeat: number }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly entries = new Map<string, Map<string, CatalogEntry>>(
     [LOCAL_ID, MINT_ID].map((id) => [id, new Map(sourceEntries(id).map((entry) => [entry.track_id, entry]))]),
   );
   private readonly sourceTracks = new Map<string, Track[]>([LOCAL_ID, MINT_ID].map((id) => [id, sourceEntries(id).map(sourceTrack)]));
   private readonly libraryLink: MockLibrary | undefined;
+  private readonly analysis: MockAnalysis | undefined;
+  private readonly setup: MockSetup | undefined;
   private failNextSplit = false;
   private readonly latencyMs: number;
   private readonly splitMs: number;
@@ -106,6 +115,8 @@ export class MockHost implements HostBridge {
     this.latencyMs = options.latencyMs ?? 250;
     this.splitMs = options.splitMs ?? 2400;
     this.libraryLink = options.library;
+    this.analysis = options.analysis;
+    this.setup = options.setup;
     this.automix = new MockAutomix(options.engine ?? null, this.latencyMs);
     for (const source of this.entries.values()) for (const entry of source.values()) if (entry.hasStems) this.cached.add(entry.track_id);
   }
@@ -195,8 +206,28 @@ export class MockHost implements HostBridge {
     const entry = this.entries.get(pluginId)?.get(track.id);
     if (entry?.missing) throw new HostError("not_found", plugin.id, plugin.name, `The file of "${track.title}" is missing (${entry.file?.path ?? track.id}). Relocate it in the library.`);
     const job_id = jobId;
-    const stems = { track_hash: hashHex(`${pluginId}/${track.id}`), model_id: STEM_MODEL };
+    const stems = { track_hash: entry?.hash ?? hashHex(`${pluginId}/${track.id}`), model_id: STEM_MODEL };
+    const seconds = entry ? entry.durationMs / 1000 : track.durationSec ?? 180;
+    // A beatless track (no tempo known) has no grid, as analysis gives `grid: null`: the deck loads gridless.
+    const bpm = entry ? entry.bpm : track.bpm ?? null;
+    const firstBeat = entry?.firstBeat ?? FIRST_BEAT;
+    const beats = entry ? gridBeats(entry) : bpm === null ? [] : Array.from({ length: Math.ceil((seconds * bpm) / 60) }, (_, at) => firstBeat + (at * 60) / bpm);
+    const beat_grid = bpm === null ? null : { beats, bpm, downbeat_index: 0, beats_per_bar: 4 };
+    this.stemEvent({ type: "prep.stage", job_id, stage: "decode" });
+    this.stemEvent({ type: "prep.stage", job_id, stage: "analyse" });
+    // The shell analyses at deck priority, or takes the cached analysis, and announces the mix load; the mock knows catalog tracks only.
+    if (entry) {
+      const analysis = (await this.analysis?.result(stems.track_hash)) ?? analysisResultOf(entry, new Date().toISOString());
+      this.analysis?.recordPrep(`prep:${job_id}`, analysis, { plugin_id: pluginId, track_id: track.id });
+      const mix = { path: entry.file?.path ?? `/mock/${pluginId}/${track.id}.flac`, track_hash: stems.track_hash };
+      this.stemEvent({ type: "prep.analysed", job_id, track_hash: stems.track_hash, mix, beat_grid, gain_db: analysis.loudness.gain_db, analysis });
+    }
+    this.stemEvent({ type: "prep.stage", job_id, stage: "stems" });
     const hit = this.cached.has(track.id);
+    if (!hit && this.setup && !this.setup.stemModelInstalled()) {
+      this.stemEvent({ type: "stems.failed", job_id, error_code: "model_missing", message: `The stem model ${STEM_MODEL} is not installed.` });
+      throw new HostError("unavailable", "stems", "Stem splitter", `The stem model ${STEM_MODEL} is not installed: install it in Setup to split "${track.title}".`);
+    }
     this.stemEvent({ type: "stems.started", job_id, ...stems, provider: "cuda", device: DEMO_GPU });
     if (hit) this.stemEvent({ type: "stems.done", job_id, ...stems, cached: true });
     else {
@@ -207,15 +238,10 @@ export class MockHost implements HostBridge {
       }
     }
     this.cached.add(track.id);
-    const seconds = entry ? entry.durationMs / 1000 : track.durationSec ?? 180;
-    // A beatless track (no tempo known) has no grid, as analysis gives `grid: null`: the deck loads gridless.
-    const bpm = entry ? entry.bpm : track.bpm ?? null;
-    const firstBeat = entry?.firstBeat ?? FIRST_BEAT;
-    this.shapes.set(stems.track_hash, { seconds, bpm, firstBeat });
-    const beats = entry ? gridBeats(entry) : bpm === null ? [] : Array.from({ length: Math.ceil((seconds * bpm) / 60) }, (_, at) => firstBeat + (at * 60) / bpm);
+    this.analysis?.markSplit(stems.track_hash, stems.model_id);
+    this.stemEvent({ type: "prep.stage", job_id, stage: "ready" });
     return {
-      track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: seconds, job_id,
-      beat_grid: bpm === null ? null : { beats, bpm, downbeat_index: 0, beats_per_bar: 4 },
+      track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: seconds, job_id, beat_grid,
       grid_trust: entry && bpm !== null ? entry.gridTrust : null,
     };
   }
@@ -223,14 +249,6 @@ export class MockHost implements HostBridge {
   onStemJob(listener: (event: StemJobEvent) => void): () => void {
     this.stemListeners.add(listener);
     return () => this.stemListeners.delete(listener);
-  }
-
-  async waveform(stems: StemCacheRef): Promise<WaveformData> {
-    await this.delay();
-    const shape = this.shapes.get(stems.track_hash);
-    if (!shape) throw new HostError("not_found", "stems", "Waveform", "The stems of this track are not split yet.");
-    const entry = entryByHash(stems.track_hash);
-    return parseWaveform(entry ? mockWaveform(stems.track_hash, entry.durationMs / 1000, entry.bpm, entry.firstBeat, entry.sung) : mockWaveform(stems.track_hash, shape.seconds, shape.bpm, shape.firstBeat));
   }
 
   async accelerators(): Promise<readonly Accelerator[]> {

@@ -1,40 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "../bridge/control";
+import { ALL_DECKS } from "../bridge/engine";
 import type { DeckCount } from "../state/decks";
-import { isMac } from "../commands/keymap";
-import { commandSpec, shortcutLabel } from "../commands/registry";
+import { isMac, KEY_BINDINGS, type KeyBinding } from "../commands/keymap";
+import { shortcutLabel } from "../commands/registry";
 import { Icon } from "../components/Icon";
 import { useFrame } from "../components/useFrame";
 import { useServices, useStore, useStudio } from "../services";
 import { barBeatText, liveBarBeat } from "./clockText";
 import { SPOKEN_HINT_MS, useShellHints } from "./hints";
 import { RestoreDecks } from "./RestoreDecks";
+import { BOOTH_WINDOW } from "../workspace/layout";
+import { useKeyBindings } from "../workspace/useKeyBindings";
 import { useJobs } from "./useJobs";
 
 /** How long a notification stays in the centre slot unless another replaces it (DESIGN.md, Hint bar). */
 export const NOTICE_MS = 10_000;
 
-/** The smallest window Booth keeps its targets in (DESIGN.md, Layouts). */
-export const BOOTH_MINIMUM: Readonly<Record<DeckCount, { readonly width: number; readonly height: number }>> = {
-  2: { width: 1440, height: 810 },
-  4: { width: 1920, height: 1080 },
-};
-
 const INTERACTIVE = "button, a[href], input, select, textarea, [role=slider], [role=button], [role=option], [role=tab], [role=menuitem], [role=radio], [role=checkbox], [role=switch], [role=gridcell]";
 
 /**
- * What the hint bar says about a control: its `data-hint` (else its tooltip or accessible name), the default key of its `data-command`,
+ * What the hint bar says about a control: its `data-hint` (else its tooltip or accessible name), the key in use for its `data-command`,
  * and, when it is disabled, its `data-hint-disabled` reason.
  */
-export function describeControl(element: Element | null, mac = isMac()): string | null {
+export function describeControl(element: Element | null, mac = isMac(), bindings: readonly KeyBinding[] = KEY_BINDINGS): string | null {
   const hinted = element?.closest<HTMLElement>("[data-hint]");
   const control = hinted ?? element?.closest<HTMLElement>(INTERACTIVE) ?? null;
   if (!control) return null;
   const text = control.dataset.hint ?? control.getAttribute("title") ?? control.getAttribute("aria-label") ?? null;
   if (!text) return null;
   const parts = [text];
-  const command = control.dataset.command ? commandSpec(control.dataset.command) : undefined;
-  const shortcut = command?.shortcuts?.[0];
+  const command = control.dataset.command;
+  const shortcut = command ? bindings.find((binding) => binding.spec.id === command)?.shortcut : undefined;
   if (shortcut) parts.push(shortcutLabel(shortcut, mac));
   const disabled = control.matches(":disabled, [aria-disabled=true]");
   if (disabled && control.dataset.hintDisabled) parts.push(control.dataset.hintDisabled);
@@ -48,11 +45,12 @@ export function describeControl(element: Element | null, mac = isMac()): string 
 function useControlHint(workspace: Workspace): string | null {
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  const bindings = useKeyBindings();
   useEffect(() => {
-    const onOver = (event: PointerEvent) => setHovered(describeControl(event.target as Element | null));
+    const onOver = (event: PointerEvent) => setHovered(describeControl(event.target as Element | null, isMac(), bindings));
     const onOut = (event: PointerEvent) => { if (event.relatedTarget === null) setHovered(null); };
     const onLeave = () => setHovered(null);
-    const onFocus = (event: FocusEvent) => setFocused((event.target as HTMLElement).matches?.(":focus-visible") ? describeControl(event.target as Element) : null);
+    const onFocus = (event: FocusEvent) => setFocused((event.target as HTMLElement).matches?.(":focus-visible") ? describeControl(event.target as Element, isMac(), bindings) : null);
     const onBlur = () => setFocused(null);
     document.addEventListener("pointerover", onOver);
     document.addEventListener("pointerout", onOut);
@@ -68,7 +66,7 @@ function useControlHint(workspace: Workspace): string | null {
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("focusout", onBlur);
     };
-  }, []);
+  }, [bindings]);
   useEffect(() => setHovered(null), [workspace]);
   return hovered ?? focused;
 }
@@ -101,7 +99,7 @@ function WindowTooSmall({ workspace, decks }: { workspace: Workspace; decks: Dec
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  const need = BOOTH_MINIMUM[decks];
+  const need = BOOTH_WINDOW[decks];
   if (workspace !== "booth" || (size.width >= need.width && size.height >= need.height)) return null;
   return <span className="hint-pill hint-pill-danger" role="status"><Icon name="warning" size={12} />Window too small for Booth: {need.width}×{need.height} needed</span>;
 }
@@ -161,7 +159,18 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => { if (studio.state.get().notice === notice) studio.dismissNotice(); }, NOTICE_MS);
-    return () => clearTimeout(timer);
+    // A refusal that named a deck shows on that deck's reserved line too; once that line clears (the deck loaded, or a later command on
+    // it went through) the refusal is resolved and leaves the centre slot with it.
+    const onDeck = (state: ReturnType<typeof studio.state.get>) => ALL_DECKS.some((deck) => state.decks[deck].error?.message === notice.message);
+    const named = onDeck(studio.state.get());
+    const stop = named ? studio.state.subscribe(() => {
+      const state = studio.state.get();
+      if (state.notice === notice && !onDeck(state)) studio.dismissNotice();
+    }) : () => undefined;
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
   }, [notice, studio]);
 
   const left = spoken?.text ?? control;
@@ -170,6 +179,8 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
       <div className="hint-left" data-spoken={spoken ? true : undefined}>
         {left ? <span className="hint-text">{spoken ? <Icon name="help" size={14} /> : null}{left}</span> : <IdleClock />}
       </div>
+      {/* What the shell says is announced politely; hover and focus hints are not, so moving around stays quiet. A new hint replaces the node, so the same words said twice are heard twice. */}
+      <div className="visually-hidden" role="status" aria-live="polite">{spoken ? <span key={spoken.id}>{spoken.text}</span> : null}</div>
       <div className="hint-centre" role="status" aria-live="polite">
         <RestoreDecks />
         {notice ? (

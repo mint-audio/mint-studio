@@ -25,7 +25,8 @@ export function ParamControl({ model, param, booth }: ParamProps) {
         name={param.name}
         param={param}
         wire={wire}
-        line={msLine ? `${reading.text} · ${msLine}` : reading.text}
+        value={reading.text}
+        ms={msLine}
         hint={hint}
         bpm={tempo.bpm}
         booth={booth}
@@ -58,7 +59,8 @@ interface StepsProps {
   readonly name: string;
   readonly param: FxParam;
   readonly wire: number;
-  readonly line: string;
+  readonly value: string;
+  readonly ms: string | null;
   readonly hint: string | undefined;
   readonly bpm: number | null;
   readonly booth: boolean;
@@ -66,10 +68,10 @@ interface StepsProps {
 }
 
 /** A `steps` parameter as a radio group of its step values ("1/8", "1/4", …); arrows move between steps (one tab stop). */
-function Steps({ label, name, param, wire, line, hint, bpm, booth, onChange }: StepsProps) {
+function Steps({ label, name, param, wire, value, ms, hint, bpm, booth, onChange }: StepsProps) {
   const steps = param.steps!;
   const chosen = stepIndex(steps.length, wire);
-  if (booth) return <Stepper label={label} name={name} count={steps.length} chosen={chosen} line={line} hint={hint} onChange={onChange} />;
+  if (booth) return <Stepper label={label} name={name} count={steps.length} chosen={chosen} value={value} ms={ms} hint={hint} onChange={onChange} />;
   const spoken = (index: number) => readParam(param, stepWire(index, steps.length), bpm).spoken;
   return (
     <div className="fx-param fx-param-steps" data-param={param.index} data-hint={hint}>
@@ -83,7 +85,7 @@ function Steps({ label, name, param, wire, line, hint, bpm, booth, onChange }: S
         onChange={(index) => onChange(stepWire(index, steps.length))}
         options={steps.map((value, index) => ({ value: index, label: stepLabel(param, value), ariaLabel: spoken(index) }))}
       />
-      <span className="fx-param-value" aria-hidden="true">{line}</span>
+      <span className="fx-param-value" aria-hidden="true">{ms ? `${value} · ${ms}` : value}</span>
     </div>
   );
 }
@@ -93,24 +95,28 @@ interface StepperProps {
   readonly name: string;
   readonly count: number;
   readonly chosen: number;
-  readonly line: string;
+  readonly value: string;
+  readonly ms: string | null;
   readonly hint: string | undefined;
   readonly onChange: (wire: number) => void;
 }
 
-/** Booth: a `steps` parameter as one 44 px row, shorter and longer buttons around the value, so a slot's controls fit beside the pad grid. */
-function Stepper({ label, name, count, chosen, line, hint, onChange }: StepperProps) {
+/**
+ * Booth: a `steps` parameter as one 44 px row, shorter and longer buttons around the value, so a slot's controls fit beside the pad grid; the
+ * milliseconds of a beat-synced value sit beside the name so the value never truncates.
+ */
+function Stepper({ label, name, count, chosen, value, ms, hint, onChange }: StepperProps) {
   const go = (index: number) => {
     if (index >= 0 && index < count && index !== chosen) onChange(stepWire(index, count));
   };
   return (
     <div className="fx-param fx-param-steps" role="group" aria-label={label} data-hint={hint}>
-      <span className="fx-param-name" aria-hidden="true">{name}</span>
+      <span className="fx-param-name" aria-hidden="true">{name}{ms ? <span className="fx-param-ms"> · {ms}</span> : null}</span>
       <div className="fx-stepper">
         <button type="button" aria-label={`${name} down`} aria-disabled={chosen === 0 || undefined} onClick={() => go(chosen - 1)}>
           <Icon name="minus" size={18} />
         </button>
-        <output aria-live="polite">{line}</output>
+        <output aria-live="polite">{value}{ms ? <span className="visually-hidden"> · {ms}</span> : null}</output>
         <button type="button" aria-label={`${name} up`} aria-disabled={chosen === count - 1 || undefined} onClick={() => go(chosen + 1)}>
           <Icon name="plus" size={18} />
         </button>

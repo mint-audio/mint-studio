@@ -21,7 +21,6 @@ use crate::analysis_service::AnalysisFailure;
 use crate::setup::SetupFailure;
 
 const POLL: Duration = Duration::from_millis(200);
-const EXPORT_RATES: [u32; 3] = [44_100, 48_000, 96_000];
 
 fn stems_failure(failure: SetupFailure) -> BackendError {
     if failure.code == "cancelled" {
@@ -342,12 +341,6 @@ impl ShellBackend {
         }
     }
 
-    fn export_format(&self, p: &Value) -> BackendResult<(u32, u64)> {
-        let live = self.live.state().sample_rate.unwrap_or_else(|| *self.sample_rate.lock().unwrap_or_else(|e| e.into_inner()));
-        let rate = p["sample_rate"].as_u64().map(|r| r as u32).unwrap_or(if EXPORT_RATES.contains(&live) { live } else { 48_000 });
-        Ok((rate, p["bit_depth"].as_u64().unwrap_or(24)))
-    }
-
     /// Renders through the live engine's offline export into a temp file beside `path`, follows it to `export.done` and
     /// renames the file onto `path`.
     fn render(&self, job: &JobHandle, path: &str, rate: u32, bit_depth: u64, frames: u64, script: Vec<Value>) -> BackendResult<Value> {
@@ -395,7 +388,7 @@ impl ShellBackend {
             }
             None => None,
         };
-        let (rate, bit_depth) = self.export_format(p)?;
+        let (rate, bit_depth) = export_format(p, stems.meta.sample_rate);
         let seconds = match (&regions, &grid) {
             (Some(regions), Some(grid)) => regions.iter().map(|r| beat_time(&grid.beats, grid.bpm, (r.source_beat + r.beats) as f64) - beat_time(&grid.beats, grid.bpm, r.source_beat as f64)).sum(),
             (Some(_), None) => return Err(invalid("an edit list needs the track's beat grid")),
@@ -421,12 +414,19 @@ impl ShellBackend {
         let set = self.handle()?.sets_get(&UidArg { uid }).map_err(library_error)?;
         let arrangement: Arrangement = serde_json::from_value(set.arrangement).map_err(|e| BackendError::owner(Domain::Automix, "invalid_arrangement", e.to_string()))?;
         let tracks = self.suggester.arrangement_tracks(&arrangement).map_err(super::automix_error)?;
-        let (rate, bit_depth) = self.export_format(p)?;
+        let (rate, bit_depth) = export_format(p, 48_000);
         let commands = compile(&arrangement, &tracks, &CompileOptions::new(rate, Playback::Export)).map_err(|e| super::automix_error(e.into()))?;
         let script: Vec<Value> = commands.iter().enumerate().map(|(i, c)| json_of(c.wire(i as u64))).collect::<BackendResult<_>>()?;
         let frames = Clock::new(&arrangement.tempo, rate).frame(arrangement.total_beats);
         self.render(job, p["path"].as_str().unwrap_or_default(), rate, bit_depth, frames, script)
     }
+}
+
+/// The render format of `export.track` and `export.set` (docs/control.md, Offline render): the asked rate, else `own` (the track's
+/// stems rate, 48 kHz for a set) when it is 44.1 or 48 kHz, else 48 kHz; the asked bit depth, else 24. Never the live output's rate.
+fn export_format(p: &Value, own: u32) -> (u32, u64) {
+    let rate = p["sample_rate"].as_u64().map_or(if own == 44_100 || own == 48_000 { own } else { 48_000 }, |r| r as u32);
+    (rate, p["bit_depth"].as_u64().unwrap_or(24))
 }
 
 /// Runs `write` on a new temp file beside `path`, then renames it onto `path`: a link already at `path` is replaced,
@@ -472,7 +472,16 @@ fn unowned(error: BackendError) -> LibraryError {
 
 #[cfg(test)]
 mod tests {
-    use super::{beat_time, write_beside, BackendError};
+    use super::{beat_time, export_format, write_beside, BackendError};
+    use serde_json::json;
+
+    #[test]
+    fn a_render_defaults_to_24_bit_at_the_track_s_own_rate_or_48_khz() {
+        assert_eq!(export_format(&json!({}), 44_100), (44_100, 24));
+        assert_eq!(export_format(&json!({}), 48_000), (48_000, 24));
+        assert_eq!(export_format(&json!({}), 96_000), (48_000, 24));
+        assert_eq!(export_format(&json!({"sample_rate": 96_000, "bit_depth": 16}), 44_100), (96_000, 16));
+    }
 
     #[test]
     fn a_render_lands_by_rename_and_leaves_nothing_behind_when_it_fails() {

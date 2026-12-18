@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { KEY_BINDINGS } from "../commands/keymap";
+import { defaultId, effectiveBindings } from "../panels/settings/keys";
 import { HELP_TRIGGER, HelpSheet } from "./HelpSheet";
 import { helpRows } from "./helpRows";
 
@@ -35,6 +36,14 @@ describe("help rows", () => {
 });
 
 describe("HelpSheet", () => {
+  it("lists the keys in use: a profile's changed key, not the registry's", () => {
+    const bindings = effectiveBindings({ [defaultId(KEY_BINDINGS.find((binding) => binding.spec.id === "deck.beat_jump")!.spec, 0)]: { code: "KeyY", key: "Y", mods: [] } });
+    render(<HelpSheet workspace="studio" bindings={bindings} onClose={() => undefined} />);
+    const list = screen.getByRole("region", { name: "Shortcut list" });
+    expect(within(list).getByText("Y").closest(".keymap-row")).toHaveTextContent("Beat jump · Deck A · −4 beats");
+    expect(within(list).queryByText("A", { selector: "kbd" })).toBeNull();
+  });
+
   it("is a popover, not a modal: nothing behind it is blocked, and its key list takes focus to scroll", async () => {
     render(<Host />);
     const user = userEvent.setup();

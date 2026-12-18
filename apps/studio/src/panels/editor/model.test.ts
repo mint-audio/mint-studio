@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BeatGrid } from "../../bridge/engine";
 import {
-  barsOf, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, MAX_REGIONS, move, moveTo, regionsOf, remove, removeSource, repeat, sourceSpans,
-  split, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome,
+  barsOf, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, MAX_REGIONS, move, moveTo, regionsOf, remove, removeSource, repeat, sectionAt,
+  sourceSections, sourceSpans, split, timelineSections, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome,
 } from "./model";
 import { stepSelection } from "./selection";
 
@@ -73,6 +73,28 @@ describe("track editor model", () => {
     });
     expect(blocks(removeSource(extended, { from: 0, to: 1 }))).toEqual([{ start: 1, bars: 1 }, { start: 1, bars: 1 }, { start: 2, bars: 6 }]);
     expect(removeSource([{ start: 0, bars: 4 }], { from: 5, to: 7 })).toMatchObject({ ok: false, reason: expect.stringMatching(/not in the edit/) });
+  });
+
+  it("names the timeline and source bars a cut removes, and an extension leaves nothing selected", () => {
+    const extended = blocks(extendIntro(wholeTrack(bars), 2));
+    expect(extendIntro(wholeTrack(bars), 2)).toMatchObject({ selection: null, cursor: 2 });
+    expect(extendOutro(wholeTrack(bars), 2)).toMatchObject({ selection: null });
+    expect(remove(extended, { from: 2, to: 4 })).toMatchObject({ ok: true, message: "Removed timeline bars 3 to 4 (source bars 1 to 2); 2 regions, 8 bars." });
+    expect(remove(extended, { from: 1, to: 3 })).toMatchObject({ ok: true, message: "Removed timeline bars 2 to 3; 3 regions, 8 bars." });
+  });
+
+  it("maps sections through the regions and selects a section's whole bars", () => {
+    // Intro bars 1–2, Break bars 3–6, Outro bars 7–8.
+    const sections = sourceSections([
+      { kind: "intro", start_beat: 0, beats: 8, energy: 0 }, { kind: "break", start_beat: 8, beats: 16, energy: 0 }, { kind: "outro", start_beat: 24, beats: 8, energy: 0 },
+    ], bars);
+    expect(sections.map((one) => [one.kind, one.from, one.to])).toEqual([["intro", 0, 2], ["break", 2, 6], ["outro", 6, 8]]);
+    const list = [{ start: 6, bars: 2 }, { start: 0, bars: 3 }, { start: 3, bars: 3 }];
+    expect(timelineSections(list, sections).map((one) => [one.kind, one.from, one.to])).toEqual([["outro", 0, 2], ["intro", 2, 4], ["break", 4, 8]]);
+    expect(sectionAt(timelineSections(list, sections), 5, 8)).toEqual({ from: 4, to: 8 });
+    // A section off the downbeats (beats 10 to 14) selects the whole bars it touches.
+    expect(sectionAt(sourceSections([{ kind: "break", start_beat: 10, beats: 4, energy: 0 }], bars), 2, 8)).toEqual({ from: 2, to: 4 });
+    expect(sectionAt([], 3, 8)).toBeNull();
   });
 
   it("tells an edit that plays the whole track once from one that changes it", () => {

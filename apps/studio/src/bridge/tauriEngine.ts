@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { EngineCommandError, type EngineBridge, type EngineCommand, type EngineErrorCode, type EngineEvent, type EngineMessage } from "./engine";
+import { cancelled, EngineCommandError, type EngineBridge, type EngineCommand, type EngineErrorCode, type EngineEvent, type EngineMessage } from "./engine";
 
 type EngineStatus = { state: "connected"; stream: unknown } | { state: "unavailable"; reason: string };
 
@@ -78,6 +78,9 @@ export class TauriEngine implements EngineBridge {
         this.pending.delete(event.seq);
       } else if (event.event === "error" && event.seq !== null) {
         this.pending.get(event.seq)?.reject(new EngineCommandError(event.code as EngineErrorCode, event.message, event.deck));
+        this.pending.delete(event.seq);
+      } else if (event.event === "schedule.cancelled" && event.client === "ui") {
+        this.pending.get(event.seq)?.reject(cancelled(event.tag));
         this.pending.delete(event.seq);
       }
       this.emit({ kind: "event", event });

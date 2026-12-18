@@ -17,9 +17,9 @@ export interface PageSpec {
 }
 
 export const PAGES: readonly PageSpec[] = [
-  { id: "eq", label: "EQ", title: "EQ, kills and filter" },
+  { id: "eq", label: "EQ", title: "Trim, EQ, kills and filter" },
   { id: "gain", label: "Gain", title: "Trim and gain" },
-  { id: "route", label: "FX", title: "Effect sends and crossfader assign" },
+  { id: "route", label: "FX", title: "Effect sends" },
   { id: "stems", label: "Stems", title: "Stem levels and kills" },
   { id: "pads", label: "Pads", title: "Pad grid rows" },
   { id: "master", label: "Master", title: "Master, headphones, crossfader curve, master effects and recording" },
@@ -69,8 +69,15 @@ export type XfadeSide = "left" | "center" | "right";
 
 export const xfadeSide = (value: ControlValue | undefined): XfadeSide => (value === "left" || value === "right" ? value : "center");
 
-/** The strip head's crossfader tag: "XF A", "XF B" or "Thru". */
-export const sideText = (side: XfadeSide): string => (side === "left" ? "XF A" : side === "right" ? "XF B" : "Thru");
+/**
+ * The channel fader's dB marks. The fader is a linear gain (engine protocol: 0–1 before the crossfader), so a mark sits at
+ * 10^(dB/20) of its travel; "−∞" is the bottom.
+ */
+export const FADER_SCALE: readonly { readonly text: string; readonly at: number }[] = [
+  { text: "0", at: 1 },
+  ...[6, 12, 20].map((db) => ({ text: `−${db}`, at: 10 ** (-db / 20) })),
+  { text: "−∞", at: 0 },
+];
 
 /** A channel fader's level in words, to the tenth of a percent the fine step moves it: "Channel A, 100%", "Channel A, 99.9%". */
 export function faderText(letter: string, value: number): string {

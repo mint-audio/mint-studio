@@ -5,6 +5,7 @@ import type { DocumentStore } from "../../storage/documentStore";
 import type { ProfileController } from "../../workspace/profiles";
 import { COLOUR_MODES, type ColourMode } from "../../components/laneModel";
 import type { KeyChord } from "./keys";
+import { UI_SCALES, type UiScale } from "../../shell/uiScale";
 
 /** `auto`: three-band until stems exist, then stems (DESIGN.md, Waveforms). */
 export type WaveformColourDefault = "auto" | ColourMode;
@@ -21,6 +22,8 @@ export interface Preferences {
   readonly autoGain: { readonly on: boolean; readonly targetLufs: number };
   /** Quantize for decks as they load, and the pad grid's launch quantize at start. */
   readonly quantize: { readonly deck: boolean; readonly launch: Quantize };
+  /** The interface size: automatic by window size, or a fixed zoom in percent. */
+  readonly uiScale: UiScale;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -28,6 +31,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   waveformColour: "auto",
   autoGain: { on: true, targetLufs: TARGET_LUFS.default },
   quantize: { deck: true, launch: "bar" },
+  uiScale: "auto",
 };
 
 export interface PreferencesState {
@@ -72,6 +76,7 @@ export function readPreferences(text: string): Preferences {
       deck: typeof quantize.deck === "boolean" ? quantize.deck : DEFAULT_PREFERENCES.quantize.deck,
       launch: QUANTIZE_VALUES.includes(quantize.launch as Quantize) ? (quantize.launch as Quantize) : DEFAULT_PREFERENCES.quantize.launch,
     },
+    uiScale: UI_SCALES.includes(raw.ui_scale as UiScale) ? (raw.ui_scale as UiScale) : DEFAULT_PREFERENCES.uiScale,
   };
 }
 
@@ -79,6 +84,7 @@ export function writePreferences(preferences: Preferences): string {
   return JSON.stringify({
     v: 1, keys: preferences.keys, waveform_colour: preferences.waveformColour,
     auto_gain: { on: preferences.autoGain.on, target_lufs: preferences.autoGain.targetLufs }, quantize: preferences.quantize,
+    ui_scale: preferences.uiScale,
   }, null, 2);
 }
 

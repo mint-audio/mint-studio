@@ -15,16 +15,19 @@ export interface CaptureChoice {
 }
 
 /**
- * Why the last capture did not happen, kept on the armed strip with a way on (DESIGN.md, Pad grid: Capture from a deck). `short`: the deck
- * has played fewer bars than asked, so the strip offers the bars there are or the next ones; `failed`: the engine or library refused.
+ * Why the last capture did not happen, kept on the armed strip with a way on (DESIGN.md, Pad grid: Capture from a deck): the engine or
+ * library refused.
  */
-export type CaptureIssue =
-  | { readonly kind: "short"; readonly row: PadIndex; readonly column: PadIndex; readonly deck: DeckId; readonly played: number; readonly bars: CaptureBars }
-  | { readonly kind: "failed"; readonly row: PadIndex; readonly column: PadIndex; readonly message: string };
+export interface CaptureIssue {
+  readonly row: PadIndex;
+  readonly column: PadIndex;
+  readonly message: string;
+}
 
 /**
- * A capture waiting for its deck to play the bars it takes: it fires once the deck's latest `deck.state` has `until` bars before the
- * playhead (the UI follows the engine's position; it never times this itself).
+ * A capture waiting for its deck to play the bars it takes, started by a press on a deck that has not played them yet: it fires once
+ * the deck's latest `deck.state` has `until` bars before the playhead (the UI follows the engine's position; it never times this
+ * itself, and never drops the press on a timer).
  */
 export interface CaptureWait {
   readonly row: PadIndex;

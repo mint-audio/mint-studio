@@ -214,6 +214,19 @@ pub enum TrackCommand {
         #[arg(long, value_name = "CUES_JSON")]
         set: Option<String>,
     },
+    /// Save an edit list: regions in bars of the track's grid, bar 1 starting at its first downbeat, played in the
+    /// order given (track.edit.put).
+    Edit {
+        track: String,
+        #[arg(long)]
+        name: String,
+        /// A region: its first bar and how many bars, e.g. `1:8`.
+        #[arg(long = "bars", value_name = "START:COUNT", required = true)]
+        bars: Vec<String>,
+        /// Replace this edit list of the track instead of saving a new one.
+        #[arg(long, value_name = "EDIT")]
+        uid: Option<String>,
+    },
 }
 
 #[derive(Args, Debug)]

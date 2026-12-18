@@ -10,7 +10,7 @@ import { MusicFolders } from "../settings/MusicFolders";
 import { OutputDevices, OutputSummary } from "../settings/AudioOutput";
 import { AnalysisBatch } from "./AnalysisBatch";
 import { ErrorCode } from "./ErrorCode";
-import { noStemModel, setupFlowFor, STEP_HEADING, STEP_IDS, STEP_TITLE, type SetupFlowState, type StepId } from "./flow";
+import { awaitingConsent, noStemModel, setupFlowFor, STEP_HEADING, STEP_IDS, STEP_TITLE, type SetupFlowState, type StepId } from "./flow";
 import { BenchmarkResult, ProvisionPlan } from "./Provision";
 
 /** What a step's chip in the stepper says beside its number: failed (until retried), working (with percent), done, skipped, or nothing yet. */
@@ -31,7 +31,10 @@ export function stepStatus(step: StepId, flow: SetupFlowState, outputReady: bool
     return { text: flow.analysis.total > 0 ? `${Math.round((flow.analysis.done / flow.analysis.total) * 100)}%` : "Starting", tone: "working" };
   }
   if (step === "analysis" && flow.analysis.phase === "paused") return { text: "Paused", tone: "working" };
-  if (mark === "done" || (mark !== "skipped" && finished(step, flow, outputReady))) return { text: "Done", tone: "done" };
+  const done = mark === "done" || (mark !== "skipped" && finished(step, flow, outputReady));
+  // A model still waiting for its licence keeps the step open: the rest is in, that one is not.
+  if (done && step === "stems" && awaitingConsent(flow.provision).length > 0) return { text: "Needs consent", tone: "todo" };
+  if (done) return { text: "Done", tone: "done" };
   if (mark === "skipped") return { text: "Skipped", tone: "skipped" };
   return { text: "", tone: "todo" };
 }

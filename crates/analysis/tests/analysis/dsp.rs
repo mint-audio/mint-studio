@@ -92,6 +92,23 @@ fn chord_progressions_in_a_minor_and_f_major_are_keyed_correctly() {
 }
 
 #[test]
+fn a_sustained_root_position_triad_over_a_kick_is_keyed_at_the_lowest_confidence() {
+    // A minor, C major and G major: the triad with its root an octave below, held for the whole track over a kick.
+    for (bpm, chord, tonic, mode) in [(120.0, [45, 57, 60, 64], 9, Mode::Minor), (128.0, [36, 48, 52, 55], 0, Mode::Major), (100.0, [43, 55, 59, 62], 7, Mode::Major)] {
+        let mut sound = silence(60.0, RATE);
+        let mut at = 0.0;
+        while at < 59.7 {
+            kick(&mut sound, RATE, at, 0.8);
+            at += 60.0 / bpm;
+        }
+        add(&mut sound, &progression(&[&chord], 60.0, 60.0, RATE));
+        let key = analyse(sound, RATE).key.unwrap_or_else(|| panic!("{bpm} bpm: no key"));
+        assert_eq!((key.tonic, key.mode), (tonic, mode), "{bpm} bpm: {key:?}");
+        assert!(key.confidence > 0.0 && key.confidence <= 0.85, "{bpm} bpm: {key:?}");
+    }
+}
+
+#[test]
 fn a_minus_23_lufs_reference_sine_measures_minus_23() {
     // EBU Tech 3341 case 1: 1 kHz, -23 dBFS on both channels, at 48 kHz and 44.1 kHz.
     for rate in [48_000, 44_100] {

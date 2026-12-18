@@ -45,10 +45,10 @@ export function deckPair(visible: readonly DeckId[], focus: DeckId | null): read
 export const describeFailure = (response: ControlResponse): string =>
   response.ok ? "" : `${response.error.domain_code ?? response.error.code}: ${response.error.message}`;
 
-/** What the library does, each through the registry (or its bridge where the registry's executor is not in the UI), with failures shown. */
+/** What the library does, each through the registry, with failures shown. */
 export function useLibraryActions() {
   const services = useServices();
-  const { commands, studio, host, library, analysis, system, view } = services;
+  const { commands, studio, host, analysis, system, view } = services;
   const say = useHint();
   const visible = useVisibleDecks();
   const tracker = jobTracker(analysis, host);
@@ -87,39 +87,29 @@ export function useLibraryActions() {
           say(`Analysing ${jobs.length} ${jobs.length === 1 ? "track" : "tracks"}`);
         }
       },
-      /** Splits stems one track after another through the host's prepare step (a cache hit returns at once). */
+      /** Splits stems one track after another (`stems.split`, one job per track so each row ends on its own); a cache hit answers at once. */
       splitStems: async (tracks: readonly LibraryTrack[]) => {
         say(`Splitting stems for ${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`);
-        for (const track of tracks) {
-          const location = primaryLocation(track);
-          const jobId = `library-split-${newUid()}`;
-          tracker.splitting(jobId, track.uid);
-          try {
-            await host.prepareTrack(location.plugin_id, {
-              id: location.track_id, title: track.meta.title, artist: track.meta.artist, ...(track.meta.album ? { album: track.meta.album } : {}),
-              ...(track.meta.duration_ms ? { durationSec: track.meta.duration_ms / 1000 } : {}),
-            }, jobId);
-            tracker.splitDone(jobId, track.uid);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            tracker.splitFailed(jobId, track.uid, "split_failed", message);
-            studio.fail("Stems", `${track.meta.title}: ${message}`);
+        const rows = tracks.map((track) => ({ track, row: `library-split-${newUid()}` }));
+        for (const { track, row } of rows) tracker.splitting(row, track.uid);
+        for (const { track, row } of rows) {
+          const response = await commands.run("stems.split", { tracks: [track.uid] });
+          if (response.ok && (response.result as { readonly failed: number }).failed === 0) tracker.splitDone(row, track.uid);
+          else {
+            const failure = response.ok ? { code: "split_failed", message: "The split failed." } : { code: response.error.domain_code ?? response.error.code, message: response.error.message };
+            tracker.splitFailed(row, track.uid, failure.code, failure.message);
+            studio.fail("Stems", `${track.meta.title}: ${failure.message}`);
           }
         }
       },
       relocate: async (track: LibraryTrack) => {
         const path = await system.pickFile({ title: `Find “${track.meta.title}”`, filters: [{ name: "Audio", extensions: ["wav", "flac", "mp3", "aiff", "m4a", "ogg"] }] });
         if (!path) return;
-        const location = primaryLocation(track);
-        try {
-          await library.tracksRelocate({ uid: track.uid, plugin_id: location.plugin_id, track_id: path });
-          say(`Relocated ${track.meta.title}`);
-        } catch (error) {
-          studio.fail("Library", error instanceof Error ? error.message : String(error));
-        }
+        const response = await run("Library", "track.relocate", { uid: track.uid, path });
+        if (response.ok) say(`Relocated ${track.meta.title}`);
       },
     };
-  }, [analysis, commands, host, library, say, studio, system, tracker, view, visible]);
+  }, [analysis, commands, say, studio, system, tracker, view, visible]);
 }
 
 export type LibraryActions = ReturnType<typeof useLibraryActions>;

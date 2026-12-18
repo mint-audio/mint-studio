@@ -53,7 +53,15 @@ export function resolvePalette(root: HTMLElement = document.documentElement): Pa
 export function usePalette(): Palette {
   const { theme } = useServices();
   const [palette, setPalette] = useState(() => resolvePalette());
-  useEffect(() => theme.state.subscribe(() => requestAnimationFrame(() => setPalette(resolvePalette()))), [theme]);
+  useEffect(() => {
+    // A hidden workspace's panels keep their state but not their effects (React Activity), so a theme chosen meanwhile is picked up here.
+    const refresh = () => setPalette((known) => {
+      const next = resolvePalette();
+      return JSON.stringify(next) === JSON.stringify(known) ? known : next;
+    });
+    refresh();
+    return theme.state.subscribe(() => requestAnimationFrame(refresh));
+  }, [theme]);
   return palette;
 }
 

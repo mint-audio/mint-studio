@@ -31,7 +31,7 @@ export const HELP_TRIGGER = "data-help-trigger";
  * under the top bar in both workspaces: never modal, nothing behind it is dimmed or blocked. Esc, Close or a click outside close it and
  * focus returns to where it was. The key list is one focusable region, so a keyboard scrolls it.
  */
-export function HelpSheet({ onClose, workspace }: { onClose: () => void; workspace: Workspace }) {
+export function HelpSheet({ onClose, workspace, bindings = KEY_BINDINGS }: { onClose: () => void; workspace: Workspace; bindings?: readonly KeyBinding[] }) {
   const root = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   // Read on the first render, before the list takes focus.
@@ -61,9 +61,9 @@ export function HelpSheet({ onClose, workspace }: { onClose: () => void; workspa
     const lost = document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
     if (lost && trigger?.isConnected) trigger.focus();
   }, [trigger]);
-  const bindings = KEY_BINDINGS.filter((binding) => allowedIn(binding.spec, workspace));
+  const here = bindings.filter((binding) => allowedIn(binding.spec, workspace));
   const groups = [
-    ...GROUPS.map((group) => ({ title: group.title, rows: helpRows(bindings.filter((binding) => group.namespaces.includes(namespace(binding))), mac) })),
+    ...GROUPS.map((group) => ({ title: group.title, rows: helpRows(here.filter((binding) => group.namespaces.includes(namespace(binding))), mac) })),
     { title: "Pointer", rows: POINTER },
   ].filter((group) => group.rows.length > 0);
   return (

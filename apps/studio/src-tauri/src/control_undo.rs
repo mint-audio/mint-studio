@@ -116,6 +116,7 @@ impl ShellBackend {
         let p = call.params;
         let deck = p["deck"].as_u64().unwrap_or(0) as u8;
         let command = match call.spec.id.as_str() {
+            "deck.cue.set" if p["position"].is_object() => json!({"cmd": "deck.cue.set", "deck": deck, "position": p["position"]}),
             "deck.cue.set" => json!({"cmd": "deck.cue", "deck": deck, "action": "set"}),
             "deck.loop.save" => {
                 let live = self.live.state().deck(deck);

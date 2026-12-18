@@ -1,5 +1,5 @@
 import { SegmentedControl } from "@mint-studio/ui";
-import { useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Workspace } from "../../bridge/control";
 import { STEM_NAMES, type DeckId, type FxSlot, type StemName } from "../../bridge/engine";
 import type { StoredCue } from "../../bridge/library";
@@ -374,11 +374,20 @@ export function PadModeSelect({ deck, workspace }: { deck: DeckId; workspace: Wo
   );
 }
 
-/** Booth: every mode one press away, as a radio row of chips (arrow keys move along it). */
-export function BoothModeSwitch({ deck }: { deck: DeckId }) {
+/** The pad modes Booth's medium deck keeps as chips; the rest are under "More". */
+const FIRST_MODES: readonly PadMode[] = ["hotcue", "loop", "jump", "roll"];
+
+/**
+ * Booth: the pad modes as a radio row of chips 4 px apart with a divider between each (arrow keys move along it). The wide deck shows
+ * every mode one press away; the medium deck (`compact`) shows the first four and a "More" select for the others, so no chip drops
+ * under its 44 px target, then `after` (its key lock).
+ */
+export function BoothModeSwitch({ deck, compact = false, after = null }: { deck: DeckId; compact?: boolean; after?: ReactNode }) {
   const [view, setView] = useDeckView(deck);
   const letter = DECK_LETTER[deck];
-  return (
+  const chips = compact ? FIRST_MODES : PAD_MODES;
+  const more = PAD_MODES.filter((one) => !chips.includes(one));
+  const switcher = (
     <SegmentedControl
       label={`Pad mode, deck ${letter}`}
       className="deck-modes"
@@ -386,8 +395,27 @@ export function BoothModeSwitch({ deck }: { deck: DeckId }) {
       block
       value={view.padMode}
       onChange={(padMode) => setView({ padMode })}
-      options={PAD_MODES.map((one) => ({ value: one, label: PAD_MODE_SHORT[one], ariaLabel: PAD_MODE_LABEL[one], hint: `${PAD_MODE_LABEL[one]} pads, deck ${letter}` }))}
+      options={chips.map((one) => ({ value: one, label: PAD_MODE_SHORT[one], ariaLabel: PAD_MODE_LABEL[one], hint: `${PAD_MODE_LABEL[one]} pads, deck ${letter}` }))}
     />
+  );
+  if (more.length === 0) return switcher;
+  const inMore = more.includes(view.padMode);
+  return (
+    <div className="deck-modes-row">
+      {switcher}
+      <select
+        className="studio-input deck-select deck-modes-more"
+        aria-label={`More pad modes, deck ${letter}`}
+        data-hint={`More pad modes, deck ${letter}: ${more.map((one) => PAD_MODE_LABEL[one]).join(", ")}`}
+        data-on={inMore || undefined}
+        value={inMore ? view.padMode : ""}
+        onChange={(event) => { if (event.target.value) setView({ padMode: event.target.value as PadMode }); }}
+      >
+        <option value="" disabled>More</option>
+        {more.map((one) => <option key={one} value={one}>{PAD_MODE_SHORT[one]}</option>)}
+      </select>
+      {after}
+    </div>
   );
 }
 

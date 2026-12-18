@@ -24,10 +24,17 @@ const EXECUTOR_ONLY = new Set([
   "track.relocate", "track.lookup", "track.add", "export.track", "export.set",
 ]);
 
+/**
+ * Jobs the UI starts itself, in the desktop app too: their panels follow the owner's own job ids (library `library.job`, analysis
+ * `analysis://event`), which the owner answers at once, where the executor's waiting answer comes only at the end. Remote clients still
+ * run them as executor jobs.
+ */
+const UI_JOBS = new Set(["library.scan", "analysis.run"]);
+
 const STORE_CALLS = new Set(["app:load_track", "app:waveform_zoom"]);
 
 export function runsInExecutor(spec: CommandSpec): boolean {
-  return spec.undoable || spec.job === true || EXECUTOR_ONLY.has(spec.id);
+  return (spec.undoable || spec.job === true || EXECUTOR_ONLY.has(spec.id)) && !UI_JOBS.has(spec.id);
 }
 
 export interface CommandsOptions extends Omit<CommandContext, "app" | "control"> {
@@ -43,7 +50,8 @@ function failureOf(error: unknown): ControlFailure {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof CommandFailure) return { code: "failed", message, domain: error.domain, domain_code: error.domainCode };
   if (error instanceof EngineCommandError) {
-    return error.code === "disconnected" ? { code: "no_app", message } : { code: "failed", message, domain: "engine", domain_code: error.code };
+    if (error.code === "disconnected") return { code: "no_app", message };
+    return error.code === "cancelled" ? { code: "cancelled", message } : { code: "failed", message, domain: "engine", domain_code: error.code };
   }
   if (error instanceof LibraryError) return { code: "failed", message, domain: "library", domain_code: error.code };
   if (error instanceof AnalysisError) return { code: "failed", message, domain: "analysis", domain_code: error.code };

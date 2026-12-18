@@ -1,6 +1,7 @@
 import type { ExportScope, Uid } from "../../bridge/library";
 import type { Services } from "../../services";
 import { Store } from "../../state/store";
+import type { ScopeStats } from "./scopeStats";
 
 export type ScopeChoice = "all" | "nodes" | "tracks";
 export type ExportTab = "club" | "rekordbox" | "recordings";
@@ -15,7 +16,10 @@ export interface ExportForm {
   readonly tab: ExportTab;
   readonly club: {
     readonly target: string | null; readonly scope: ScopeChoice; readonly nodes: readonly Uid[]; readonly profile: "cdj-safe" | "any";
-    readonly renderEdits: boolean; readonly skipUnsupported: boolean;
+    /** null follows the scope: on when it holds tracks with saved edits, until the DJ ticks or clears it. */
+    readonly renderEdits: boolean | null; readonly skipUnsupported: boolean;
+    /** The scope's counts when the last export started, for its report (crate entries that repeat a track). */
+    readonly startedWith: ScopeStats | null;
   };
   readonly rbExport: { readonly path: string | null; readonly scope: Exclude<ScopeChoice, "tracks">; readonly nodes: readonly Uid[]; readonly tagsToComment: boolean };
   readonly rbImport: {
@@ -31,7 +35,7 @@ export function exportForm(services: Services): Store<ExportForm> {
   if (!form) {
     form = new Store<ExportForm>({
       tab: "club",
-      club: { target: null, scope: "all", nodes: [], profile: "cdj-safe", renderEdits: false, skipUnsupported: false },
+      club: { target: null, scope: "all", nodes: [], profile: "cdj-safe", renderEdits: null, skipUnsupported: true, startedWith: null },
       rbExport: { path: null, scope: "all", nodes: [], tagsToComment: false },
       rbImport: { path: null, onConflict: "merge", grids: "import", offsetMs: 0, pathMap: [], intoFolder: null },
     });

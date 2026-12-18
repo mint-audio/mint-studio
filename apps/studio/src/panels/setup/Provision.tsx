@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import type { FirstRun, ProvisionStatus, SetupPlan, SetupStep } from "../../bridge/setup";
 import { useServices, useStore } from "../../services";
 import { ErrorCode } from "./ErrorCode";
-import { keyOf, setupFlowFor, type AssetJob, type Load } from "./flow";
+import { awaitingConsent, keyOf, setupFlowFor, type AssetJob, type Load } from "./flow";
 import { ASSET_KIND, PROVIDER_NAME, PROVISION_WORDS, bytesText, speedWords, splitSentence } from "./words";
 
 /** The name of a plan step's asset, from the status (the plan names assets by id only). */
@@ -125,16 +125,31 @@ function StepRow({ step, status }: { readonly step: SetupStep; readonly status: 
   );
 }
 
+/** The plan's one total: what is left to download, and what waits for a licence apart from it ("Key detector (13 MB)"). */
+function footText(left: number, fetchable: number, waiting: readonly string[], complete: boolean): string {
+  const gated = waiting.join(", ");
+  const verb = waiting.length === 1 ? "waits" : "wait";
+  if (fetchable === 0) return gated ? `${gated} ${verb} for your consent above.` : complete ? "Everything is installed." : "";
+  const apart = gated ? `, apart from ${gated}, which ${verb} for your consent above` : "";
+  return `${bytesText(left)} left to download${apart}. Downloads resume where they stopped.`;
+}
+
 /** The recommended plan (docs/stems.md: status → plan → steps): detected hardware, sizes, consent, resumable downloads. */
 export function ProvisionPlan({ plan, status }: { readonly plan: SetupPlan; readonly status: ProvisionStatus | null }) {
   const services = useServices();
   const flow = setupFlowFor(services);
-  const jobs = useStore(flow.state, (state) => state.provision.jobs);
-  const declined = useStore(flow.state, (state) => state.provision.declined);
-  const fetchable = plan.steps.filter((step) => step.state === "ready" && step.remaining_bytes > 0 && !declined.includes(keyOf(step.asset)));
+  const provision = useStore(flow.state, (state) => state.provision);
+  const { jobs, declined } = provision;
+  const fetchable = plan.steps.filter((step) => step.state === "ready" && step.remaining_bytes > 0 && jobs[keyOf(step.asset)]?.phase !== "done" && !declined.includes(keyOf(step.asset)));
   const running = Object.values(jobs).some((job) => ACTIVE.has(job.phase));
   const toFetch = fetchable.filter((step) => !(jobs[keyOf(step.asset)] && ACTIVE.has(jobs[keyOf(step.asset)]!.phase)));
-  const bytes = toFetch.reduce((sum, step) => sum + step.remaining_bytes, 0);
+  // One number: what is still to come down for the ready steps; a started download resumes, so it counts the bytes it still needs.
+  const left = fetchable.reduce((sum, step) => {
+    const job = jobs[keyOf(step.asset)];
+    return sum + (job && job.totalBytes > 0 ? Math.max(0, job.totalBytes - job.doneBytes) : step.remaining_bytes);
+  }, 0);
+  const waiting = awaitingConsent(provision).map((step) => `${assetName(status, step)} (${bytesText(step.remaining_bytes)})`);
+  const complete = plan.steps.every((step) => step.remaining_bytes === 0 || jobs[keyOf(step.asset)]?.phase === "done" || declined.includes(keyOf(step.asset)));
   return (
     <div className="setup-plan">
       <div className="setup-hardware">
@@ -146,10 +161,10 @@ export function ProvisionPlan({ plan, status }: { readonly plan: SetupPlan; read
         {plan.steps.map((step) => <StepRow key={keyOf(step.asset)} step={step} status={status} />)}
       </ul>
       <div className="setup-plan-foot">
-        <span className="settings-dim setup-plan-total">{plan.download_bytes === 0 ? "Everything is installed." : `${bytesText(plan.download_bytes)} in all. Downloads resume where they stopped.`}</span>
+        <span className="settings-dim setup-plan-total">{footText(left, fetchable.length, waiting, complete)}</span>
         {toFetch.length > 0 ? (
           <button type="button" className="studio-button studio-button-primary" onClick={() => void flow.installAll()}>
-            {running ? `Download the rest (${bytesText(bytes)})` : `Download all (${bytesText(bytes)})`}
+            {running ? "Download the rest" : "Download all"}
           </button>
         ) : null}
       </div>

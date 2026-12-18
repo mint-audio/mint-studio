@@ -12,6 +12,7 @@ export { Pad, padDescription, type PadMode, type PadProps, type PadState } from 
 export { Popover, type DismissReason, type PopoverProps } from "./Popover";
 export { ProgressBar, ProgressRing, type ProgressBarProps, type ProgressRingProps } from "./Progress";
 export { RATING_MAX, Rating, type RatingProps } from "./Rating";
+export { rovingTarget } from "./roving";
 export { SegmentedControl, type SegmentedControlProps, type SegmentOption } from "./SegmentedControl";
 export { EMPTY_SELECTION, applySelection, type Selection, type SelectionGesture } from "./selection";
 export { Slider, type SliderProps } from "./Slider";

@@ -1,13 +1,13 @@
 import { SegmentedControl } from "@mint-studio/ui";
 import { useEffect, useRef } from "react";
-import { STEM_NAMES, type DeckId, type StemName } from "../../bridge/engine";
+import { STEM_NAMES, type StemName } from "../../bridge/engine";
 import { DECK_LETTER, STEM_LABEL } from "../../components/format";
 import { useServices, useStore, useStudio } from "../../services";
 import type { DeckSlot } from "../../state/studio";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
 import { usePadActions } from "./clipDrag";
 import { PadIcon } from "./PadIcon";
-import { CAPTURE_BARS, fitBars, type CaptureBars } from "./padModel";
+import { CAPTURE_BARS } from "./padModel";
 import { padView } from "./padView";
 
 /** Why a deck cannot be captured from, or null when it can (docs/engine-protocol.md, Clip capture). */
@@ -25,33 +25,10 @@ export function loopPass(slot: DeckSlot): number | null {
   return Math.round((loop.endBeat - loop.startBeat) * 100) / 100;
 }
 
-/** The strip's second line after a press the deck could not fill yet: the bars there are, or the next ones. */
-function ShortChoices({ deck, played, bars }: { readonly deck: DeckId; readonly played: number; readonly bars: CaptureBars }) {
-  const actions = usePadActions();
-  const fit = fitBars(played);
-  return (
-    <>
-      <span className="pad-capture-issue" role="status">
-        <PadIcon name="failed" size={14} />
-        <span>Deck {DECK_LETTER[deck]} has {played} of {bars} bars</span>
-      </span>
-      {fit !== null ? (
-        <button type="button" className="pad-tool" data-hint={`Capture the last ${fit} ${fit === 1 ? "bar" : "bars"} the deck played`} onClick={() => actions.takeShort()}>
-          Take {fit} {fit === 1 ? "bar" : "bars"}
-        </button>
-      ) : null}
-      <button type="button" className="pad-tool pad-capture-next" data-hint={`Wait for the deck to play the next ${bars} bars, then capture them`} onClick={() => actions.waitForBars()}>
-        Next {bars} bars
-      </button>
-      <button type="button" className="pad-tool" data-hint="Back to the bars choice" onClick={() => actions.setChoice({})}>Back</button>
-    </>
-  );
-}
-
 /**
  * Capture from a deck (DESIGN.md, Pad grid), inline and never a dialog: it takes the header's reserved space beside Stop all, which stays.
- * Deck, stems, bars (or the loop pass) and "Launch after"; then the next pad pressed is the target, `Esc` cancels. A capture that cannot
- * happen keeps the strip armed with the same choices and says why on its second line.
+ * Deck, stems, bars (or the loop pass) and "Launch after"; then the next pad pressed is the target, `Esc` cancels. A capture the engine
+ * refused keeps the strip armed with the same choices and says why on its second line.
  */
 export function CaptureStrip() {
   const { studio } = useServices();
@@ -115,32 +92,28 @@ export function CaptureStrip() {
         </div>
       </div>
       <div className="pad-capture-line">
-        {issue?.kind === "short" ? <ShortChoices deck={issue.deck} played={issue.played} bars={issue.bars} /> : (
-          <>
-            {pass !== null ? (
-              <span className="pad-capture-pass" role="status">Loop pass ({pass} beats)</span>
-            ) : (
-              <SegmentedControl
-                label="Bars"
-                size={size}
-                value={choice.bars}
-                onChange={(bars) => actions.setChoice({ bars })}
-                options={CAPTURE_BARS.map((bars) => ({ value: bars, label: String(bars), ariaLabel: `${bars} ${bars === 1 ? "bar" : "bars"}` }))}
-              />
-            )}
-            {pass !== null ? null : <span className="pad-capture-unit" aria-hidden="true">bars</span>}
-            <button type="button" className="pad-tool" aria-pressed={choice.launch} onClick={() => actions.setChoice({ launch: !choice.launch })} data-hint="Launch the pad as soon as the capture lands">
-              Launch after
-            </button>
-            {issue?.kind === "failed" ? (
-              <span className="pad-capture-issue" role="status" title={issue.message} data-hint={`Capture failed: ${issue.message}`}>
-                <span className="pad-capture-failed">Failed</span>
-                <span className="pad-capture-why">{issue.message} Press a pad to try again.</span>
-              </span>
-            ) : (
-              <span className="pad-capture-prompt" data-blocked={blocked !== null || undefined}>{blocked ?? "Press a pad · Esc cancels"}</span>
-            )}
-          </>
+        {pass !== null ? (
+          <span className="pad-capture-pass" role="status">Loop pass ({pass} beats)</span>
+        ) : (
+          <SegmentedControl
+            label="Bars"
+            size={size}
+            value={choice.bars}
+            onChange={(bars) => actions.setChoice({ bars })}
+            options={CAPTURE_BARS.map((bars) => ({ value: bars, label: String(bars), ariaLabel: `${bars} ${bars === 1 ? "bar" : "bars"}` }))}
+          />
+        )}
+        {pass !== null ? null : <span className="pad-capture-unit" aria-hidden="true">bars</span>}
+        <button type="button" className="pad-tool" aria-pressed={choice.launch} onClick={() => actions.setChoice({ launch: !choice.launch })} data-hint="Launch the pad as soon as the capture lands">
+          Launch after
+        </button>
+        {issue ? (
+          <span className="pad-capture-issue" role="status" title={issue.message} data-hint={`Capture failed: ${issue.message}`}>
+            <span className="pad-capture-failed">Failed</span>
+            <span className="pad-capture-why">{issue.message} Press a pad to try again.</span>
+          </span>
+        ) : (
+          <span className="pad-capture-prompt" data-blocked={blocked !== null || undefined}>{blocked ?? "Press a pad · Esc cancels"}</span>
         )}
         <button type="button" className="pad-tool pad-capture-cancel" aria-label="Cancel capture" data-hint="Cancel capture · Esc" onClick={() => actions.armCapture(false)}>
           <PadIcon name="close" size={16} />

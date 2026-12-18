@@ -2,6 +2,7 @@ import type { CrossfaderCurve, DeckId, EngineCommand, LaunchMode, PadIndex, Posi
 import { PAD_INDICES } from "../../bridge/engine";
 import { primaryLocation, type Uid } from "../../bridge/library";
 import { newUid } from "../../bridge/uid";
+import { DECK_LETTER } from "../../components/format";
 import { padKey } from "../../state/pads";
 import { CommandFailure, type CommandContext, type Handler } from "../types";
 
@@ -31,13 +32,18 @@ async function loadLibraryTrack(context: CommandContext, deck: DeckId, uid: Uid,
   return { deck, track: uid };
 }
 
-async function applyEdit(context: CommandContext, deck: DeckId, edit: Uid | null): Promise<unknown> {
-  if (edit === null) return send(context, { cmd: "deck.edit.set", deck, regions: null });
+/** Plays a stored edit list on a deck (or the original with null) and names it on the deck once the engine took it. */
+async function applyEdit(context: CommandContext, deck: DeckId, edit: Uid | null): Promise<void> {
+  if (edit === null) {
+    await send(context, { cmd: "deck.edit.set", deck, regions: null });
+    return;
+  }
   const track = deckOf(context, deck).trackUid;
-  if (!track) throw new CommandFailure("engine", "deck_empty", `Deck ${deck} has no library track loaded.`);
+  if (!track) throw new CommandFailure("engine", "deck_empty", `Deck ${DECK_LETTER[deck]} has no library track loaded.`);
   const list = (await context.library.editsList(track)).edit_lists.find((one) => one.uid === edit);
   if (!list) throw new CommandFailure("library", "not_found", "That edit list is not one of this track's.");
-  return send(context, { cmd: "deck.edit.set", deck, regions: list.regions });
+  await send(context, { cmd: "deck.edit.set", deck, regions: list.regions });
+  context.studio.nameEdit(deck, { uid: list.uid, name: list.name, regions: list.regions });
 }
 
 /** Deck, mixer, clock, pad grid and effects commands: each one engine command, some with the UI's state filled in. */
@@ -61,7 +67,8 @@ export const ENGINE_HANDLERS: Readonly<Record<string, Handler>> = {
   "deck.pause": direct("deck.pause"),
   "deck.play_pause": (p: Deck, c: CommandContext) => send(c, { cmd: deckOf(c, p.deck).transport.playing ? "deck.pause" : "deck.play", deck: p.deck }),
   "deck.cue": direct("deck.cue"),
-  "deck.cue.set": (p: Deck, c: CommandContext) => send(c, { cmd: "deck.cue", deck: p.deck, action: "set" }),
+  "deck.cue.set": (p: Deck & { readonly position?: Position }, c: CommandContext) =>
+    send(c, p.position ? { cmd: "deck.cue.set", deck: p.deck, position: p.position } : { cmd: "deck.cue", deck: p.deck, action: "set" }),
   "deck.seek": direct("deck.seek"),
   "deck.beat_jump": (p: Deck & { readonly beats: number }, c: CommandContext) =>
     send(c, { cmd: "deck.seek", deck: p.deck, to: { beat: p.beats }, relative: true, ...(deckOf(c, p.deck).transport.quantize ? { quantize: true } : {}) }),
@@ -85,7 +92,7 @@ export const ENGINE_HANDLERS: Readonly<Record<string, Handler>> = {
   "deck.trim": direct("deck.trim"),
   "deck.trim.auto": (p: Deck, c: CommandContext) => {
     const gain = deckOf(c, p.deck).analysis?.loudness.gain_db;
-    if (gain === undefined || gain === null) throw new CommandFailure("analysis", "not_analyzed", `The track on deck ${p.deck} has no loudness measured.`);
+    if (gain === undefined || gain === null) throw new CommandFailure("analysis", "not_analyzed", `The track on deck ${DECK_LETTER[p.deck]} has no loudness measured.`);
     return send(c, { cmd: "deck.trim", deck: p.deck, gain_db: clamp(gain, -24, 24) });
   },
   "deck.bend": (p: Deck & { readonly delta: number }, c: CommandContext) => send(c, { cmd: "deck.jog", deck: p.deck, delta: p.delta, mode: "bend" }),
@@ -101,7 +108,7 @@ export const ENGINE_HANDLERS: Readonly<Record<string, Handler>> = {
   "deck.loop.clear": direct("deck.loop.clear"),
   "deck.loop.save": (p: Deck & { readonly index: number }, c: CommandContext) => {
     const loop = deckOf(c, p.deck).transport.loop;
-    if (!loop) throw new CommandFailure("engine", "invalid_value", `Deck ${p.deck} has no loop to save.`);
+    if (!loop) throw new CommandFailure("engine", "invalid_value", `Deck ${DECK_LETTER[p.deck]} has no loop to save.`);
     return send(c, { cmd: "deck.loop.saved.set", deck: p.deck, index: p.index, loop: { start: { beat: loop.startBeat }, beats: loop.endBeat - loop.startBeat } });
   },
   "deck.loop.recall": direct("deck.loop.recall"),
@@ -127,7 +134,7 @@ export const ENGINE_HANDLERS: Readonly<Record<string, Handler>> = {
   "deck.beatgrid.reset": direct("deck.beatgrid.reset"),
   "deck.beatgrid.save": (p: Deck, c: CommandContext) => {
     const { trackUid, grid } = deckOf(c, p.deck);
-    if (!trackUid || !grid) throw new CommandFailure("engine", "deck_empty", `Deck ${p.deck} has no library track with a grid.`);
+    if (!trackUid || !grid) throw new CommandFailure("engine", "deck_empty", `Deck ${DECK_LETTER[p.deck]} has no library track with a grid.`);
     return c.library.gridSaveDeck({ track: trackUid, beat_grid: { ...grid, beats_per_bar: grid.beats_per_bar ?? 4 } });
   },
   "deck.edit.apply": (p: Deck & { readonly edit: Uid | null }, c: CommandContext) => applyEdit(c, p.deck, p.edit),
@@ -208,7 +215,7 @@ export const ENGINE_HANDLERS: Readonly<Record<string, Handler>> = {
   },
   "clip.capture": async (p: Deck & Pad & { readonly bars: 1 | 2 | 4 | 8 | 16; readonly stems?: readonly StemName[]; readonly launch?: boolean; readonly name?: string }, c: CommandContext) => {
     const track = deckOf(c, p.deck).trackUid;
-    if (!track) throw new CommandFailure("engine", "deck_empty", `Deck ${p.deck} has no library track loaded.`);
+    if (!track) throw new CommandFailure("engine", "deck_empty", `Deck ${DECK_LETTER[p.deck]} has no library track loaded.`);
     const path = await c.library.clipsIncomingPath();
     const captured = await c.studio.captureClip({
       cmd: "clip.capture", deck: p.deck, bars: p.bars, row: p.row, column: p.column, path, ...(p.stems ? { stems: p.stems } : {}), ...(p.launch ? { launch: true } : {}),

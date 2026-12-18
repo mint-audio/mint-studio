@@ -46,15 +46,14 @@
 /* Header: stop all (above the row controls), quantize, capture, keys, and in Studio pad settings, presets and the clip drawer. */
 .pad-header { display: flex; align-items: center; gap: var(--studio-space-2); flex: none; height: var(--pad-ctl); min-width: 0; }
 .pad-header-space { flex: 1; min-width: 0; }
-/* The empty grid says so in the corner left of the column launches (reserved space with no targets), never over a pad. */
+/* The empty grid's one empty state, in the middle of its quiet, glyphless pads; it lets pointers through to them (drops, presses). */
 .pad-empty-note {
-  position: absolute; z-index: 1; top: calc(var(--pad-ctl) + var(--pad-gap)); left: 0; width: var(--pad-lead); height: var(--pad-ctl);
-  display: flex; flex-direction: column; justify-content: center; gap: 1px; margin: 0; padding: 0 var(--studio-space-1); pointer-events: none;
-  font: 500 var(--studio-text-xs)/1.15 var(--studio-font); color: var(--studio-muted);
+  position: absolute; z-index: 1; top: calc(var(--pad-ctl) * 2 + var(--pad-gap) * 2); left: calc(var(--pad-lead) + var(--pad-gap)); right: 0; bottom: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--studio-space-1); margin: 0; padding: var(--studio-space-2);
+  pointer-events: none; text-align: center; font: 500 var(--studio-text-sm)/1.3 var(--studio-font); color: var(--studio-muted);
 }
-.pad-empty-note > :not(.visually-hidden) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pad-empty-note strong { color: var(--studio-text); font-weight: 600; }
-.pad-main[data-folded] .pad-empty-note > :not(.visually-hidden) { display: none; }
+.pad-empty-note strong { font: 600 var(--studio-text-lg)/1.3 var(--studio-font); color: var(--studio-text); }
+.pad-main[data-folded] .pad-empty-note strong { font-size: var(--studio-text-md); }
 .pad-tool {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--studio-space-1); flex: none;
   min-width: var(--pad-ctl); height: var(--pad-ctl); padding: 0 var(--studio-space-2);
@@ -158,14 +157,14 @@
 }
 .pad:hover { border-color: var(--studio-line); }
 .pad:focus-visible { z-index: 1; }
-/* Names at 14 px in at most two lines: split at a separator each side gets its own line, else the name wraps; both end in an ellipsis. */
-.pad-name { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; font: 600 var(--studio-text-sm)/1.15 var(--studio-font); }
-.pad-name-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pad-name-line + .pad-name-line { font-weight: 500; }
-.pad-name-wrap { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+/* The name in one line with an ellipsis, so it never runs into the length line; the full name is in the tooltip, the hint bar and the
+   accessible name. Booth reads it at arm's length: 16 px. */
+.pad-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--studio-text-sm)/1.2 var(--studio-font); }
+.pad-panel-booth .pad-name { font-size: var(--studio-text-md); }
 .pad-name-skeleton { display: block; width: 80%; height: 0.6rem; margin-top: 2px; }
 .pad-band { position: relative; display: flex; align-items: center; min-width: 0; height: 0.875rem; }
-.pad-panel-booth .pad-band { height: 1.125rem; }
+.pad-panel-booth .pad-band { height: 1.25rem; }
+.pad-panel-booth .pad-foot { font-size: var(--studio-text-md); }
 .pad-wave {
   position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0.5;
   color: color-mix(in srgb, var(--pad-colour, var(--studio-muted)) 70%, var(--studio-text));
@@ -199,6 +198,9 @@
 .pad-count > span { display: none; height: 100%; background: var(--studio-accent); transform: scaleX(0); transform-origin: left; }
 
 .pad[data-look="empty"], .pad[data-look="failed"]:not([data-colour]) { --pad-bg: transparent; display: flex; align-items: center; justify-content: center; border: 1px dashed color-mix(in srgb, var(--studio-line) 75%, transparent); }
+/* Booth, and any grid with no clip at all: empty pads are quiet outlines with no glyph, so the grid's one empty state speaks for them. */
+.pad-panel-booth .pad[data-look="empty"]:not([data-armed]), .pad-main[data-empty] .pad[data-look="empty"]:not([data-armed]) { border-color: color-mix(in srgb, var(--studio-line) 40%, transparent); }
+.pad-panel-booth .pad-plus, .pad-main[data-empty] .pad-plus { display: none; }
 .pad-empty { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; color: color-mix(in srgb, var(--studio-muted) 70%, transparent); }
 .pad-empty-label { font: 600 var(--studio-text-xs)/1 var(--studio-font); white-space: nowrap; }
 .pad[data-armed] .pad-empty-label { display: none; }
@@ -213,15 +215,18 @@
 .pad[data-look="queued"] { box-shadow: inset 0 0 0 2px var(--studio-accent); }
 .pad[data-look="queued"] .pad-foot { color: var(--studio-accent); }
 .pad[data-look="queued"] .pad-count > span { display: block; }
-.pad-grid[data-blink="off"] .pad[data-look="queued"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--studio-accent) 25%, transparent); }
+.pad[data-look="queued"][data-blink="off"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--studio-accent) 25%, transparent); }
 
 .pad[data-look="playing"], .pad[data-look="stopping"] { --pad-bg: var(--studio-accent); color: var(--studio-ink); border-color: var(--studio-accent); }
 .pad[data-look="playing"] :is(.pad-mode, .pad-foot, .pad-wave, .pad-flag), .pad[data-look="stopping"] :is(.pad-mode, .pad-foot, .pad-wave, .pad-flag) { color: var(--studio-ink); }
 .pad[data-look="playing"] .pad-ring rect { stroke: var(--studio-ink); }
+/* Playing also fills a bar along the bottom edge with the pass, readable when the ring is too thin to see from the booth. */
+.pad[data-look="playing"] .pad-count > span { display: block; background: var(--studio-ink); }
+.pad-panel-booth .pad-count { height: 4px; }
 .pad:is([data-look="playing"], [data-look="stopping"]) .pad-stems i { background: var(--studio-ink); box-shadow: none; }
 .pad[data-look="stopping"] { box-shadow: inset 0 0 0 3px var(--studio-ink); }
 .pad[data-look="stopping"] .pad-count > span { display: block; background: var(--studio-ink); }
-.pad-grid[data-blink="off"] .pad[data-look="stopping"] { box-shadow: none; }
+.pad[data-look="stopping"][data-blink="off"] { box-shadow: none; }
 
 .pad[data-look="pending"], .pad[data-wait] { --pad-bg: var(--studio-elevated); display: flex; flex-direction: column; justify-content: center; }
 .pad-pending { display: grid; justify-items: center; gap: 4px; min-width: 0; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); }
@@ -230,6 +235,7 @@
 /* "Capturing" does not fit a 56 px pad: there the capture glyph and the skeleton say it (the name says it to a screen reader). */
 @container (max-width: 4.25rem) { .pad[data-look="pending"] .pad-pending-word { display: none; } }
 .pad[data-wait] { border: 1px dashed var(--studio-accent); }
+.pad[data-wait] .pad-ring rect { stroke: var(--studio-accent); transition: stroke-dashoffset var(--studio-motion-fast) var(--studio-ease); }
 .pad-waiting { color: var(--studio-accent); font-variant-numeric: tabular-nums; }
 .pad-waiting .pad-pending-word { font-size: var(--studio-text-sm); }
 
@@ -268,14 +274,14 @@
 .pad-capture-prompt[data-blocked] { color: var(--studio-text); font-weight: 600; }
 .pad-capture-issue { display: inline-flex; align-items: center; gap: var(--studio-space-1); flex: 1 1 auto; min-width: 0; font: 600 var(--studio-text-sm)/1.2 var(--studio-font); color: var(--studio-text); }
 .pad-capture-issue > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pad-capture-issue .pad-icon { flex: none; color: var(--studio-accent); }
 .pad-capture-failed { flex: none; padding: 2px 6px; font-weight: 700; color: var(--studio-ink); background: var(--studio-danger); border-radius: 3px; }
 .pad-capture-why { font-weight: 500; }
-.pad-capture-next { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
-.pad-capture-next:hover { background: var(--studio-accent-strong); }
 .pad-capture .pad-seg, .pad-capture .pad-tool { height: calc(var(--pad-ctl) - 4px); }
 .pad-capture .pad-seg-item { height: calc(var(--pad-ctl) - 8px); }
-.pad-panel-booth .pad-capture .pad-seg, .pad-panel-booth .pad-capture .pad-tool, .pad-panel-booth .pad-capture .pad-seg-item { height: calc(var(--studio-target-booth) - 2px); }
+/* Booth: every strip control is a full 44 px target; the line's and the stem group's edges are outlines, which take no room. */
+.pad-panel-booth .pad-capture-line { padding: 0; border: 0; outline: 1px solid color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); }
+.pad-panel-booth .pad-capture .pad-seg { border: 0; outline: 1px solid var(--panel-edge); outline-offset: -1px; }
+.pad-panel-booth .pad-capture .pad-seg, .pad-panel-booth .pad-capture .pad-tool, .pad-panel-booth .pad-capture .pad-seg-item { height: var(--studio-target-booth); }
 .pad-panel-booth .pad-capture-title > span { display: none; }
 .pad-panel-booth .pad-stem-choice { padding: 0 var(--studio-space-1); }
 @container pad-main (max-width: 40rem) { .pad-capture-title > span { display: none; } }
@@ -343,8 +349,8 @@
 .pad-panel-booth :is(.pad-empty-note, .pad-quantize, .pad-keys, .pad-column-launch, .pad-row-button[aria-pressed="false"]):not(:focus-visible) { opacity: var(--studio-dim, 1); }
 
 /* Reduced motion (Studio's setting, which follows the system unless set): queued and stopping hold a steady outline. */
-:root[data-reduced-motion="true"] .pad-grid[data-blink="off"] .pad[data-look="queued"] { box-shadow: inset 0 0 0 2px var(--studio-accent); }
-:root[data-reduced-motion="true"] .pad-grid[data-blink="off"] .pad[data-look="stopping"] { box-shadow: inset 0 0 0 3px var(--studio-ink); }
+:root[data-reduced-motion="true"] .pad[data-look="queued"][data-blink="off"] { box-shadow: inset 0 0 0 2px var(--studio-accent); }
+:root[data-reduced-motion="true"] .pad[data-look="stopping"][data-blink="off"] { box-shadow: inset 0 0 0 3px var(--studio-ink); }
 
 @media (forced-colors: active) {
   .pad, .pad-tool, .pad-seg, .pad-column-launch, .pad-row-stop, .pad-row-button, .pad-gain { border: 1px solid CanvasText; }

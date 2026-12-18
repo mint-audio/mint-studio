@@ -1,6 +1,6 @@
 // Typed from docs/plugin-api.md and schemas/plugin-manifest.schema.json, schemas/stem-event.schema.json.
+import type { AnalysisResult } from "./analysis";
 import type { BeatGrid, StemCacheRef, TrackRef } from "./engine";
-import type { WaveformData } from "./waveform";
 
 export type ExtensionPoint = "source" | "mapping" | "effect" | "panel" | "theme" | "analyzer" | "stem-model" | "export-target";
 export type Lifecycle = "installed" | "enabled" | "starting" | "ready" | "degraded" | "failed" | "disabled";
@@ -74,8 +74,19 @@ export interface SourceBrowse {
   readonly stemReady: ReadonlySet<string>;
 }
 
+/** What a deck plays before its stems exist (`deck.load` `mix`, feature `mix_load`). */
+export interface MixRef {
+  readonly path: string;
+  readonly track_hash: string;
+}
+
+/**
+ * A prep job's events (`prep://event`): its stages, `prep.analysed` once the track is analysed (what a mix load needs, so the deck
+ * plays while its stems split; `mix` null when the engine cannot decode the file's format), then the split's stem events.
+ */
 export type StemJobEvent =
   | { type: "prep.stage"; job_id: string; stage: "decode" | "analyse" | "stems" | "ready" }
+  | { type: "prep.analysed"; job_id: string; track_hash: string; mix: MixRef | null; beat_grid: BeatGrid | null; gain_db: number | null; analysis: AnalysisResult }
   | { type: "stems.started"; job_id: string; track_hash: string; model_id: string; provider: "cuda" | "directml" | "coreml" | "cpu"; device: string; fallback_from?: { provider: string; error_code: string; reason: string } }
   | { type: "stems.progress"; job_id: string; stage: "load" | "split" | "encode"; fraction: number; eta_seconds?: number }
   | { type: "stems.done"; job_id: string; track_hash: string; model_id: string; cached: boolean; rtf?: number }
@@ -108,13 +119,26 @@ export interface HardwareMapping {
   readonly priority: number;
 }
 
+/** `hardware://notice`: hot-plug, learn and mapping notices, and the registry commands a controller binding fired. */
 export interface HardwareNotice {
-  readonly type: "connected" | "disconnected" | "rejected" | "open_failed" | "output_error" | "learned";
+  readonly type: "connected" | "disconnected" | "rejected" | "open_failed" | "output_error" | "learned" | "command" | "command_failed" | "instance_state" | "mapping_warning";
   readonly message?: string;
   readonly port?: string;
   readonly device?: number;
   readonly mapping?: string;
   readonly on?: string;
+  readonly hasOutput?: boolean;
+  /** `command`, `command_failed`: the binding and the registry command it fired. */
+  readonly binding?: string;
+  readonly command?: string;
+  readonly params?: Readonly<Record<string, unknown>>;
+  /**
+   * `command`: its params bind UI state (`{"$from": …}`: the focused deck, the selection), so the shell left it to the window, which runs
+   * it through the command executor; without it the shell ran it already.
+   */
+  readonly needsBinding?: boolean;
+  /** `rejected`, `command_failed`: the refusal's code. */
+  readonly code?: string;
 }
 
 export interface HardwareSnapshot {
@@ -238,11 +262,12 @@ export interface HostBridge {
   authState(pluginId: string): Promise<AuthState>;
   signIn(pluginId: string): Promise<AuthState>;
   search(pluginId: string, query: string): Promise<SourceBrowse>;
-  /** `jobId` names the job in every `onStemJob` event it causes. Splits the track's stems (cache hit when already split), reporting through `onStemJob`, then returns what `deck.load` needs. */
+  /**
+   * `jobId` names the job in every `onStemJob` event it causes. Decodes and analyses the track (`prep.analysed` says what a mix load
+   * needs), splits its stems (cache hit when already split), reporting through `onStemJob`, then returns what a stems `deck.load` needs.
+   */
   prepareTrack(pluginId: string, track: Track, jobId: string): Promise<PreparedTrack>;
   onStemJob(listener: (event: StemJobEvent) => void): () => void;
-  /** Per-stem levels of a split track, for drawing; rejects with `HostError` when its stems are not in the cache. */
-  waveform(stems: StemCacheRef): Promise<WaveformData>;
   accelerators(): Promise<readonly Accelerator[]>;
   configurePlugin(id: string, settings: Readonly<Record<string, string | number | boolean>>): Promise<void>;
   /** Opens the system folder picker and grants the choice; resolves with the folder, or `null` when the user cancels. */

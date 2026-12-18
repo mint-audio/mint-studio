@@ -21,6 +21,7 @@ export function useHardware() {
   useEffect(() => {
     void refresh();
     return hardware.onNotice((notice) => {
+      if (PLAYING_NOTICES.has(notice.type)) return;
       setNotices((all) => [notice, ...all].slice(0, 4));
       void refresh();
     });
@@ -30,7 +31,11 @@ export function useHardware() {
 
 const NOTICE_TEXT: Readonly<Record<HardwareNotice["type"], string>> = {
   connected: "Connected", disconnected: "Disconnected", rejected: "Not recognised", open_failed: "Could not open", output_error: "Lights failed", learned: "Learned",
+  command: "Ran", command_failed: "Command failed", instance_state: "Controller state", mapping_warning: "Mapping warning",
 };
+
+/** Notices a controller sends while played (every button press, every page change): they change nothing the snapshot shows. */
+const PLAYING_NOTICES: ReadonlySet<HardwareNotice["type"]> = new Set(["command", "instance_state"]);
 
 function Learn({ device, mapping, snapshot, refresh }: { readonly device: HardwareDevice; readonly mapping: string; readonly snapshot: HardwareSnapshot; readonly refresh: () => Promise<unknown> }) {
   const { host } = useServices();

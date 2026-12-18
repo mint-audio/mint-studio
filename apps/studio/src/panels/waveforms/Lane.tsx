@@ -107,7 +107,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
   const overviewSize = useCssSize(overview);
 
   const slot = useStudio((state) => state.decks[deck]);
-  const hash = slot.transport.stems?.track_hash ?? null;
+  const hash = slot.transport.trackHash;
   const modelId = slot.transport.stems?.model_id ?? null;
   const { source, mix, stems, result } = useLaneWaveforms(slot.stage === "empty" ? null : hash, modelId, slot.trackUid, slot.analysis);
   const stored = useStoredCues(library, slot.trackUid, slot.cues);
@@ -202,7 +202,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     const remaining = remainingSeconds(current, position, duration);
     const warn = current.transport.playing && remaining <= END_WARNING_SECONDS && !loopHolds(current, position);
     const span = laneWindow(position, beats, referenceBpm(), current.transport.tempoRatio);
-    const inputs = [current, Math.round((position / Math.max(1, duration)) * overviewSize.width * 2), overviewSize.width, overviewSize.height, palette, shown, mix, stems, stored, warn, beats, result];
+    const inputs = [current, Math.round((position / Math.max(1, duration)) * overviewSize.width * 2), overviewSize.width, overviewSize.height, palette, shown, mix, stems, stored, warn, beats, result, booth];
     if (inputs.every((value, at) => value === lastOverview.current[at])) return;
     lastOverview.current = inputs;
     const { width, height, ctx } = fitCanvasTo(element, overviewSize.width, overviewSize.height);
@@ -236,8 +236,9 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     for (const loop of loopSpans(current)) {
       if (loop.active || loop.index !== null) drawSpan(ctx, strip, loop.from, loop.to, palette.accent, { fill: loop.active ? 0.3 : 0.12, edge: loop.active ? 0.9 : 0.4 }, palette);
     }
+    // Booth is read at arm's length: the played part is shaded harder, and cue marks and the playhead are wider and full height.
     const x = xOf(strip, position);
-    ctx.fillStyle = alpha(palette.bg, 0.55);
+    ctx.fillStyle = alpha(palette.bg, booth ? 0.7 : 0.55);
     ctx.fillRect(0, 0, x, strip.height);
     if (warn) for (const tail of endWarningSpans(current, duration)) drawHatch(ctx, xOf(strip, tail.from), xOf(strip, tail.to), strip.height, alpha(palette.danger, 0.8));
     ctx.strokeStyle = alpha(palette.text, 0.45);
@@ -247,10 +248,10 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     if (b - a >= 2) ctx.strokeRect(a + 0.5, 0.5, b - a - 1, strip.height - 1);
     for (const cue of cues) {
       ctx.fillStyle = cueColour(cue);
-      ctx.fillRect(Math.round(xOf(strip, cue.seconds)), 0, 2, Math.max(4, strip.height * 0.45));
+      ctx.fillRect(Math.round(xOf(strip, cue.seconds)), 0, booth ? 3 : 2, booth ? strip.height : Math.max(4, strip.height * 0.45));
     }
     ctx.fillStyle = palette.accent;
-    ctx.fillRect(Math.round(x) - 1, 0, 2, strip.height);
+    ctx.fillRect(Math.round(x) - (booth ? 2 : 1), 0, booth ? 3 : 2, strip.height);
     ctx.restore();
   }, overview);
 
@@ -431,7 +432,8 @@ function LaneStatus({ deck, slot, mix, retry }: {
   const letter = DECK_LETTER[deck];
   const song = slot.track?.title ? `“${slot.track.title}”` : "the song";
   if (slot.stage === "empty") {
-    return <Status kind="empty" title={`Deck ${letter} is empty`} detail="Drop a track here, or select one in the library and press Enter." />;
+    // The deck panel gives the full way to load; the lane only says it is a drop target, so the sentence is said once.
+    return <Status kind="empty" title={`Deck ${letter} is empty`} detail="Drop a song here." />;
   }
   if (slot.stage === "preparing") {
     const percent = slot.splitStage === "split" ? Math.round(slot.splitFraction * 100) : null;

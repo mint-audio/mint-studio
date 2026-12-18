@@ -175,7 +175,10 @@ const SORT_CHOICES: readonly { readonly field: SortField; readonly label: string
   { field: "rating", label: "Highest rated" }, { field: "bpm", label: "Fastest" }, { field: "energy", label: "Most energy" },
 ];
 
-/** The smart crate rule editor, in the panel (DESIGN.md, Library: not a dialog): field, operator and value rows, nested groups, a live count. */
+/**
+ * The smart crate rule editor, in the panel (DESIGN.md, Library: not a dialog): field, operator and value rows, nested groups, a live count.
+ * Its bar (count, limit, Save) stays put while the rules scroll in a region of their own, so the matching tracks below keep their rows.
+ */
 export function RuleEditor({ crate, library, tags, sources, crates, onSave, onClose }: RuleEditorProps) {
   const [rules, setRules] = useState<RuleGroup>(crate.smart?.rules ?? { match: "all", rules: [] });
   const [limit, setLimit] = useState<{ count: number; field: SortField } | null>(
@@ -218,21 +221,23 @@ export function RuleEditor({ crate, library, tags, sources, crates, onSave, onCl
             : count.kind === "failed" ? <span className="lib-rules-problem">{count.code}: {count.message}</span>
             : `${(shown ?? 0).toLocaleString()} ${shown === 1 ? "track matches" : "tracks match"}${limit && count.total > limit.count ? ` (of ${count.total.toLocaleString()})` : ""}`}
         </p>
-      </div>
-      <GroupEditor group={rules} depth={1} context={context} onChange={setRules} />
-      <div className="lib-rules-foot">
-        <label className="lib-check">
-          <input type="checkbox" checked={limit !== null} onChange={(event) => setLimit(event.target.checked ? { count: 50, field: "date_added" } : null)} />
-          <span>Keep only</span>
-        </label>
-        <input className="studio-input lib-rules-num" type="number" min={1} max={100000} aria-label="How many to keep" disabled={!limit} value={limit?.count ?? 50}
-          onChange={(event) => limit && setLimit({ ...limit, count: Math.max(1, Math.min(100000, Math.round(Number(event.target.value) || 1))) })} />
-        <select className="studio-input" aria-label="Kept by" disabled={!limit} value={limit?.field ?? "date_added"} onChange={(event) => limit && setLimit({ ...limit, field: event.target.value as SortField })}>
-          {SORT_CHOICES.map((choice) => <option key={choice.field} value={choice.field}>{choice.label}</option>)}
-        </select>
         <span className="lib-grow" />
+        <span className="lib-rules-limit">
+          <label className="lib-check">
+            <input type="checkbox" checked={limit !== null} onChange={(event) => setLimit(event.target.checked ? { count: 50, field: "date_added" } : null)} />
+            <span>Keep only</span>
+          </label>
+          <input className="studio-input lib-rules-num" type="number" min={1} max={100000} aria-label="How many to keep" disabled={!limit} value={limit?.count ?? 50}
+            onChange={(event) => limit && setLimit({ ...limit, count: Math.max(1, Math.min(100000, Math.round(Number(event.target.value) || 1))) })} />
+          <select className="studio-input" aria-label="Kept by" disabled={!limit} value={limit?.field ?? "date_added"} onChange={(event) => limit && setLimit({ ...limit, field: event.target.value as SortField })}>
+            {SORT_CHOICES.map((choice) => <option key={choice.field} value={choice.field}>{choice.label}</option>)}
+          </select>
+        </span>
         <button type="button" className="studio-button" onClick={onClose}>Cancel</button>
         <button type="submit" className="studio-button studio-button-primary" disabled={problem !== null}>Save rules</button>
+      </div>
+      <div className="lib-rules-body">
+        <GroupEditor group={rules} depth={1} context={context} onChange={setRules} />
       </div>
     </form>
   );

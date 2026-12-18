@@ -1,6 +1,6 @@
 //! The human form of responses: tables for tracks, commands, crates and suggestions; indented JSON otherwise.
 
-use mint_studio_control::ErrorBody;
+use mint_studio_control::{ErrorBody, Registry, Scope};
 use serde_json::Value;
 
 const NOTES: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
@@ -75,7 +75,7 @@ pub fn result(command: &str, result: &Value, job: Option<&str>) -> String {
             &["RANK", "UID", "TRACK", "SCORE", "SHIFT"],
             list.iter().map(|s| vec![s["rank"].to_string(), text(&s["uid"]), text(&s["track"]["track_id"]), number(&s["score"], 3), s["shift_semitones"].to_string()]).collect(),
         )
-    } else if result.is_null() {
+    } else if result.is_null() || engine_ack(command, result) {
         String::new()
     } else {
         serde_json::to_string_pretty(result).expect("JSON serializes")
@@ -84,6 +84,12 @@ pub fn result(command: &str, result: &Value, job: Option<&str>) -> String {
         Some(job) => format!("job {job}\n{body}").trim_end().to_owned(),
         None => body,
     }
+}
+
+/// An engine command's acknowledgement (`{applied_frame, late?}`): applied is all it says, so like other commands
+/// that answer nothing it prints nothing.
+fn engine_ack(command: &str, result: &Value) -> bool {
+    Registry::shipped().get(command).is_some_and(|spec| spec.scope == Scope::Engine) && result.get("applied_frame").is_some()
 }
 
 fn tree(nodes: &[Value], parent: &Value, depth: usize, out: &mut Vec<String>) {

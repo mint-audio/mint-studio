@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use mint_studio_engine::protocol::{Event, EventBody, Feature};
 use mint_studio_hardware::engine_link::{link, state_changes, EngineEnd};
 use mint_studio_hardware::learn::{add_input, fork, infer_relative_mode, replace_input, save_user_copy, AddOutcome, Captured};
-use mint_studio_hardware::ports::{MidiBackend, MidirBackend};
+use mint_studio_hardware::ports::{InputHandler, MidiBackend, MidiOut, MidirBackend};
 use mint_studio_hardware::registry::{load_dir, LoadedMapping, Origin};
 use mint_studio_hardware::runtime::DeviceId;
 use mint_studio_hardware::state::GridSize;
@@ -150,7 +150,7 @@ impl HardwareService {
     }
 
     pub fn midir(client: &'static str) -> impl Fn() -> Box<dyn MidiBackend> + Send + 'static {
-        move || Box::new(MidirBackend::new(client))
+        move || Box::new(Sequencer::new(MidirBackend::new(client), SEQUENCER_DEVICE))
     }
 
     pub fn pump(self: &Arc<Self>) -> Box<dyn Pump> {
@@ -361,10 +361,44 @@ impl HardwareService {
     }
 }
 
+/// The ALSA sequencer device midir opens on Linux; elsewhere there is no such gate.
+const SEQUENCER_DEVICE: Option<&str> = if cfg!(target_os = "linux") { Some("/dev/snd/seq") } else { None };
+
+/// Asks the MIDI backend for ports only while its device exists. Without it (WSL, containers) every hot-plug poll would
+/// have ALSA print an open failure to stderr; with it absent there are simply no ports, and they appear when it does.
+struct Sequencer<B> {
+    inner: B,
+    device: Option<&'static str>,
+}
+
+impl<B: MidiBackend> Sequencer<B> {
+    fn new(inner: B, device: Option<&'static str>) -> Self {
+        Sequencer { inner, device }
+    }
+
+    fn present(&self) -> bool {
+        self.device.is_none_or(|device| Path::new(device).exists())
+    }
+}
+
+impl<B: MidiBackend> MidiBackend for Sequencer<B> {
+    fn input_ports(&mut self) -> Result<Vec<String>, String> {
+        if self.present() { self.inner.input_ports() } else { Ok(Vec::new()) }
+    }
+    fn output_ports(&mut self) -> Result<Vec<String>, String> {
+        if self.present() { self.inner.output_ports() } else { Ok(Vec::new()) }
+    }
+    fn open_input(&mut self, index: usize, name: &str, handler: InputHandler) -> Result<Box<dyn Send>, String> {
+        self.inner.open_input(index, name, handler)
+    }
+    fn open_output(&mut self, index: usize, name: &str) -> Result<Box<dyn MidiOut>, String> {
+        self.inner.open_output(index, name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mint_studio_hardware::ports::{InputHandler, MidiOut};
 
     struct NoPorts;
     impl MidiBackend for NoPorts {
@@ -384,6 +418,18 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         crate::testutil::scratch_dir(name)
+    }
+
+    #[test]
+    fn a_missing_sequencer_device_lists_no_ports_without_asking_the_backend() {
+        let mut absent = Sequencer::new(NoPorts, Some("/nonexistent/mint-studio/snd/seq"));
+        assert_eq!(absent.input_ports(), Ok(Vec::new()));
+        assert_eq!(absent.output_ports(), Ok(Vec::new()));
+        let mut ungated = Sequencer::new(NoPorts, None);
+        assert_eq!(ungated.input_ports(), Ok(vec!["Virtual Controller".to_string()]));
+        let here = env!("CARGO_MANIFEST_DIR");
+        let mut present = Sequencer::new(NoPorts, Some(here));
+        assert_eq!(present.input_ports(), Ok(vec!["Virtual Controller".to_string()]));
     }
 
     fn service(root: &Path) -> HardwareService {

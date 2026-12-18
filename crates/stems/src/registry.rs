@@ -83,7 +83,7 @@ impl Registry {
     /// [`crate::session::open`].
     pub fn verify_analysis(&self, id: &str) -> Result<PathBuf, SplitError> {
         let meta = self.analysis(id)?;
-        self.verify_file(&meta.file)?;
+        self.verify_file(&meta.name, &meta.file)?;
         Ok(self.dir.join(&meta.file.name))
     }
 
@@ -126,15 +126,16 @@ impl Registry {
     pub fn verify(&self, id: &str) -> Result<(), SplitError> {
         for meta in self.stages(id)? {
             let file = meta.file.as_ref().ok_or_else(|| SplitError::new(ErrorCode::ModelIncompatible, format!("'{}' has no weights file", meta.id)))?;
-            self.verify_file(file)?;
+            self.verify_file(&meta.name, file)?;
         }
         Ok(())
     }
 
-    fn verify_file(&self, file: &ModelFile) -> Result<(), SplitError> {
+    /// `name` is the model's display name, used in the message when its weights are not installed.
+    fn verify_file(&self, name: &str, file: &ModelFile) -> Result<(), SplitError> {
         let path = self.dir.join(&file.name);
         match self.check(file) {
-            FileCheck::Missing => Err(SplitError::new(ErrorCode::ModelMissing, format!("model file {} not found", path.display()))),
+            FileCheck::Missing => Err(SplitError::new(ErrorCode::ModelMissing, format!("{name} is not installed; run `mint stems setup` to install it"))),
             FileCheck::WrongSize(len) => Err(SplitError::new(ErrorCode::ModelVerificationFailed, format!("{} is {len} bytes, expected {}", file.name, file.size_bytes))),
             FileCheck::Verified => Ok(()),
             FileCheck::Unchecked => {

@@ -133,7 +133,7 @@ impl Executor {
             Ok(spec) => spec,
             Err(error) => return Response::error(Some(&request.command), error),
         };
-        let params = request.params.clone().unwrap_or_else(|| json!({}));
+        let params = complete(spec, request.params.clone().unwrap_or_else(|| json!({})));
         if request.dry_run {
             return match self.dry_run(spec, &params, who) {
                 Ok(result) => Response::ok(&spec.id, result, self.ran()),
@@ -464,7 +464,7 @@ impl Executor {
             if let Some(why) = refusal {
                 return Err(invalid(format!("{}: {why}.", spec.id)));
             }
-            plan.push((n, spec, request.params.unwrap_or_else(|| json!({}))));
+            plan.push((n, spec, complete(spec, request.params.unwrap_or_else(|| json!({})))));
         }
         Ok(plan)
     }
@@ -525,6 +525,22 @@ impl Executor {
             }
         }
     }
+}
+
+/// Params with what the executor assigns filled in, so every backend, undo entry and redo sees the same values:
+/// `track.edit.put` without `uid` saves a new edit list under a new ULID, and `position`, `created_at` and
+/// `updated_at` (which the library assigns itself) default to 0 and now.
+fn complete(spec: &CommandSpec, mut params: Value) -> Value {
+    if spec.id == "track.edit.put" {
+        if let Some(edit) = params.get_mut("edit").and_then(Value::as_object_mut) {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            edit.entry("uid").or_insert_with(|| json!(ulid::Ulid::new().to_string()));
+            edit.entry("position").or_insert_with(|| json!(0));
+            edit.entry("created_at").or_insert_with(|| json!(now));
+            edit.entry("updated_at").or_insert_with(|| json!(now));
+        }
+    }
+    params
 }
 
 /// Whether these params of a headless command still need the app: `library.suggest` without a track suggests from

@@ -443,6 +443,62 @@ fn track(session: &mut Session, sub: TrackCommand) {
                 }
             }
         }
+        TrackCommand::Edit { track, name, bars, uid } => {
+            const COMMAND: &str = "track.edit.put";
+            let Some(track) = tracks_or_refuse(session, COMMAND, &[track], false).and_then(|t| t.into_iter().next()) else { return };
+            let mut spans = Vec::with_capacity(bars.len());
+            for (i, raw) in bars.iter().enumerate() {
+                match bar_span(raw) {
+                    Some(span) => spans.push(span),
+                    None => return session.refuse(COMMAND, invalid(format!("--bars {raw} is not <first bar>:<bar count>, both from 1"), &format!("/edit/regions/{i}"))),
+                }
+            }
+            let Some((beats_per_bar, downbeat)) = track_bars(session, COMMAND, &track) else { return };
+            let regions: Vec<Value> = spans
+                .iter()
+                .map(|(first, count)| json!({"source_beat": downbeat + (first - 1) * beats_per_bar, "beats": count * beats_per_bar}))
+                .collect();
+            let edit = params(&[
+                ("uid", uid.map(Value::from)),
+                ("track", Some(json!(track))),
+                ("name", Some(json!(name))),
+                ("beats_per_bar", Some(json!(beats_per_bar))),
+                ("regions", Some(json!(regions))),
+            ]);
+            session.call(COMMAND, json!({"edit": edit}));
+        }
+    }
+}
+
+/// `--bars <first>:<count>`, both from 1.
+fn bar_span(raw: &str) -> Option<(u64, u64)> {
+    let (first, count) = raw.split_once(':')?;
+    let (first, count) = (first.trim().parse::<u64>().ok()?, count.trim().parse::<u64>().ok()?);
+    (first >= 1 && count >= 1).then_some((first, count))
+}
+
+/// Where the bars of `track`'s effective grid start (docs/library.md, Edit lists): `(beats_per_bar, beat index of
+/// the first downbeat)` of its grid override, else of its analysis.
+fn track_bars(session: &mut Session, command: &str, track: &str) -> Option<(u64, u64)> {
+    let grid = session.read(command, "track.grid", json!({"track": track}))?;
+    if !grid.is_null() {
+        return match (grid["beats_per_bar"].as_u64(), grid["downbeat_index"].as_u64()) {
+            (Some(bpb), Some(downbeat)) if grid["beats"].is_array() => Some((bpb, downbeat)),
+            _ => {
+                let message = "the track's grid override is tempo markers, whose bars the CLI does not count; give the regions in source beats with track.edit.put";
+                session.refuse(command, invalid(message, "/edit/regions"));
+                None
+            }
+        };
+    }
+    let shown = session.read(command, "track.show", json!({"uids": [track]}))?;
+    let analysis = &shown["tracks"][0]["analysis"];
+    match (analysis["beats_per_bar"].as_u64(), analysis["downbeat_index"].as_u64()) {
+        (Some(bpb), Some(downbeat)) => Some((bpb, downbeat)),
+        _ => {
+            session.refuse(command, ErrorBody::failed(Domain::Library, "invalid_argument", "the track has no beat grid to count bars on; analyse it first"));
+            None
+        }
     }
 }
 

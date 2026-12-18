@@ -6,7 +6,7 @@ import {
 } from "../library";
 import { demoLibraryData } from "./demoLibrary";
 import { uidSource } from "./ids";
-import { matches, runQuery, validateRules, type RuleContext } from "./query";
+import { matches, pageQuery, runQuery, sortQuery, validateRules, type RuleContext, type SortedQuery } from "./query";
 
 export interface MockLibraryOptions {
   /** Milliseconds each call takes; 0 in tests. */
@@ -24,11 +24,44 @@ const SESSION_GAP_MS = 2 * 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 const sleep = (ms: number) => (ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve());
 const DEFAULT_SORT: readonly SortKey[] = [{ field: "date_added", dir: "desc" }];
+/** How many sorted queries the mock keeps (the views on screen and the last few searches). */
+const SORTED_QUERIES = 8;
 
+/** A keyed area as saved: what differs from the prepared state, null where a prepared entry was removed. */
+type Delta<V> = Record<Uid, V | null>;
+
+/** What the browser keeps between page loads: every keyed area as a delta over the prepared state, tags and history whole. */
 interface Stored {
-  readonly cues: Record<Uid, readonly StoredCue[]>;
-  readonly grids: Record<Uid, LibraryGrid | null>;
-  readonly edits: Record<Uid, EditList | null>;
+  readonly tracks?: Delta<LibraryTrack>;
+  readonly sourceMeta?: Delta<TrackMeta>;
+  readonly cues?: Delta<readonly StoredCue[]>;
+  readonly grids?: Delta<LibraryGrid>;
+  readonly edits?: Delta<EditList>;
+  readonly clips?: Delta<LibraryClip>;
+  readonly presets?: Delta<PadPreset>;
+  readonly sets?: Delta<LibrarySet>;
+  readonly nodes?: Delta<CrateNode>;
+  readonly entries?: Delta<Uid[]>;
+  readonly tags?: TagCatalog;
+  readonly sessions?: readonly HistorySession[];
+}
+
+/** The keyed areas a save compares with the prepared state; values are replaced, never changed in place, so identity tells a change. */
+const AREAS = ["tracks", "sourceMeta", "cues", "grids", "edits", "clips", "presets", "sets", "nodes", "entries"] as const;
+type Area = (typeof AREAS)[number];
+
+function delta<V>(current: ReadonlyMap<Uid, V>, prepared: ReadonlyMap<Uid, V>): Delta<V> {
+  const out: Delta<V> = {};
+  for (const [key, value] of current) if (prepared.get(key) !== value) out[key] = value;
+  for (const key of prepared.keys()) if (!current.has(key)) out[key] = null;
+  return out;
+}
+
+function applyDelta<V>(target: Map<Uid, V>, saved: Delta<V> | undefined): void {
+  for (const [key, value] of Object.entries(saved ?? {})) {
+    if (value === null) target.delete(key);
+    else target.set(key, value);
+  }
 }
 
 /**
@@ -61,6 +94,9 @@ export class MockLibrary implements LibraryBridge {
   private readonly now: () => number;
   private readonly uid: () => string;
   private readonly storage: Pick<Storage, "getItem" | "setItem"> | undefined;
+  /** The prepared state (demo or empty) a save is measured against. */
+  private readonly prepared = new Map<Area, Map<Uid, unknown>>();
+  private saveQueued = false;
 
   constructor(options: MockLibraryOptions = {}) {
     this.latencyMs = options.latencyMs ?? 60;
@@ -69,7 +105,12 @@ export class MockLibrary implements LibraryBridge {
     this.storage = options.storage;
     this.tags = { categories: ["Genre", "Components", "Situation"].map((name, position) => ({ uid: this.uid(), name, position, tags: [] })) };
     if (options.demo) this.loadDemo();
+    for (const area of AREAS) this.prepared.set(area, new Map(this.area(area)));
     this.restore();
+  }
+
+  private area(area: Area): Map<Uid, unknown> {
+    return this[area] as Map<Uid, unknown>;
   }
 
   private loadDemo(): void {
@@ -97,33 +138,32 @@ export class MockLibrary implements LibraryBridge {
     } catch {
       return;
     }
-    for (const [track, list] of Object.entries(saved.cues ?? {})) if (this.tracks.has(track)) this.cues.set(track, list);
-    for (const [track, grid] of Object.entries(saved.grids ?? {})) {
-      if (!this.tracks.has(track)) continue;
-      if (grid) this.grids.set(track, grid);
-      else this.grids.delete(track);
-    }
-    for (const [uid, edit] of Object.entries(saved.edits ?? {})) {
-      if (edit && this.tracks.has(edit.track)) this.edits.set(uid, edit);
-      else this.edits.delete(uid);
-    }
+    for (const area of AREAS) applyDelta(this.area(area), saved[area]);
+    if (saved.tags) this.tags = saved.tags;
+    if (saved.sessions) this.sessions.splice(0, this.sessions.length, ...saved.sessions);
+    for (const track of this.cues.keys()) if (!this.tracks.has(track)) this.cues.delete(track);
+    for (const track of this.grids.keys()) if (!this.tracks.has(track)) this.grids.delete(track);
+    for (const [uid, edit] of this.edits) if (!this.tracks.has(edit.track)) this.edits.delete(uid);
     for (const track of this.tracks.values()) this.reflag(track.uid);
   }
 
-  private persist(area: "cues" | "grids" | "edits", key: Uid, value: unknown): void {
-    if (!this.storage) return;
-    let saved: Stored = { cues: {}, grids: {}, edits: {} };
-    try {
-      saved = { ...saved, ...(JSON.parse(this.storage.getItem(STORAGE_KEY) ?? "{}") as Partial<Stored>) };
-    } catch {
-      // A damaged entry is replaced by what is current.
-    }
-    this.storage.setItem(STORAGE_KEY, JSON.stringify({ ...saved, [area]: { ...saved[area], [key]: value } }));
+  /** Saves the library once the current change is done, as the desktop app's library is on disk after every write. */
+  private persist(): void {
+    if (!this.storage || this.saveQueued) return;
+    this.saveQueued = true;
+    queueMicrotask(() => {
+      this.saveQueued = false;
+      const saved: Record<string, unknown> = { tags: this.tags, sessions: this.sessions };
+      for (const area of AREAS) saved[area] = delta(this.area(area), this.prepared.get(area)!);
+      this.storage!.setItem(STORAGE_KEY, JSON.stringify(saved));
+    });
   }
 
-  /** Demo and test control: puts a whole track record in the collection. */
+  /** Demo and test control: puts a whole track record in the collection, as prepared state (a reload does not keep it). */
   addTrack(track: LibraryTrack): void {
     this.tracks.set(track.uid, track);
+    this.prepared.get("tracks")!.set(track.uid, track);
+    this.sortedQueries.clear();
   }
 
   /** Demo control for the mock analyser: stores a finished analysis on the track (identity `content`). */
@@ -153,6 +193,7 @@ export class MockLibrary implements LibraryBridge {
 
   private changed(areas: readonly LibraryArea[], tracks?: { added?: Uid[]; updated?: Uid[]; removed?: Uid[] }): void {
     this.revision += 1;
+    this.persist();
     this.emit({
       type: "library.changed", revision: this.revision, external: false, areas,
       ...(tracks ? { tracks: { added: tracks.added ?? [], updated: tracks.updated ?? [], removed: tracks.removed ?? [] } } : {}),
@@ -257,10 +298,24 @@ export class MockLibrary implements LibraryBridge {
 
   // Tracks
 
+  /**
+   * Pages read the query's sorted rows from here while the library and the minute (relative date rules) are unchanged, so scrolling
+   * and the follow-up pages of a search slice one sort instead of sorting the collection again.
+   */
+  private readonly sortedQueries = new Map<string, SortedQuery>();
+
   tracksQuery: LibraryBridge["tracksQuery"] = (query) => this.answer(() => {
-    const { rows, sort } = this.scoped(query);
-    if (query.sort?.some((key) => key.field === "position") && sort[0]?.field !== "position") throw new LibraryError("invalid_query", "Sorting by position needs a crate or track list scope.");
-    return runQuery(rows, query, this.context(), this.revision, sort);
+    const { cursor: _cursor, limit: _limit, facets: _facets, ...shape } = query;
+    const key = `${this.revision}/${Math.floor(this.now() / 60_000)}/${JSON.stringify(shape)}`;
+    let sorted = this.sortedQueries.get(key);
+    if (!sorted) {
+      const { rows, sort } = this.scoped(query);
+      if (query.sort?.some((one) => one.field === "position") && sort[0]?.field !== "position") throw new LibraryError("invalid_query", "Sorting by position needs a crate or track list scope.");
+      sorted = sortQuery(rows, query, this.context(), sort);
+      if (this.sortedQueries.size >= SORTED_QUERIES) this.sortedQueries.delete(this.sortedQueries.keys().next().value!);
+      this.sortedQueries.set(key, sorted);
+    }
+    return pageQuery(sorted, query, this.revision);
   });
 
   tracksGet: LibraryBridge["tracksGet"] = (uids) => this.answer(() => ({ tracks: uids.map((uid) => this.tracks.get(uid)).filter((track): track is LibraryTrack => !!track) }));
@@ -337,7 +392,7 @@ export class MockLibrary implements LibraryBridge {
     const twins = [...this.tracks.values()].filter((one) => one.uid !== change.uid && one.content_hash === change.content_hash);
     for (const twin of twins) {
       this.tracks.delete(twin.uid);
-      for (const list of this.entries.values()) for (let at = 0; at < list.length; at += 1) if (list[at] === twin.uid) list[at] = change.uid;
+      for (const [crate, list] of this.entries) if (list.includes(twin.uid)) this.entries.set(crate, list.map((uid) => (uid === twin.uid ? change.uid : uid)));
     }
     const locations = [...track.locations, ...twins.flatMap((twin) => twin.locations.map((location) => ({ ...location, primary: false })))];
     this.put({ ...track, content_hash: change.content_hash, identity: "content", locations });
@@ -561,7 +616,6 @@ export class MockLibrary implements LibraryBridge {
   private storeCues(input: TrackCues): TrackCues {
     this.cues.set(input.track, input.cues);
     this.reflag(input.track);
-    this.persist("cues", input.track, input.cues);
     this.changed(["cues"], { updated: [input.track] });
     return input;
   }
@@ -612,7 +666,6 @@ export class MockLibrary implements LibraryBridge {
       const bpm = "bpm" in grid ? grid.bpm : grid.markers[0]?.bpm ?? track.meta.bpm;
       this.tracks.set(track.uid, { ...track, meta: { ...track.meta, bpm }, flags: { ...track.flags, grid_locked: grid.locked } });
     }
-    this.persist("grids", grid.track, grid);
     this.changed(["grids"], { updated: [grid.track] });
     return grid;
   }
@@ -643,12 +696,16 @@ export class MockLibrary implements LibraryBridge {
     this.grids.delete(track);
     const entry = this.tracks.get(track);
     if (entry) this.tracks.set(track, { ...entry, meta: { ...entry.meta, bpm: entry.analysis?.bpm ?? null }, flags: { ...entry.flags, grid_locked: false } });
-    this.persist("grids", track, null);
     this.changed(["grids"], { updated: [track] });
   });
 
   gridSaveDeck: LibraryBridge["gridSaveDeck"] = ({ track, beat_grid }) => this.answer(() => {
     this.unlocked(track);
+    if (beat_grid === null) {
+      this.grids.delete(track);
+      this.changed(["grids"], { updated: [track] });
+      return null;
+    }
     return this.storeGrid({
       track, beats_per_bar: beat_grid.beats_per_bar, locked: false, origin: "user", updated_at: iso(this.now()),
       beats: beat_grid.beats, bpm: beat_grid.bpm, downbeat_index: beat_grid.downbeat_index,
@@ -668,7 +725,6 @@ export class MockLibrary implements LibraryBridge {
     const next = { ...edit, updated_at: iso(this.now()) };
     this.edits.set(next.uid, next);
     this.reflag(next.track);
-    this.persist("edits", next.uid, next);
     this.changed(["edits"], { updated: [next.track] });
     return next;
   });
@@ -677,7 +733,6 @@ export class MockLibrary implements LibraryBridge {
     const edit = this.edits.get(uid);
     const deleted = this.edits.delete(uid) ? 1 : 0;
     if (edit) this.reflag(edit.track);
-    this.persist("edits", uid, null);
     this.changed(["edits"]);
     return { deleted };
   });
@@ -782,13 +837,17 @@ export class MockLibrary implements LibraryBridge {
 
   // History
 
-  historySessions: LibraryBridge["historySessions"] = (page) => this.answer(() => ({
-    sessions: this.sessions
-      .filter((session) => !page.before || session.started_at < page.before)
-      .sort((a, b) => b.started_at.localeCompare(a.started_at))
-      .slice(0, page.limit)
-      .map((session) => ({ uid: session.uid, name: session.name, started_at: session.started_at, ended_at: session.ended_at, plays: session.plays.filter((play) => play.counted).length })),
-  }));
+  historySessions: LibraryBridge["historySessions"] = (page) => this.answer(() => {
+    const before = page.before === undefined ? null : this.sessions.find((one) => one.uid === page.before);
+    if (before === undefined) throw new LibraryError("not_found", `No history session ${page.before}.`);
+    return {
+      sessions: this.sessions
+        .filter((session) => !before || session.started_at < before.started_at)
+        .sort((a, b) => b.started_at.localeCompare(a.started_at))
+        .slice(0, page.limit)
+        .map((session) => ({ uid: session.uid, name: session.name, started_at: session.started_at, ended_at: session.ended_at, plays: session.plays.filter((play) => play.counted).length })),
+    };
+  });
 
   historyGet: LibraryBridge["historyGet"] = (uid) => this.answer(() => {
     const session = this.sessions.find((one) => one.uid === uid);
@@ -974,7 +1033,7 @@ export class MockLibrary implements LibraryBridge {
           },
           lost: [{ what: "fade_marks", count: 12 }, { what: "load_marks", count: 7 }, { what: "non_4_4_meter", count: 1 }],
           warnings: [
-            ...created.slice(0, 3).map((track, n) => ({ code: "file_missing" as const, message: `${primaryLocation(track).track_id} was not found; the track is kept as missing.`, xml_track_id: String(9000 + n), track: track.uid })),
+            ...created.map((track, n) => ({ code: "file_missing" as const, message: `${primaryLocation(track).track_id} was not found; the track is kept as missing.`, xml_track_id: String(9000 + n), track: track.uid })),
             { code: "key_unparsable", message: "Tonality \"Fm/Ab\" is not a key; the track keeps its analysed key.", xml_track_id: "4127" },
             { code: "cue_out_of_range", message: "A memory cue at 7:41 lies past the end of a 6:58 track and was dropped.", xml_track_id: "3310" },
             { code: "colour_nonstandard", message: "3 tracks use a custom colour; the nearest of the eight track colours was used." },

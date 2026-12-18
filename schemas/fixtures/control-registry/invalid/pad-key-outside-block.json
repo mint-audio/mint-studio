@@ -1,0 +1,610 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "commands": [
+    {
+      "id": "app.version",
+      "label": "Versions",
+      "scope": "app",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "calls": [
+        "control:version"
+      ],
+      "since": 1
+    }
+  ],
+  "pad_keymaps": {
+    "4x4": [
+      {
+        "code": "Digit1",
+        "key": "1",
+        "row": 1,
+        "column": 1
+      },
+      {
+        "code": "Digit2",
+        "key": "2",
+        "row": 1,
+        "column": 2
+      },
+      {
+        "code": "Digit3",
+        "key": "3",
+        "row": 1,
+        "column": 3
+      },
+      {
+        "code": "Digit4",
+        "key": "4",
+        "row": 1,
+        "column": 4
+      },
+      {
+        "code": "KeyQ",
+        "key": "Q",
+        "row": 2,
+        "column": 1
+      },
+      {
+        "code": "KeyW",
+        "key": "W",
+        "row": 2,
+        "column": 2
+      },
+      {
+        "code": "KeyE",
+        "key": "E",
+        "row": 2,
+        "column": 3
+      },
+      {
+        "code": "KeyR",
+        "key": "R",
+        "row": 2,
+        "column": 4
+      },
+      {
+        "code": "KeyA",
+        "key": "A",
+        "row": 3,
+        "column": 1
+      },
+      {
+        "code": "KeyS",
+        "key": "S",
+        "row": 3,
+        "column": 2
+      },
+      {
+        "code": "KeyD",
+        "key": "D",
+        "row": 3,
+        "column": 3
+      },
+      {
+        "code": "KeyF",
+        "key": "F",
+        "row": 3,
+        "column": 4
+      },
+      {
+        "code": "KeyZ",
+        "key": "Z",
+        "row": 4,
+        "column": 1
+      },
+      {
+        "code": "KeyX",
+        "key": "X",
+        "row": 4,
+        "column": 2
+      },
+      {
+        "code": "KeyC",
+        "key": "C",
+        "row": 4,
+        "column": 3
+      },
+      {
+        "code": "KeyV",
+        "key": "V",
+        "row": 5,
+        "column": 4
+      }
+    ],
+    "8x8": [
+      {
+        "code": "Digit1",
+        "key": "1",
+        "row": 1,
+        "column": 1
+      },
+      {
+        "code": "Digit2",
+        "key": "2",
+        "row": 1,
+        "column": 2
+      },
+      {
+        "code": "Digit3",
+        "key": "3",
+        "row": 1,
+        "column": 3
+      },
+      {
+        "code": "Digit4",
+        "key": "4",
+        "row": 1,
+        "column": 4
+      },
+      {
+        "code": "Digit5",
+        "key": "5",
+        "row": 1,
+        "column": 5
+      },
+      {
+        "code": "Digit6",
+        "key": "6",
+        "row": 1,
+        "column": 6
+      },
+      {
+        "code": "Digit7",
+        "key": "7",
+        "row": 1,
+        "column": 7
+      },
+      {
+        "code": "Digit8",
+        "key": "8",
+        "row": 1,
+        "column": 8
+      },
+      {
+        "code": "KeyQ",
+        "key": "Q",
+        "row": 2,
+        "column": 1
+      },
+      {
+        "code": "KeyW",
+        "key": "W",
+        "row": 2,
+        "column": 2
+      },
+      {
+        "code": "KeyE",
+        "key": "E",
+        "row": 2,
+        "column": 3
+      },
+      {
+        "code": "KeyR",
+        "key": "R",
+        "row": 2,
+        "column": 4
+      },
+      {
+        "code": "KeyT",
+        "key": "T",
+        "row": 2,
+        "column": 5
+      },
+      {
+        "code": "KeyY",
+        "key": "Y",
+        "row": 2,
+        "column": 6
+      },
+      {
+        "code": "KeyU",
+        "key": "U",
+        "row": 2,
+        "column": 7
+      },
+      {
+        "code": "KeyI",
+        "key": "I",
+        "row": 2,
+        "column": 8
+      },
+      {
+        "code": "KeyA",
+        "key": "A",
+        "row": 3,
+        "column": 1
+      },
+      {
+        "code": "KeyS",
+        "key": "S",
+        "row": 3,
+        "column": 2
+      },
+      {
+        "code": "KeyD",
+        "key": "D",
+        "row": 3,
+        "column": 3
+      },
+      {
+        "code": "KeyF",
+        "key": "F",
+        "row": 3,
+        "column": 4
+      },
+      {
+        "code": "KeyG",
+        "key": "G",
+        "row": 3,
+        "column": 5
+      },
+      {
+        "code": "KeyH",
+        "key": "H",
+        "row": 3,
+        "column": 6
+      },
+      {
+        "code": "KeyJ",
+        "key": "J",
+        "row": 3,
+        "column": 7
+      },
+      {
+        "code": "KeyK",
+        "key": "K",
+        "row": 3,
+        "column": 8
+      },
+      {
+        "code": "KeyZ",
+        "key": "Z",
+        "row": 4,
+        "column": 1
+      },
+      {
+        "code": "KeyX",
+        "key": "X",
+        "row": 4,
+        "column": 2
+      },
+      {
+        "code": "KeyC",
+        "key": "C",
+        "row": 4,
+        "column": 3
+      },
+      {
+        "code": "KeyV",
+        "key": "V",
+        "row": 4,
+        "column": 4
+      },
+      {
+        "code": "KeyB",
+        "key": "B",
+        "row": 4,
+        "column": 5
+      },
+      {
+        "code": "KeyN",
+        "key": "N",
+        "row": 4,
+        "column": 6
+      },
+      {
+        "code": "KeyM",
+        "key": "M",
+        "row": 4,
+        "column": 7
+      },
+      {
+        "code": "Comma",
+        "key": ",",
+        "row": 4,
+        "column": 8
+      },
+      {
+        "code": "Digit1",
+        "key": "Shift 1",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 1
+      },
+      {
+        "code": "Digit2",
+        "key": "Shift 2",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 2
+      },
+      {
+        "code": "Digit3",
+        "key": "Shift 3",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 3
+      },
+      {
+        "code": "Digit4",
+        "key": "Shift 4",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 4
+      },
+      {
+        "code": "Digit5",
+        "key": "Shift 5",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 5
+      },
+      {
+        "code": "Digit6",
+        "key": "Shift 6",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 6
+      },
+      {
+        "code": "Digit7",
+        "key": "Shift 7",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 7
+      },
+      {
+        "code": "Digit8",
+        "key": "Shift 8",
+        "mods": [
+          "shift"
+        ],
+        "row": 5,
+        "column": 8
+      },
+      {
+        "code": "KeyQ",
+        "key": "Shift Q",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 1
+      },
+      {
+        "code": "KeyW",
+        "key": "Shift W",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 2
+      },
+      {
+        "code": "KeyE",
+        "key": "Shift E",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 3
+      },
+      {
+        "code": "KeyR",
+        "key": "Shift R",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 4
+      },
+      {
+        "code": "KeyT",
+        "key": "Shift T",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 5
+      },
+      {
+        "code": "KeyY",
+        "key": "Shift Y",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 6
+      },
+      {
+        "code": "KeyU",
+        "key": "Shift U",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 7
+      },
+      {
+        "code": "KeyI",
+        "key": "Shift I",
+        "mods": [
+          "shift"
+        ],
+        "row": 6,
+        "column": 8
+      },
+      {
+        "code": "KeyA",
+        "key": "Shift A",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 1
+      },
+      {
+        "code": "KeyS",
+        "key": "Shift S",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 2
+      },
+      {
+        "code": "KeyD",
+        "key": "Shift D",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 3
+      },
+      {
+        "code": "KeyF",
+        "key": "Shift F",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 4
+      },
+      {
+        "code": "KeyG",
+        "key": "Shift G",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 5
+      },
+      {
+        "code": "KeyH",
+        "key": "Shift H",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 6
+      },
+      {
+        "code": "KeyJ",
+        "key": "Shift J",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 7
+      },
+      {
+        "code": "KeyK",
+        "key": "Shift K",
+        "mods": [
+          "shift"
+        ],
+        "row": 7,
+        "column": 8
+      },
+      {
+        "code": "KeyZ",
+        "key": "Shift Z",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 1
+      },
+      {
+        "code": "KeyX",
+        "key": "Shift X",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 2
+      },
+      {
+        "code": "KeyC",
+        "key": "Shift C",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 3
+      },
+      {
+        "code": "KeyV",
+        "key": "Shift V",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 4
+      },
+      {
+        "code": "KeyB",
+        "key": "Shift B",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 5
+      },
+      {
+        "code": "KeyN",
+        "key": "Shift N",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 6
+      },
+      {
+        "code": "KeyM",
+        "key": "Shift M",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 7
+      },
+      {
+        "code": "Comma",
+        "key": "Shift ,",
+        "mods": [
+          "shift"
+        ],
+        "row": 8,
+        "column": 8
+      }
+    ]
+  }
+}

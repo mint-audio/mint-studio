@@ -7,7 +7,7 @@ export interface VersionsBarProps {
   readonly versions: Versions;
   readonly open: Uid | null;
   readonly unsaved: boolean;
-  /** The working regions play the whole track once, start to end: saving them changes nothing. */
+  /** The working regions play the whole track once, start to end: Save and Save as are off, there is nothing to keep. */
   readonly noChanges: boolean;
   /** Beats per bar of the current grid, to flag versions cut on another. */
   readonly perBar: number;
@@ -68,14 +68,11 @@ export function VersionsBar({ versions, open, unsaved, noChanges, perBar, busy, 
             value={naming.name}
             maxLength={MAX_NAME}
             aria-invalid={taken || undefined}
-            aria-describedby={taken ? "editor-name-taken" : naming.mode === "save-as" && noChanges ? "editor-name-same" : undefined}
+            aria-describedby={taken ? "editor-name-taken" : undefined}
             onChange={(event) => setNaming({ ...naming, name: event.target.value })}
           />
         </label>
         {taken ? <span id="editor-name-taken" className="editor-versions-note">A version has that name</span> : null}
-        {!taken && naming.mode === "save-as" && noChanges ? (
-          <span id="editor-name-same" className="studio-badge editor-badge-warn" title="The regions play the whole track once, start to end">This version has no changes</span>
-        ) : null}
         <button type="submit" className="studio-button studio-button-primary" disabled={!name || taken || busy}>{naming.mode === "save-as" ? "Save" : "Rename"}</button>
         <button type="button" className="studio-button studio-button-ghost" onClick={() => setNaming(null)}>Cancel</button>
       </form>
@@ -101,9 +98,28 @@ export function VersionsBar({ versions, open, unsaved, noChanges, perBar, busy, 
       {current && current.beats_per_bar !== perBar ? (
         <span className="studio-badge editor-badge-warn" title={`Cut on a grid of ${current.beats_per_bar} beats per bar; the grid now has ${perBar}.`}>Grid changed since this edit</span>
       ) : null}
-      {unsaved ? <span className="studio-badge editor-badge-unsaved">Unsaved</span> : null}
-      <button type="button" className="studio-button" disabled={!current || !unsaved || busy} onClick={onSave} aria-keyshortcuts="Control+S" title="Save the open version (Ctrl+S)">Save</button>
-      <button type="button" className="studio-button" disabled={busy} onClick={() => setNaming({ mode: "save-as", name: suggested() })}>Save as…</button>
+      {unsaved && !noChanges ? <span className="studio-badge editor-badge-unsaved">Unsaved</span> : null}
+      {noChanges && unsaved ? <span id="editor-no-changes" className="studio-badge editor-badge-muted" title="The regions play the whole track once, start to end: nothing to save">Same as the original</span> : null}
+      <button
+        type="button"
+        className="studio-button"
+        disabled={!current || !unsaved || noChanges || busy}
+        onClick={onSave}
+        aria-keyshortcuts="Control+S"
+        title={noChanges ? "Nothing changed from the original: the regions play the whole track once" : "Save the open version (Ctrl+S)"}
+      >
+        Save
+      </button>
+      <button
+        type="button"
+        className="studio-button"
+        disabled={noChanges || busy}
+        onClick={() => setNaming({ mode: "save-as", name: suggested() })}
+        aria-describedby={noChanges && unsaved ? "editor-no-changes" : undefined}
+        title={noChanges ? "Nothing changed from the original: edit the track first" : "Save the regions as a new version"}
+      >
+        Save as…
+      </button>
       <button type="button" className="studio-button studio-button-ghost" disabled={!current || busy} onClick={() => current && setNaming({ mode: "rename", name: current.name })}>Rename</button>
       <HoldButton required className="studio-button studio-button-ghost studio-button-danger" disabled={!current || busy} onConfirm={onDelete} aria-label={current ? `Delete version ${current.name}` : "Delete version"} title="Hold to delete the open version">
         Delete

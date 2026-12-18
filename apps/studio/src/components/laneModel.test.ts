@@ -130,9 +130,9 @@ describe("laneGrid", () => {
   const full = (weight = 1) => ({ strip: false, weight });
   const strip = { strip: true, weight: 0 };
 
-  it("stacks each lane's detail over its overview, and collapses empty lanes to 28 px strips without one", () => {
+  it("stacks each lane's detail over its overview, and collapses empty lanes to 32 px strips without one", () => {
     const grid = laneGrid("stacked", [full(2), strip, full(1)]);
-    expect(grid.template).toBe("minmax(0, 2fr) var(--wave-overview) 28px minmax(0, 1fr) var(--wave-overview)");
+    expect(grid.template).toBe("minmax(0, 2fr) var(--wave-overview) 32px minmax(0, 1fr) var(--wave-overview)");
     expect(grid.rows).toEqual([
       { rail: "1 / span 2", detail: "1", overview: "2", tag: null, strip: false },
       { rail: "3", detail: "3", overview: null, tag: null, strip: true },
@@ -142,11 +142,11 @@ describe("laneGrid", () => {
 
   it("puts parallel details together and only loaded lanes' overviews below", () => {
     const grid = laneGrid("parallel", [full(), strip, full()]);
-    expect(grid.template).toBe("minmax(0, 1fr) 28px minmax(0, 1fr) var(--wave-overview) var(--wave-overview)");
+    expect(grid.template).toBe("minmax(0, 1fr) 32px minmax(0, 1fr) var(--wave-overview) var(--wave-overview)");
     expect(grid.rows.map((row) => [row.detail, row.overview, row.tag])).toEqual([["1", "4", "4"], ["2", null, null], ["3", "5", "5"]]);
   });
 
-  it("lets strips share the height when no deck has a song", () => {
-    expect(laneGrid("stacked", [strip, strip]).template).toBe("minmax(28px, 1fr) minmax(28px, 1fr)");
+  it("keeps strips at 32 px when no deck has a song, so empty lanes stay one drop row each", () => {
+    expect(laneGrid("stacked", [strip, strip]).template).toBe("32px 32px");
   });
 });

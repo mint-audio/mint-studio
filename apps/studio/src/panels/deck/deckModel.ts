@@ -1,6 +1,6 @@
 import { TRACK_COLOURS, TRACK_COLOUR_NAMES, trackColourVar, type TrackColour } from "@mint-studio/ui";
 import type { AnalysisKey, AnalysisResult, Section } from "../../bridge/analysis";
-import { beatTime, type BeatGrid } from "../../bridge/engine";
+import { beatTime, type BeatGrid, type EngineErrorCode } from "../../bridge/engine";
 import { camelot, ratioSemitones, shiftKey } from "../../components/format";
 import type { DeckSlot } from "../../state/studio";
 
@@ -33,8 +33,38 @@ export const END_WARN_SECONDS = 30;
 export const END_ALARM_SECONDS = 15;
 export type EndLevel = 0 | 30 | 15;
 
-/** "1/8", "1/2", "4". */
-export const beatsLabel = (beats: number): string => (beats >= 1 ? String(beats) : `1/${Math.round(1 / beats)}`);
+/** "1/8", "1/2", "4", "3.24": fractions of a beat as 1/n, other lengths to at most two decimals. */
+export const beatsLabel = (beats: number): string => {
+  if (beats >= 1) return String(Math.round(beats * 100) / 100);
+  const parts = Math.round(1 / beats);
+  return Math.abs(parts * beats - 1) < 0.01 ? `1/${parts}` : String(Math.round(beats * 100) / 100);
+};
+
+/**
+ * A loop's length in beats as the DJ asked for it: the measured span snapped to the nearest loop size when it is within 5 % of one (a
+ * span measured on an edited grid is rarely exact), else the span itself.
+ */
+export function loopBeats(startBeat: number, endBeat: number): number {
+  const span = endBeat - startBeat;
+  if (span <= 0) return span;
+  const nearest = LOOP_SIZES.reduce((best, size) => (Math.abs(Math.log2(size / span)) < Math.abs(Math.log2(best / span)) ? size : best));
+  return Math.abs(nearest - span) <= nearest * 0.05 ? nearest : span;
+}
+
+/** A deck refusal in a few plain words for the status pill; the engine's sentence goes beside it and its code only in the tooltip. */
+export function refusalLabel(code: EngineErrorCode): string {
+  switch (code) {
+    case "deck_empty": return "Not loaded";
+    case "deck_not_ready": return "Loading";
+    case "stems_not_ready": return "No stems";
+    case "invalid_value": return "Refused";
+    case "unsupported_command": return "Not supported";
+    case "format_unsupported": case "io_error": return "Unreadable";
+    case "queue_full": case "scheduler_full": return "Busy";
+    case "pad_empty": case "pad_busy": case "pad_memory": return "Pad";
+    default: return "Engine";
+  }
+}
 
 const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"] as const;
 

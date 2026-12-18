@@ -23,7 +23,7 @@
 @container (min-width: 68rem) { .rack-decks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .rack-deck {
-  display: flex; flex-direction: column; gap: var(--studio-space-2); min-width: 0;
+  container-type: inline-size; display: flex; flex-direction: column; gap: var(--studio-space-2); min-width: 0;
   padding: var(--studio-space-2) var(--studio-space-3) var(--studio-space-1);
   background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-surface);
 }
@@ -80,7 +80,7 @@
 .rack-row[aria-disabled="true"] { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--stem) 35%, transparent); }
 .rack-row-skeleton { grid-template-columns: 6.5rem 1fr; }
 .rack-cols { grid-template-columns: 6.5rem minmax(5rem, 1fr) calc(6.5rem + var(--studio-space-2)) auto; min-height: 0; margin-bottom: calc(var(--studio-space-1) * -1); background: none; box-shadow: none; font-size: var(--studio-text-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
-.rack-cols-fx { width: calc(8rem + 9px + var(--studio-space-2)); padding-left: var(--studio-space-2); }
+.rack-cols-fx { justify-self: end; }
 
 .rack-row-name { display: grid; min-width: 0; line-height: 1.15; }
 .rack-row-label { font-weight: 600; color: var(--studio-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -90,9 +90,13 @@
 .rack-row[data-heard="solo"] .rack-row-level { color: var(--studio-accent); font-weight: 600; }
 
 .rack-row-level-col { display: grid; align-content: center; gap: 3px; min-width: 0; }
-.rack-fader.studio-slider-horizontal { margin: 0; }
-/* The track stays thin; its hit area reaches the desktop target height. */
-.rack-fader::before { content: ""; position: absolute; inset: -0.625rem 0; }
+/* The level is a fader like the mixer's channel faders: a cap on a slot, with the 0 dB mark it rests on by default. */
+.rack-fader-slot { position: relative; display: block; min-width: 0; }
+.rack-fader.studio-slider-horizontal { margin: 0.75rem 0 0.5rem; }
+.rack-fader .studio-slider-cap { height: 1.5rem; width: 0.875rem; }
+/* The slot stays thin; its hit area reaches the desktop target height. */
+.rack-fader::before { content: ""; position: absolute; inset: -0.75rem 0 -0.5rem; }
+.rack-unity { position: absolute; top: 0.25rem; height: 1.375rem; width: 0; border-left: 1px solid var(--studio-muted); pointer-events: none; }
 
 .rack-meter { position: relative; display: block; height: 4px; overflow: hidden; background: color-mix(in srgb, var(--studio-line) 60%, transparent); border-radius: var(--studio-radius-pill); }
 .rack-meter-fill { position: absolute; inset: 0; background: var(--stem); transform: scaleX(0); transform-origin: left center; }
@@ -104,23 +108,28 @@
 
 .rack-routes { display: inline-flex; gap: 3px; padding-left: var(--studio-space-2); border-left: 1px solid var(--panel-edge); }
 .rack-route {
-  display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0;
-  font: 700 var(--studio-text-sm)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted);
-  background: transparent; border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.6); cursor: pointer;
+  display: inline-flex; align-items: center; gap: var(--studio-space-1); min-width: 2rem; max-width: 6rem; height: 2rem; padding: 0 var(--studio-space-2);
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted);
+  background: var(--studio-surface); border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.6); cursor: pointer;
   transition: background var(--studio-motion-fast) var(--studio-ease), color var(--studio-motion-fast) var(--studio-ease);
 }
+.rack-route-slot { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--studio-muted); }
+.rack-route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rack-route:hover { color: var(--studio-text); background: var(--studio-hover); }
 .rack-route[aria-pressed="true"] { color: var(--studio-text); background: color-mix(in srgb, var(--stem) 30%, var(--studio-surface)); border: 2px solid var(--stem); }
 .rack-route[aria-pressed="true"]:not([data-on]) { border-style: dashed; }
-.rack-route[data-empty] { border-style: dashed; border-color: color-mix(in srgb, var(--studio-line) 70%, transparent); color: color-mix(in srgb, var(--studio-muted) 60%, transparent); font-weight: 400; }
+.rack-route[aria-pressed="true"] .rack-route-slot { color: var(--studio-text); }
+.rack-route[data-empty] { border-style: dashed; background: transparent; color: var(--studio-muted); }
+.rack-route[data-empty]:hover { color: var(--studio-text); border-color: var(--studio-muted); }
+.rack-route-name svg { display: block; }
 .rack-route[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
 .rack-route[aria-disabled="true"]:hover { background: transparent; }
 .rack-row[aria-disabled="true"] .rack-route:not([data-empty]) { opacity: 0.45; }
 
 .rack-refusal { min-height: 1rem; margin: calc(var(--studio-space-1) * -1) 0 0; font-size: var(--studio-text-xs); line-height: 1rem; color: var(--studio-danger); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Narrow rack: routing moves under the level. */
-@container (max-width: 34rem) {
+/* Narrow deck card: routing moves under the level, so named slots never squeeze the fader. */
+@container (max-width: 40rem) {
   .rack-row { grid-template-columns: 5.5rem minmax(4rem, 1fr) auto auto; grid-template-areas: "name level kill solo" "name routes routes routes"; padding-block: var(--studio-space-1); }
   .rack-row-name { grid-area: name; }
   .rack-row-level-col { grid-area: level; }

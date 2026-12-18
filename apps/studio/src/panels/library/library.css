@@ -35,7 +35,7 @@
 .lib-tree { flex: 1; min-height: 0; overflow: auto; padding: var(--studio-space-1) var(--studio-space-1) var(--studio-space-3); scrollbar-width: thin; scrollbar-color: var(--studio-line) transparent; }
 .lib-tree:focus-visible { outline-offset: -2px; }
 .lib-tree-heading { padding: var(--studio-space-3) var(--studio-space-2) var(--studio-space-1); }
-.lib-tree-section { display: grid; }
+.lib-tree-section { display: grid; grid-template-columns: minmax(0, 1fr); }
 .lib-tree-item {
   display: flex; align-items: center; gap: var(--studio-space-2); min-height: 2rem; padding: 0 var(--studio-space-2);
   font-size: var(--studio-text-sm); color: var(--studio-muted); border-radius: calc(var(--studio-radius-control) * 0.6); cursor: pointer;
@@ -54,7 +54,7 @@
 .lib-tree-item[data-status="ready"] .lib-tree-dot { background: var(--studio-accent); border-color: var(--studio-accent); }
 .lib-tree-item[data-status="failed"] .lib-tree-dot, .lib-tree-item[data-status="degraded"] .lib-tree-dot { background: var(--studio-danger); border-color: var(--studio-danger); border-radius: 1px; }
 .lib-crate-icon[data-kind="smart"] { color: var(--studio-accent); }
-.lib-rename { flex: 1; min-width: 0; height: 1.6rem; padding: 0 var(--studio-space-1); font: inherit; color: var(--studio-text); background: var(--studio-bg); border: 1px solid var(--studio-accent); border-radius: 0.3rem; }
+.lib-rename { flex: 1; min-width: 0; width: 0; height: 1.6rem; padding: 0 var(--studio-space-1); font: inherit; color: var(--studio-text); background: var(--studio-bg); border: 1px solid var(--studio-accent); border-radius: 0.3rem; }
 .lib-tree-skeleton { display: grid; gap: var(--studio-space-2); padding: var(--studio-space-2); }
 .lib-tree-failed { display: grid; gap: var(--studio-space-2); padding: var(--studio-space-2); font-size: var(--studio-text-sm); color: var(--studio-danger); }
 
@@ -79,7 +79,16 @@
 .lib-filterline { min-width: 0; padding: 0 var(--studio-space-3) var(--studio-space-2); }
 /* The strip scrolls in its own column and fades at its end; Clear has a column of its own, so it never covers a chip. */
 .lib-tagbar-wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--studio-space-2); min-width: 0; }
-.lib-tagbar { display: flex; min-width: 0; align-items: center; gap: var(--studio-space-1) var(--studio-space-3); overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; padding: 3px 2rem 3px 3px; scroll-padding-inline: 3px 2rem; mask-image: linear-gradient(to right, var(--studio-text) calc(100% - 2rem), transparent); }
+.lib-tagbar { display: flex; min-width: 0; align-items: center; gap: var(--studio-space-1) var(--studio-space-3); overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; padding: 3px 2rem 3px 3px; scroll-padding-inline: 3px 2rem; }
+/* Chips past the end: the strip fades there and a "more" chip beside Clear scrolls it on. */
+.lib-tagbar-wrap[data-more] .lib-tagbar { mask-image: linear-gradient(to right, var(--studio-text) calc(100% - 2rem), transparent); }
+.lib-tagbar-end { display: flex; align-items: center; gap: var(--studio-space-1); }
+.lib-chip-more { min-width: 1.6rem; justify-content: center; padding: 0; font-size: var(--studio-text-md); }
+/* Booth's Filters popover: the chips wrap onto lines, Clear under them. */
+.lib-tagbar-wrap[data-wrap] { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.lib-tagbar-wrap[data-wrap] .lib-tagbar { flex-wrap: wrap; overflow: visible; padding: 3px; }
+.lib-tagbar-wrap[data-wrap] .lib-tagbar-group { flex-wrap: wrap; }
+.lib-filters-popover { width: min(34rem, 90vw); }
 .lib-tagbar .lib-chip:focus-visible { outline-offset: 1px; }
 .lib-tagbar-group { display: flex; align-items: center; gap: var(--studio-space-1); flex: none; }
 .lib-tagbar-group + .lib-tagbar-group { padding-left: var(--studio-space-3); border-left: 1px solid var(--lib-hair); }
@@ -166,8 +175,15 @@
 .lib-td[data-col="title"][data-pinned], .lib-th[data-col="title"][data-pinned] { box-shadow: 1px 0 0 var(--lib-hair); }
 .lib-td[data-col="load"], .lib-th[data-col="load"] { position: sticky; right: 0; z-index: 1; background: var(--lib-row-bg, var(--studio-surface)); }
 .lib-row[data-missing] .lib-td:not([data-col="status"]):not([data-col="title"]):not([data-col="load"]) > * { opacity: 0.55; }
+/* A held Enter or Shift+arrow: the ring fills around the row, above its pinned cells, and around the target deck's load button. */
 .lib-row[data-holding] { position: absolute; }
+.lib-row > .studio-hold-ring { z-index: 2; }
 .lib-row[data-holding] > .studio-hold-ring rect { opacity: 1; animation: studio-hold-fill var(--studio-hold-ms, 800ms) linear forwards; }
+.lib-head-row { height: var(--lib-head, var(--lib-row)); }
+.lib-table[data-clipped] .lib-td[data-col="load"]::before, .lib-table[data-clipped] .lib-th[data-col="load"]::before {
+  content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 1.5rem; pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--lib-row-bg, var(--studio-surface)));
+}
 .lib-row-pending .lib-td { padding: 0 var(--studio-space-3); }
 .lib-th { position: relative; display: flex; align-items: center; height: 100%; min-width: 0; }
 .lib-th-label {
@@ -258,10 +274,13 @@
 .lib-colour { color: var(--studio-muted); font-size: var(--studio-text-xs); }
 .lib-colour-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-tags { display: flex; gap: 3px; min-width: 0; overflow: hidden; }
-.lib-tag { flex: none; padding: 0 var(--studio-space-1); font: 600 0.6875rem/1.45 var(--studio-font); color: var(--studio-text); background: var(--studio-elevated); border-radius: 0.3rem; }
+.lib-tag { flex: 0 1 auto; min-width: 1.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--studio-space-1); font: 600 0.6875rem/1.45 var(--studio-font); color: var(--studio-text); background: var(--studio-elevated); border-radius: 0.3rem; }
+.lib-tag-more { flex: none; font: 600 0.6875rem/1.45 var(--studio-font); color: var(--studio-muted); font-variant-numeric: tabular-nums; }
 .lib-comment { font-style: italic; }
 .lib-comment-input { width: 100%; height: calc(100% - 6px); padding: 0 var(--studio-space-1); font: inherit; color: var(--studio-text); background: var(--studio-bg); border: 1px solid var(--studio-accent); border-radius: 0.3rem; }
 .lib-load { display: flex; gap: 4px; justify-content: flex-end; width: 100%; }
+.lib-load-slot { position: relative; display: inline-grid; }
+.lib-load-slot[data-holding] .lib-load-button { opacity: 1; color: var(--studio-text); border-color: var(--studio-accent); }
 .lib-load-button {
   display: grid; place-items: center; width: 1.625rem; height: 1.375rem; padding: 0; font: 800 var(--studio-text-xs)/1 var(--studio-font-heading);
   color: var(--studio-muted); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: 0.3rem; cursor: pointer;
@@ -300,12 +319,16 @@
 .lib-clips[data-variant="booth"] .lib-clip-send { min-height: var(--studio-target-booth); min-width: var(--studio-target-booth); }
 
 /* Rule editor */
-.lib-rules { flex: none; display: grid; gap: var(--studio-space-2); margin: 0 var(--studio-space-3) var(--studio-space-2); padding: 0 var(--studio-space-3); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-surface); max-height: 45%; overflow: auto; }
+/* The editor's bar stays put and its rules scroll in their own region; the tracks below keep at least five rows. */
+.lib-rules { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 55%; margin: 0 var(--studio-space-3) var(--studio-space-2); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-surface); overflow: hidden; }
+.lib-rules ~ .lib-content { min-height: calc(6 * 32px); }
+.lib-rules-body { flex: 1 1 auto; min-height: 3.25rem; overflow: auto; padding: var(--studio-space-2) var(--studio-space-3) var(--studio-space-3); scrollbar-width: thin; scrollbar-color: var(--studio-line) transparent; }
+.lib-rules-limit { display: inline-flex; align-items: center; gap: var(--studio-space-2); }
 .lib-rule-summary { flex: none; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; margin: 0 var(--studio-space-3) var(--studio-space-2); padding: 0 var(--studio-space-1) 0 var(--studio-space-3); min-height: 2rem; font-size: var(--studio-text-sm); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-control); }
 .lib-rule-summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--studio-text); font-variant-numeric: tabular-nums; }
 .lib-rule-summary-count { flex: none; color: var(--studio-accent); font-variant-numeric: tabular-nums; }
 .lib-rule-summary-edit { flex: none; min-height: 1.6rem; font-size: var(--studio-text-xs); }
-.lib-rules-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: var(--studio-space-3); padding: var(--studio-space-3) 0 var(--studio-space-1); background: var(--studio-bg); }
+.lib-rules-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-2) var(--studio-space-3); padding: var(--studio-space-2) var(--studio-space-3); border-bottom: 1px solid var(--lib-hair); }
 .lib-rules-head h3 { margin: 0; font-size: var(--studio-text-md); }
 .lib-rules-count { margin: 0; font-size: var(--studio-text-sm); color: var(--studio-accent); font-variant-numeric: tabular-nums; }
 .lib-rules-problem { color: var(--studio-danger); }
@@ -313,7 +336,7 @@
 .lib-rule-group[data-depth="2"], .lib-rule-group[data-depth="4"] { background: var(--studio-surface); }
 .lib-rule-legend { display: flex; gap: var(--studio-space-2); padding: 0 var(--studio-space-1); }
 .lib-rule { display: grid; grid-template-columns: minmax(6rem, 8rem) minmax(6rem, 8rem) minmax(0, 1fr) 1.75rem; align-items: center; gap: var(--studio-space-2); }
-.lib-rule .studio-input, .lib-rule-legend .studio-input, .lib-rules-foot .studio-input { min-height: 1.75rem; padding: 0 var(--studio-space-2); font-size: var(--studio-text-sm); }
+.lib-rule .studio-input, .lib-rule-legend .studio-input, .lib-rules-head .studio-input { min-height: 1.75rem; padding: 0 var(--studio-space-2); font-size: var(--studio-text-sm); }
 .lib-rule > select.studio-input { min-width: 0; width: 100%; }
 .lib-rule > .studio-button { min-width: 1.75rem; padding: 0; }
 .lib-rules .studio-button { min-height: 1.75rem; font-size: var(--studio-text-xs); }
@@ -325,12 +348,11 @@
 .lib-rule-value .lib-check { font-size: var(--studio-text-xs); white-space: nowrap; }
 .lib-rule-chips { display: flex; flex-wrap: wrap; gap: var(--studio-space-1); }
 .lib-rule-add { display: flex; gap: var(--studio-space-2); }
-.lib-rules-foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-2); padding: var(--studio-space-2) 0 var(--studio-space-3); background: var(--studio-bg); border-top: 1px solid var(--lib-hair); }
 .lib-check { display: inline-flex; align-items: center; gap: var(--studio-space-2); font-size: var(--studio-text-sm); color: var(--studio-text); cursor: pointer; }
 .lib-check input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--studio-accent); }
 
 /* Suggestions rail */
-.lib-rail { grid-area: rail; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--panel-edge); background: color-mix(in srgb, var(--studio-bg) 40%, var(--studio-surface)); }
+.lib-rail { grid-area: rail; position: relative; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--panel-edge); background: color-mix(in srgb, var(--studio-bg) 40%, var(--studio-surface)); }
 .lib-rail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-2); padding: var(--studio-space-2) var(--studio-space-2) 0 var(--studio-space-3); min-height: 2.25rem; }
 .lib-rail-title { flex: none; margin: 0; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); }
 .lib-rail-from { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; height: 1.5rem; margin: 0; padding: 0 var(--studio-space-3); font-size: var(--studio-text-sm); font-weight: 600; color: var(--studio-text); }
@@ -407,7 +429,17 @@
 .lib-picker-popover .lib-tree { max-height: min(72vh, 38rem); }
 
 /* Booth: slim, large targets (DESIGN.md, Booth rules), the non-critical layer under the dimmer. */
-.lib-root[data-variant="booth"] .lib-toolbar { gap: var(--studio-space-2); padding: var(--studio-space-2); }
+.lib-root[data-variant="booth"] .lib-toolbar { gap: var(--studio-space-2); padding: var(--studio-space-1) var(--studio-space-2); }
+.lib-root[data-variant="booth"] .lib-toolbar .lib-tagbar-group { flex: none; display: flex; gap: var(--studio-space-1); }
+.lib-filters-button { min-height: var(--studio-target-booth); gap: var(--studio-space-1); font-size: var(--studio-text-sm); }
+.lib-filters-button[data-chosen] { color: var(--studio-accent); border-color: var(--studio-accent); }
+.lib-filters-count { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 4px; font: 700 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-ink); background: var(--studio-accent); border-radius: var(--studio-radius-pill); font-variant-numeric: tabular-nums; }
+/* A narrow Booth library keeps search and the toggles; the count is still spoken. */
+@container lib-main (max-width: 44rem) {
+  .lib-root[data-variant="booth"] .lib-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; min-width: 0; }
+  .lib-root[data-variant="booth"] .lib-picker { flex-basis: 9rem; min-width: 6rem; }
+  .lib-root[data-variant="booth"] .lib-search { min-width: 7rem; }
+}
 .lib-root[data-variant="booth"] .lib-search { height: var(--studio-target-booth); flex-basis: 18rem; }
 .lib-root[data-variant="booth"] .lib-search .search-input { font-size: var(--studio-text-md); }
 .lib-picker { flex: 0 1 16rem; min-width: 9rem; min-height: var(--studio-target-booth); justify-content: flex-start; }
@@ -424,7 +456,24 @@
 .lib-root[data-variant="booth"] .lib-th-label { font-size: var(--studio-text-xs); }
 .lib-root[data-variant="booth"] .lib-tbody > .lib-row, .lib-root[data-variant="booth"] .lib-tagbar, .lib-root[data-variant="booth"] .lib-rail-options,
 .lib-root[data-variant="booth"] .lib-suggestion-facts, .lib-root[data-variant="booth"] .lib-suggestion-reason { opacity: var(--studio-dim, 1); }
-.lib-rail[data-variant="booth"] .lib-suggestion { grid-template-areas: "rank names actions" ". facts facts" ". reason reason"; }
+/* Booth's rail keeps three or more suggestions in view: one head line (outgoing track and Options), and two-line cards (title over key,
+   tempo and energy beside a 44 px Load); the artist, transition and reason stay in the names and tooltips. The pill floats over the list. */
+.lib-rail[data-variant="booth"] .lib-rail-head { min-height: calc(var(--studio-target-booth) + var(--studio-space-2) * 2); padding: var(--studio-space-2) var(--studio-space-2) var(--studio-space-2) 0; gap: var(--studio-space-1); }
+.lib-rail[data-variant="booth"] .lib-rail-from { flex: 1; padding-right: 0; }
+.lib-rail-options-button { flex: none; min-height: var(--studio-target-booth); padding: 0 var(--studio-space-3); font-size: var(--studio-text-sm); }
+.lib-rail-options-popover { width: 18rem; }
+.lib-rail-options-popover .lib-rail-options { padding: 0; gap: var(--studio-space-2); }
+.lib-rail[data-variant="booth"] .lib-rail-pill-line { position: absolute; z-index: 2; left: 0; right: 0; top: calc(var(--studio-target-booth) + var(--studio-space-2) * 2); height: auto; pointer-events: none; }
+.lib-rail[data-variant="booth"] .lib-pill { min-height: 2rem; pointer-events: auto; box-shadow: var(--studio-elevation-1); }
+.lib-rail[data-variant="booth"] .lib-rail-body { padding-top: 0; }
+.lib-rail[data-variant="booth"] .lib-suggestion { grid-template-areas: "rank names actions" "rank facts actions"; align-items: center; row-gap: 1px; padding: var(--studio-space-1) var(--studio-space-1) var(--studio-space-1) var(--studio-space-2); }
+.lib-rail[data-variant="booth"] .lib-suggestion-rank { align-self: center; padding-top: 0; }
+.lib-rail[data-variant="booth"] .lib-suggestion-facts { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-rail[data-variant="booth"] .lib-suggestion-facts > span + span { margin-left: var(--studio-space-2); }
+.lib-rail[data-variant="booth"] .lib-suggestion-names .lib-subtitle, .lib-rail[data-variant="booth"] .lib-suggestion-reason,
+.lib-rail[data-variant="booth"] .lib-suggestion-kind, .lib-rail[data-variant="booth"] .lib-score {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .lib-rail[data-variant="booth"] .lib-suggestion-actions .studio-button { min-height: var(--studio-target-booth); min-width: var(--studio-target-booth); font-size: var(--studio-text-sm); padding: 0 var(--studio-space-3); }
 .lib-rail[data-variant="booth"] .lib-suggestion-names .lib-title { font-size: var(--studio-text-md); }
 /* The rail is 260 wide: its switches keep Booth's 44 px targets but use the small type, so "Whole library" fits in any font stack. */
@@ -438,8 +487,15 @@
 :root[data-reduced-motion="true"] .lib-tree-twisty, :root[data-reduced-motion="true"] .lib-load-button { transition: none; }
 :root[data-reduced-motion="true"] .lib-row[data-holding] > .studio-hold-ring rect { animation-timing-function: steps(4, end); }
 
+/* Forced colours drop backgrounds and shadows: selection is drawn in Highlight on every cell (the pinned ones cover the row), stars
+   differ by glyph (★ against ☆), and a source's status by the dot's shape (filled ready, hollow off, square failed) besides its words. */
 @media (forced-colors: active) {
   .lib-chip, .lib-load-button, .lib-badge, .lib-swatch { border: 1px solid CanvasText; }
-  .lib-tbody > .lib-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .lib-tbody > .lib-row[aria-selected="true"] > .lib-td { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .lib-tbody > .lib-row[aria-selected="true"] > .lib-td * { color: HighlightText; border-color: HighlightText; }
+  .lib-table[data-clipped] .lib-td[data-col="load"]::before, .lib-table[data-clipped] .lib-th[data-col="load"]::before { display: none; }
   .lib-tree-item[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .lib-tree-dot { forced-color-adjust: none; border-color: CanvasText; background: Canvas; }
+  .lib-tree-item[data-status="ready"] .lib-tree-dot { background: CanvasText; border-color: CanvasText; }
+  .lib-tree-item[data-status="failed"] .lib-tree-dot, .lib-tree-item[data-status="degraded"] .lib-tree-dot { background: CanvasText; border-color: CanvasText; }
 }

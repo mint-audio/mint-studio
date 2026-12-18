@@ -502,3 +502,19 @@ fn a_dangling_link_inside_a_grant_is_refused() {
     }
     assert!(run(&exec, &mcp, "export.track", json!({"track": T1, "path": granted.join("new.wav").to_str().unwrap()})).ok);
 }
+
+#[test]
+fn track_edit_put_assigns_the_uid_position_and_timestamps_it_is_not_given() {
+    let (_, exec) = headless(Fake::new(), Refusal::NoApp);
+    let edit = json!({"track": T1, "name": "Loop intro", "beats_per_bar": 4, "regions": [{"source_beat": 0, "beats": 16}]});
+    let r = exec.run(Request { dry_run: true, ..Request::new("track.edit.put", json!({"edit": edit})) }, &Client::cli(false));
+    assert_contract(&r);
+    let completed = &r.result.as_ref().unwrap()["params"]["edit"];
+    assert_eq!(completed["uid"].as_str().map(str::len), Some(26), "{completed}");
+    assert_eq!(completed["position"], json!(0));
+    assert!(completed["created_at"].is_string() && completed["updated_at"].is_string(), "{completed}");
+
+    let given = json!({"uid": T2, "track": T1, "name": "Loop intro", "position": 3, "beats_per_bar": 4, "regions": [{"source_beat": 0, "beats": 16}], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"});
+    let r = exec.run(Request { dry_run: true, ..Request::new("track.edit.put", json!({"edit": given})) }, &Client::cli(false));
+    assert_eq!(r.result.as_ref().unwrap()["params"]["edit"], given);
+}

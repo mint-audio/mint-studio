@@ -10,6 +10,17 @@ use serde_json::{json, Value};
 
 use crate::events::{Bus, ChannelEvent};
 
+/// The `counts` of a finished library job's result: the `library.job` event's own (scans), else the ones in its report
+/// file, `counts` of a rekordbox report or `totals` of an export report; null when neither has any.
+pub fn library_job_counts(event_counts: Value, report: Option<&str>) -> Value {
+    if !event_counts.is_null() {
+        return event_counts;
+    }
+    let Some(text) = report.and_then(|path| std::fs::read_to_string(path).ok()) else { return Value::Null };
+    let Ok(report) = serde_json::from_str::<Value>(&text) else { return Value::Null };
+    ["counts", "totals"].iter().find_map(|field| report.get(*field).filter(|v| v.is_object()).cloned()).unwrap_or(Value::Null)
+}
+
 /// Finished jobs stay listed this long.
 const KEEP_FINISHED: Duration = Duration::from_secs(600);
 

@@ -92,19 +92,32 @@ describe("Effects panel", () => {
     expect(within(routing).getByRole("button", { name: "Vocals through Deck A slot 2" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("offers echo out only for release units, enabled while the slot is on and the deck has a song", async () => {
+  it("offers echo out on empty slots and echo-out units, saying why it is off, and never on other units in Studio", async () => {
     const services = await setup();
-    await choose("Deck A slot 1", "Flanger");
-    expect(screen.queryByRole("button", { name: /^Echo out, Deck A slot 1/ })).not.toBeInTheDocument();
-    await choose("Deck A slot 1", "Echo");
     const release = screen.getByRole("button", { name: /^Echo out, Deck A slot 1/ });
     expect(release).toHaveAttribute("aria-disabled", "true");
+    expect(release).toHaveAttribute("data-hint-disabled", "Load a song on the deck first");
+    await choose("Deck A slot 1", "Flanger");
+    expect(screen.queryByRole("button", { name: /^Echo out, Deck A slot 1/ })).not.toBeInTheDocument();
+    await choose("Deck A slot 1", "Delay");
     await loadDeckA(services);
-    await userEvent.click(screen.getByRole("button", { name: "Deck A slot 1 on" }));
-    await waitFor(() => expect(release).not.toHaveAttribute("aria-disabled"));
     const send = vi.spyOn(services.mock.engine, "send");
+    await userEvent.click(screen.getByRole("button", { name: /^Echo out, Deck A slot 1/ }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ cmd: "deck.fx.release", deck: 1, slot: 1 }));
+    expect(send.mock.calls.map(([command]) => command.cmd)).toEqual(["deck.fx.on", "deck.fx.release"]);
+  });
+
+  it("echo out on an empty slot loads the first echo-out unit, makes it audible and on, then releases, in one press", async () => {
+    const services = await setup();
+    await loadDeckA(services);
+    const send = vi.spyOn(services.mock.engine, "send");
+    const release = screen.getByRole("button", { name: /^Echo out, Deck A slot 2/ });
+    expect(release).not.toHaveAttribute("aria-disabled");
     await userEvent.click(release);
-    expect(send).toHaveBeenCalledWith({ cmd: "deck.fx.release", deck: 1, slot: 1 });
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ cmd: "deck.fx.release", deck: 1, slot: 2 }));
+    expect(send.mock.calls.map(([command]) => command.cmd)).toEqual(["deck.fx.unit", "deck.fx.mix", "deck.fx.on", "deck.fx.release"]);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: "deck.fx.unit", deck: 1, slot: 2, unit: "echo" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Deck A slot 2 on" })).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("shows a refused command on the slot's line and a unit the catalog lacks as unavailable", async () => {
@@ -162,28 +175,41 @@ describe("Effects panel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Deck A slot 3 effect: Echo" })).toBeInTheDocument());
   });
 
-  it("Booth shows the focused deck's slots and the master slots, with the shown slot's parameters", async () => {
+  it("Booth shows the focused deck's slot choosers and the shown slot as the same card as Studio's, larger", async () => {
     const services = await setup({ booth: true });
     const chips = await screen.findByRole("radiogroup", { name: "Effects of deck" });
     expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
-    for (const name of ["Deck A slot 1", "Deck A slot 4", "Master slot 1", "Master slot 2"]) expect(screen.getByRole("group", { name })).toBeInTheDocument();
+    const slots = screen.getByRole("group", { name: "Slots of deck A and the master" });
+    for (const name of ["Deck A slot 1", "Deck A slot 4", "Master slot 1", "Master slot 2"]) {
+      expect(within(slots).getByRole("button", { name: new RegExp(`^Show ${name}: Empty$`) })).toBeInTheDocument();
+    }
+    const first = screen.getByRole("article", { name: "Deck A slot 1" });
+    expect(within(first).getByText("Choose an effect, or press Echo out to load one.")).toBeInTheDocument();
+    expect(within(first).getByRole("button", { name: "Deck A slot 1 on" })).toHaveAttribute("data-hint-disabled", "Choose an effect first");
+    expect(within(first).getByRole("button", { name: /^Echo out, Deck A slot 1/ })).toHaveAttribute("data-hint-disabled", "Load a song on the deck first");
+
+    await userEvent.click(within(slots).getByRole("button", { name: /^Show Deck A slot 2/ }));
     await choose("Deck A slot 2", "Delay");
-    await userEvent.click(screen.getByRole("button", { name: "Show parameters of Deck A slot 2" }));
-    const detail = screen.getByRole("region", { name: "Deck A slot 2 parameters" });
-    const time = within(detail).getByRole("group", { name: "Time, Deck A slot 2" });
+    const card = screen.getByRole("article", { name: "Deck A slot 2" });
+    const time = within(card).getByRole("group", { name: "Time, Deck A slot 2" });
     expect(within(time).getByRole("status")).toHaveTextContent("1/2 beat · 250 ms");
     await userEvent.click(within(time).getByRole("button", { name: "Time up" }));
     await waitFor(() => expect(within(time).getByRole("status")).toHaveTextContent("3/4 beat · 375 ms"));
-    expect(within(detail).getByRole("button", { name: /^Echo out, Deck A slot 2/ })).toHaveAttribute("aria-disabled", "true");
-    expect(within(detail).getByRole("slider", { name: "Feedback, Deck A slot 2" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Mix, Deck A slot 2" })).toHaveAttribute("aria-valuetext", "Mix, 50% wet");
+    expect(within(card).getByRole("slider", { name: "Feedback, Deck A slot 2" })).toBeInTheDocument();
+    expect(within(card).getByRole("slider", { name: "Mix, Deck A slot 2" })).toHaveAttribute("aria-valuetext", "Mix, 50% wet");
+    expect(within(slots).getByRole("button", { name: "Show Deck A slot 2: Delay, off" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(within(card).getByRole("button", { name: "Deck A slot 2 on" }));
+    await waitFor(() => expect(within(slots).getByRole("button", { name: "Show Deck A slot 2: Delay, on, mix 50%" })).toBeInTheDocument());
+
+    await choose("Deck A slot 2", "Flanger");
+    expect(within(card).getByRole("button", { name: /^Echo out, Deck A slot 2/ })).toHaveAttribute("data-hint-disabled", "Flanger has no echo out: choose an effect marked with the echo icon");
 
     within(chips).getByRole("radio", { name: "Deck A" }).focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(within(chips).getByRole("radio", { name: "Deck B" })).toHaveAttribute("aria-checked", "true");
     expect(services.view.get().focusDeck).toBe(2);
-    expect(screen.getByRole("group", { name: "Deck B slot 1" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Deck A slot 1" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Show Deck B slot 1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Show Deck A slot 1/ })).not.toBeInTheDocument();
   });
 
   it("Booth follows the master deck until a chip is chosen, and focusing or loading another deck never moves it", async () => {
@@ -195,7 +221,7 @@ describe("Effects panel", () => {
     master(1);
     act(() => services.view.update((view) => ({ ...view, focusDeck: 2 })));
     expect(within(chips).getByRole("radio", { name: "Deck A, master" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("group", { name: "Deck A slot 1" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Deck A slot 1" })).toBeInTheDocument();
 
     master(2);
     expect(within(chips).getByRole("radio", { name: "Deck B, master" })).toHaveAttribute("aria-checked", "true");
@@ -203,6 +229,35 @@ describe("Effects panel", () => {
     master(1);
     master(2);
     expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("group", { name: "Deck A slot 1" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Deck A slot 1" })).toBeInTheDocument();
+  });
+
+  it("Booth stays on the echoed deck when the master passes on: echo out keeps deck A's slot and its tail in view", async () => {
+    const services = await setup({ booth: true });
+    const chips = await screen.findByRole("radiogroup", { name: "Effects of deck" });
+    const master = (deck: 1 | 2) => act(() => services.studio.state.update((state) => ({ ...state, clock: { ...state.clock!, masterDeck: deck } })));
+    await waitFor(() => expect(services.studio.state.get().clock).not.toBeNull());
+    await loadDeckA(services);
+    master(1);
+    await userEvent.click(screen.getByRole("button", { name: /^Echo out, Deck A slot 1/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Deck A slot 1 on" })).toHaveAttribute("aria-pressed", "true"));
+    master(2);
+    expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("article", { name: "Deck A slot 1" })).toBeInTheDocument();
+  });
+
+  it("Booth keeps a deck whose slot is on in view when the master moves, even without a press in the strip", async () => {
+    const services = await setup({ booth: true });
+    const chips = await screen.findByRole("radiogroup", { name: "Effects of deck" });
+    const master = (deck: 1 | 2) => act(() => services.studio.state.update((state) => ({ ...state, clock: { ...state.clock!, masterDeck: deck } })));
+    await waitFor(() => expect(services.studio.state.get().clock).not.toBeNull());
+    master(1);
+    act(() => services.studio.state.update((state) => ({ ...state, controls: { ...state.controls, "deck.1.fx.3.on": true } })));
+    master(2);
+    expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
+    act(() => services.studio.state.update((state) => ({ ...state, controls: { ...state.controls, "deck.1.fx.3.on": false } })));
+    master(1);
+    master(2);
+    expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
   });
 });

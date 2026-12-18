@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { commandSpec } from "../commands/registry";
 import { memoryDocuments } from "../testServices";
-import { commandForm, entryShortcut, fuzzyScore, PaletteRecents, paletteCommands, paletteEntries, searchCommands } from "./paletteModel";
+import { commandForm, entryShortcut, fuzzyScore, PaletteRecents, paletteCommands, paletteEntries, searchCommands, WORD_MATCH } from "./paletteModel";
 
 describe("palette model", () => {
   it("matches letters in order, word starts first", () => {
     expect(fuzzyScore("pp", "Play / pause")).not.toBeNull();
     expect(fuzzyScore("zz", "Play / pause")).toBeNull();
-    expect(fuzzyScore("pp", "Play / pause")!).toBeGreaterThan(fuzzyScore("pp", "Stop all clips")!);
+    expect(fuzzyScore("pp", "Play / pause")!).toBeGreaterThanOrEqual(WORD_MATCH);
+    expect(fuzzyScore("pp", "Stop all clips")!).toBeLessThan(WORD_MATCH);
     const found = searchCommands(paletteEntries("studio", [1, 2]), "crossfader center", []);
     expect(found[0]?.spec.id).toBe("mixer.crossfader.center");
+  });
+
+  it("lists word matches only, when there are any: letters scattered inside words do not count", () => {
+    const labels = searchCommands(paletteEntries("studio", [1, 2]), "rate", []).map((entry) => entry.label);
+    expect(labels[0]).toBe("Rate");
+    for (const loose of ["Reorder crate", "Relocate file", "Remove from crate", "Move crate", "New tag"]) expect(labels).not.toContain(loose);
+    // With no word match, scattered letters still find something: "xfadr" is the crossfader.
+    expect(searchCommands(paletteEntries("studio", [1, 2]), "xfadr center", [])[0]?.spec.id).toBe("mixer.crossfader.center");
   });
 
   it("lists recently used commands first when nothing is typed", () => {

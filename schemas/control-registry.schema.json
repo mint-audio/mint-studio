@@ -8,7 +8,31 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": { "const": 1 },
-    "revision": { "type": "integer", "minimum": 1, "description": "Bumped whenever a command is added or a param becomes optional." },
+    "revision": { "type": "integer", "minimum": 1, "description": "Bumped whenever a command is added, a param becomes optional or gains an optional field, or pad_keymaps changes." },
+    "pad_keymaps": {
+      "type": "object",
+      "required": ["4x4", "8x8"],
+      "additionalProperties": false,
+      "description": "The pad grid's keyboard maps (docs/control.md, Pad keys): keys that run clip.launch while the pad grid has focus and its key map is on. 4x4: row and column inside the 4x4 block that holds the focused pad. 8x8: the pad itself. code+mods pairs and pads are unique within a map (checked by crates/control's tests).",
+      "properties": {
+        "4x4": { "type": "array", "minItems": 16, "maxItems": 16, "items": { "$ref": "#/$defs/pad_key", "type": "object", "properties": { "row": { "type": "integer", "maximum": 4 }, "column": { "type": "integer", "maximum": 4 } } } },
+        "8x8": { "type": "array", "minItems": 64, "maxItems": 64, "items": { "$ref": "#/$defs/pad_key" } }
+      }
+    },
     "commands": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json" } }
+  },
+  "$defs": {
+    "pad_key": {
+      "type": "object",
+      "required": ["code", "key", "row", "column"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/shortcut/properties/code" },
+        "key": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/shortcut/properties/key" },
+        "mods": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/shortcut/properties/mods" },
+        "row": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "column": { "type": "integer", "minimum": 1, "maximum": 8 }
+      }
+    }
   }
 }

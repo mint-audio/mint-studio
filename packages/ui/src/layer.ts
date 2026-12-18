@@ -75,6 +75,24 @@ export function usePlacement(layer: RefObject<HTMLElement | null>, anchor: Ancho
  */
 const stack: HTMLElement[] = [];
 
+/** Whether `target` is inside `layer` or a layer opened after it (a submenu, a picker inside a popover). */
+export function withinLayer(layer: HTMLElement, target: Node): boolean {
+  const from = stack.indexOf(layer);
+  return (from < 0 ? [layer] : stack.slice(from)).some((one) => one.contains(target));
+}
+
+/** The first focusable after `anchor` in document order that is not inside an open layer and takes focus; the anchor itself when none does. */
+export function focusAfter(anchor: HTMLElement): void {
+  if (!stack.some((one) => one.contains(anchor))) {
+    const candidates = focusables(document.body).filter((element) => !stack.some((one) => one.contains(element)) && !anchor.contains(element) && Boolean(anchor.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING));
+    for (const element of candidates) {
+      element.focus();
+      if (document.activeElement === element) return;
+    }
+  }
+  anchor.focus();
+}
+
 export interface DismissOptions {
   readonly open: boolean;
   readonly layer: RefObject<HTMLElement | null>;
@@ -92,8 +110,7 @@ export function useDismiss({ open, layer, anchor, onDismiss }: DismissOptions): 
     if (!open || !element) return;
     stack.push(element);
     const isInside = (target: Node) => {
-      const from = stack.indexOf(element);
-      if (stack.slice(from).some((one) => one.contains(target))) return true;
+      if (withinLayer(element, target)) return true;
       const { anchor: current } = latest.current;
       return current instanceof HTMLElement && current.contains(target);
     };

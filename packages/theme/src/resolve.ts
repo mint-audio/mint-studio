@@ -1,5 +1,5 @@
 import { contrast, hslToRgb, luminance, mixColor, parseHex, rgbToHsl, toHex, withContrast } from "./color";
-import { FONT_STACKS, STEM_IDS, type ColorToken, type StemId, type Theme } from "./tokens";
+import { BOOTH_SIZES, FONT_STACKS, STEM_IDS, type ColorToken, type StemId, type Theme } from "./tokens";
 
 export type CssVars = Readonly<Record<string, string>>;
 
@@ -51,6 +51,11 @@ export function themeToCssVars(theme: Theme, { reducedMotion }: ResolveOptions):
     vars[`--studio-text-${step}`] = rem(size * theme.textSize);
     vars[`--studio-text-${step}-line`] = rem(line * theme.textSize);
   }
+
+  vars["--studio-target-booth"] = `${BOOTH_SIZES.target}px`;
+  vars["--studio-target-transport"] = `${BOOTH_SIZES.transport}px`;
+  vars["--studio-target-pad"] = `${BOOTH_SIZES.pad}px`;
+  vars["--studio-text-readout"] = `max(28px, ${rem(2 * theme.textSize)})`;
 
   for (const step of SPACE_STEPS) vars[`--studio-space-${step}`] = rem((step / 4) * theme.spacing);
   vars["--studio-space-control-gap"] = "var(--studio-space-2)";

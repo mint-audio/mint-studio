@@ -66,7 +66,8 @@ export const GRID_SURE = 0.55;
 
 export type AnalysisPriority = "deck" | "batch";
 export type AnalysisStage = "decode" | "waveform" | "loudness" | "grid" | "key" | "sections" | "write";
-export type AnalysisErrorCode = "invalid_input" | "decode_failed" | "empty_audio" | "stems_not_ready" | "cache_io_failed" | "queue_closed" | "cancelled";
+/** `not_open` comes from the app shell, never the crate: a job named a library track while no library is open. */
+export type AnalysisErrorCode = "invalid_input" | "decode_failed" | "empty_audio" | "stems_not_ready" | "cache_io_failed" | "queue_closed" | "cancelled" | "not_open";
 
 /** `analysis-event`. */
 export type AnalysisEvent =
@@ -77,7 +78,7 @@ export type AnalysisEvent =
       readonly type: "analysis.done"; readonly job_id: string; readonly track_hash: string; readonly cached: boolean; readonly seconds: number;
       readonly fallback_from?: readonly { readonly part: "beats" | "key"; readonly model_id: string; readonly reason: string }[];
     }
-  | { readonly type: "analysis.failed"; readonly job_id: string; readonly error_code: Exclude<AnalysisErrorCode, "cancelled">; readonly message: string }
+  | { readonly type: "analysis.failed"; readonly job_id: string; readonly error_code: Exclude<AnalysisErrorCode, "cancelled" | "not_open">; readonly message: string }
   | { readonly type: "analysis.cancelled"; readonly job_id: string };
 
 export class AnalysisError extends Error {

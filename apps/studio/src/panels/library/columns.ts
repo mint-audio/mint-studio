@@ -55,10 +55,11 @@ export const DEFAULT_COLUMNS: readonly ColumnState[] = STUDIO_DEFAULT.map((id) =
 
 /**
  * Booth shows a fixed set (DESIGN.md, What each shows: art, title, artist, BPM, key, time, rating, stems badge); the artist sits under the
- * title on the tall Booth rows, and the rating is one large button.
+ * title on the tall Booth rows, and the rating is one large button. BPM and key come first after the title; a narrow panel drops time,
+ * then rating (TrackTable's `fitColumns`), never them.
  */
 export const BOOTH_COLUMNS: readonly ColumnState[] = [
-  { id: "status", width: 52 }, { id: "title", width: 240 }, { id: "bpm", width: 96 }, { id: "key", width: 92 }, { id: "time", width: 68 }, { id: "rating", width: 84 },
+  { id: "status", width: 52 }, { id: "title", width: 240 }, { id: "bpm", width: 88 }, { id: "key", width: 84 }, { id: "time", width: 68 }, { id: "rating", width: 76 },
 ];
 
 /** Keeps a saved column set usable: known ids once each, the fixed ones present, widths at least the minimum. */

@@ -146,6 +146,15 @@ const writeProgress = (progress: SetupProgress): string => JSON.stringify({
 /** True when every model of the status is missing or broken: stems cannot split yet. */
 export const noStemModel = (status: ProvisionStatus): boolean => !status.models.some((model) => model.state === "installed");
 
+/** The plan's steps still waiting for the DJ to accept their licence: not installed, not installing and not declined. */
+export function awaitingConsent(provision: ProvisionState): readonly Extract<SetupStep, { state: "needs_consent" }>[] {
+  if (provision.plan.kind !== "ready") return [];
+  return provision.plan.value.steps.filter((step): step is Extract<SetupStep, { state: "needs_consent" }> => {
+    const key = keyOf(step.asset);
+    return step.state === "needs_consent" && step.remaining_bytes > 0 && provision.jobs[key] === undefined && !provision.declined.includes(key);
+  });
+}
+
 let serial = 0;
 const newJobId = (kind: string) => `setup-${kind}-${Date.now().toString(36)}-${(serial += 1)}`;
 

@@ -13,7 +13,7 @@ import { audible } from "../../state/history";
 import { useVisibleDecks } from "../../workspace/useProfile";
 import {
   barTime, blockAt, blockSpan, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, move, moveTo, regionsOf, remove, removeSource, repeat,
-  sameRegions, sourceSpans, split, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome, type Span,
+  sameRegions, slice, sourceLabel, sourceSections, sourceSpans, spanText, split, timelineSections, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome, type Span,
 } from "./model";
 import { RegionStrip } from "./RegionStrip";
 import { commit, draftOf, editorStore, notify, redo, undo, unsaved, updateDraft, type Draft, type EditorState, type Target } from "./session";
@@ -65,6 +65,27 @@ function targetText(target: OpTarget | null): string {
       return `Region ${target.index + 1}, source ${barsText({ from: target.block.start, to: target.block.start + target.block.bars })}`;
   }
 }
+/** What a timeline selection plays, or where the cursor is: said on the status line when either settles. */
+function timelineText(blocks: readonly Block[], cursor: number, selection: Span | null): string {
+  const total = totalBars(blocks);
+  if (selection) {
+    const pieces = slice(blocks, selection);
+    const source = pieces.length === 1 ? ` (source ${sourceLabel(pieces[0]!)})` : "";
+    return `Timeline ${spanText(selection)} selected, ${plural(selection.to - selection.from, "bar")}${source}.`;
+  }
+  const at = Math.min(cursor, total - 1);
+  return `Cursor at timeline bar ${at + 1} of ${total}, region ${blockAt(blocks, at) + 1} of ${blocks.length}.`;
+}
+
+function sourceText(blocks: readonly Block[], selection: Span): string {
+  const spans = sourceSpans(blocks, selection);
+  const where = spans.length === 0 ? ", not in the edit: Insert at cursor adds them" : spans.length === 1 ? ` (timeline ${spanText(spans[0]!)})` : `, in ${spans.length} places in the edit`;
+  return `Source ${spanText(selection)} selected, ${plural(selection.to - selection.from, "bar")}${where}.`;
+}
+
+const NOTHING_TO_CUT = "Nothing selected to cut: drag across bars on the edit lane, Shift+arrows, or double-click a section. Split (Ctrl+K) cuts a region in two at the cursor.";
+const NOTHING_CHANGED = "Nothing changed from the original: the regions play the whole track once, start to end.";
+
 const failureText = (response: ControlResponse) =>
   response.ok ? "" : `${response.error.domain_code ?? response.error.code}: ${response.error.message}`;
 
@@ -110,21 +131,10 @@ function DeckPicker({ current, following, onPick }: { current: DeckId | null; fo
 
 /** The editor's frame: deck choice and the four states until a track with a grid is open. */
 export function EditorPanel() {
-  const { commands, studio } = useServices();
   const store = useEditorStore();
   const target = useStore(store, (state) => state.target);
   const followed = useFollowedDeck();
   const source = useEditorSource(target);
-
-  useEffect(() => commands.provide("editor_open", ({ track, edit }) => {
-    const decks = studio.state.get().decks;
-    const deck = ([1, 2, 3, 4] as const).find((one) => decks[one].trackUid === track);
-    store.update((state: EditorState) => ({
-      ...state,
-      target: deck ? { kind: "deck", deck } : { kind: "track", track },
-      opening: edit ? { track, edit } : null,
-    }));
-  }), [commands, studio, store]);
 
   const deck = target === null ? followed : target.kind === "deck" ? target.deck : null;
   const pick = (next: DeckId) => store.update((state) => ({ ...state, target: { kind: "deck", deck: next } }));
@@ -197,6 +207,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
   const cursor = Math.min(draft.cursor, total);
   const selection = draft.selection && blocks && draft.selection.to <= total ? draft.selection : null;
   const activeIndex = blocks ? blockAt(blocks, Math.min(cursor, total - 1)) : -1;
+  const sections = useMemo(() => (blocks ? timelineSections(blocks, sourceSections(track.sections, bars)) : []), [blocks, track.sections, bars]);
 
   // The status line is the editor's live region: every result and refusal is read out from there.
   const say = useCallback((text: string, tone: "info" | "refused" | "failed" = "info") => notify(store, { text, tone }), [store]);
@@ -211,7 +222,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
       version: current.version, saved: current.saved, regions: regionsOf(outcome.blocks, bars), cursor: outcome.cursor, selection: outcome.selection,
     }));
     if (draft.sourceSelection) change((current) => ({ ...current, sourceSelection: null }));
-    say(outcome.message);
+    say(outcome.selection ? `${outcome.message} ${timelineText(outcome.blocks, outcome.cursor, outcome.selection)}` : outcome.message);
   };
 
   const sourceSelection = draft.sourceSelection;
@@ -237,11 +248,12 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     if (!acting) return { ok: false, reason: "Select bars first." };
     return acting.kind === "source" ? removeSource(list, acting.source) : remove(list, acting.span);
   };
-  const cutText = acting?.kind === "region" ? `Split at timeline bar ${cursor + 1}` : `Cut ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)}`;
+  const selected = acting !== null && acting.kind !== "region";
+  const cutText = selected ? `Cut ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)}` : "Select bars to cut";
 
   const ops = {
     split: () => run((list) => split(list, cursor)),
-    cut: () => run((list) => (acting?.kind === "region" ? split(list, cursor) : removeTarget(list))),
+    cut: () => (selected ? run(removeTarget) : say(NOTHING_TO_CUT, "refused")),
     remove: () => run(removeTarget),
     duplicate: () => run((list) => repeatTarget(list, 1)),
     repeat: () => run((list) => repeatTarget(list, repeatTimes)),
@@ -348,16 +360,18 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
 
   const save = async () => {
     if (!current) return;
+    if (noChanges) return say(NOTHING_CHANGED, "refused");
     const regions = workingRegions();
     const saved = await put({ ...current, regions, beats_per_bar: bars.perBar, updated_at: stamp() }, `Saved ${current.name}.`);
     if (saved) change((now) => ({ ...now, saved: regions }));
   };
   const saveAs = async (name: string) => {
+    if (noChanges) return say(NOTHING_CHANGED, "refused");
     const regions = workingRegions();
     const edit: EditList = {
       uid: newUid(), track: track.track, name, position: list.length, beats_per_bar: bars.perBar, regions, created_at: stamp(), updated_at: stamp(),
     };
-    const saved = await put(edit, noChanges ? `Saved as ${name}. It has no changes: it plays the whole track as it is.` : `Saved as ${name}.`);
+    const saved = await put(edit, `Saved as ${name}.`);
     if (saved) change((now) => ({ ...now, version: saved.uid, regions, saved: regions }));
   };
   const rename = async (name: string) => {
@@ -397,10 +411,10 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     const start = acting?.kind === "source" ? acting.spans[0]?.from : selection?.from;
     const from = Math.min(start ?? cursor, Math.max(0, total - 1));
     const edited = draft.regions !== null;
-    const sought = await studio.command(edited
-      ? { cmd: "deck.seek", deck, to: { beat: from * bars.perBar }, timeline: true }
-      : { cmd: "deck.seek", deck, to: { beat: bars.first + from * bars.perBar } });
-    if (!sought) return;
+    const sought = await commands.run("deck.seek", edited
+      ? { deck, to: { beat: from * bars.perBar }, timeline: true }
+      : { deck, to: { beat: bars.first + from * bars.perBar } });
+    if (!sought.ok) return say(`Deck ${DECK_LETTER[deck]} did not seek (${failureText(sought)})`, "failed");
     const response = await commands.run("deck.play", { deck });
     if (!response.ok) say(`Deck ${DECK_LETTER[deck]} did not play (${failureText(response)})`, "failed");
   };
@@ -425,6 +439,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     if (primary && key === "z") (event.shiftKey ? ops.redo : ops.undo)();
     else if (primary && key === "y") ops.redo();
     else if (primary && key === "x") ops.cut();
+    else if (primary && key === "k") ops.split();
     else if (primary && key === "d") ops.duplicate();
     else if (primary && key === "e") ops.repeat();
     else if (primary && key === "i") ops.insert();
@@ -497,8 +512,8 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           </div>
         ) : null}
         <div className="editor-tool-group" aria-label="Cut and copy">
-          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.split} title={`Split the region at timeline bar ${cursor + 1}`}>Split</button>
-          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.cut} aria-keyshortcuts="Control+X" aria-describedby="editor-target" title={`${cutText} (Ctrl+X)`}>Cut</button>
+          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.split} aria-keyshortcuts="Control+K" title={`Split the region at timeline bar ${cursor + 1} (Ctrl+K)`}>Split</button>
+          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.cut} aria-keyshortcuts="Control+X" aria-describedby={selected ? "editor-target" : "editor-cut-need"} title={`${cutText} (Ctrl+X)`}>Cut</button>
           <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.remove} aria-keyshortcuts="Delete" aria-describedby="editor-target" title={`Delete ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)} (Delete)`}>Delete</button>
           <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.duplicate} aria-keyshortcuts="Control+D" aria-describedby="editor-target" title={`Duplicate ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)} (Ctrl+D)`}>Duplicate</button>
         </div>
@@ -544,7 +559,10 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
         wave={wave}
         cursor={draft.source}
         selection={sourceSelection}
-        onChange={(next, picked) => change((now) => ({ ...now, source: next, sourceSelection: picked, selection: picked ? null : now.selection }))}
+        onChange={(next, picked, announce) => {
+          change((now) => ({ ...now, source: next, sourceSelection: picked, selection: picked ? null : now.selection }));
+          if (announce && picked && blocks) say(sourceText(blocks, picked));
+        }}
         onInsert={ops.insert}
       />
 
@@ -562,6 +580,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           <span className="editor-target-key" aria-hidden="true">{targetParts(acting).key}</span>
           <span className="editor-target-value" aria-hidden="true">{targetParts(acting).value}</span>
           <span className="visually-hidden" id="editor-target">{targetLabel}</span>
+          <span className="visually-hidden" id="editor-cut-need">Select bars to cut</span>
         </span>
         {deck === null ? null : (
           <button type="button" className="studio-button studio-button-primary editor-play" aria-keyshortcuts="Space" onClick={() => void play()} disabled={!deckHasTrack || !canEdit}>
@@ -580,11 +599,15 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           track={track}
           blocks={blocks}
           wave={wave}
+          sections={sections}
           cursor={cursor}
           selection={selection}
           live={deckHasTrack && !draft.pendingApply}
           echoes={acting?.kind === "source" ? acting.spans : []}
-          onChange={(next, picked) => change((now) => ({ ...now, cursor: next, selection: picked, sourceSelection: picked ? null : now.sourceSelection }))}
+          onChange={(next, picked, announce) => {
+            change((now) => ({ ...now, cursor: next, selection: picked, sourceSelection: picked ? null : now.sourceSelection }));
+            if (announce) say(timelineText(blocks, next, picked));
+          }}
           onMove={(index, to) => run((list) => moveTo(list, index, to))}
         />
       ) : (
@@ -647,9 +670,9 @@ function EditorStatus({ notice, versions }: { notice: EditorState["notice"]; ver
           {notice.text}
         </>
       ) : versions.state === "ready" && versions.list.length === 0 ? (
-        "Select bars with Shift+arrows or by dragging, then cut, duplicate or move them. Save as a version to keep the edit."
+        "Select bars by dragging on either lane, with Shift+arrows, or double-click a section; then cut, duplicate or move them. Save as a version to keep the edit."
       ) : (
-        "Space plays from the cursor · Ctrl+Z undo · Alt+←/→ move a region · [ ] trim its start, Shift+[ ] its end"
+        "Space plays from the cursor · Ctrl+K split · Ctrl+Z undo · drag a region's label row or Alt+←/→ to move it · [ ] trim its start, Shift+[ ] its end"
       )}
     </p>
   );

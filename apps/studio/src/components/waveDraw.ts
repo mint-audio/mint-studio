@@ -1,5 +1,5 @@
 import type { BeatGrid, StemName } from "../bridge/engine";
-import type { WaveformData } from "../bridge/waveform";
+import type { StemsWaveform } from "../bridge/waveformV2";
 import { alpha, type Palette } from "./palette";
 
 /** Center-out order of the stacked bands: the low end sits on the axis, the vocal and music on the outside. */
@@ -13,16 +13,16 @@ export interface View {
   readonly to: number;
 }
 
-const scales = new WeakMap<WaveformData, number>();
+const scales = new WeakMap<StemsWaveform, number>();
 
 /** The loudest stacked column of the track, so every track fills its lane the same way. */
-function scaleOf(data: WaveformData): number {
+function scaleOf(data: StemsWaveform): number {
   let known = scales.get(data);
   if (known !== undefined) return known;
   known = 1;
-  for (let bin = 0; bin < data.bins; bin += 1) {
+  for (let bin = 0; bin < data.detailBins; bin += 1) {
     let sum = 0;
-    for (const stem of STACK) sum += data.peak[stem][bin]!;
+    for (const stem of STACK) sum += data.detail[stem].peak[bin]!;
     if (sum > known) known = sum;
   }
   scales.set(data, known);
@@ -38,8 +38,8 @@ export interface StemDraw {
   readonly bottomUp?: boolean;
 }
 
-/** The stacked stem waveform of `view` across the whole canvas. */
-export function drawStems(ctx: CanvasRenderingContext2D, width: number, height: number, data: WaveformData, view: View, palette: Palette, draw: StemDraw): void {
+/** The stacked stem waveform (analysis waveform v2, detail lanes) of `view` across the whole canvas. */
+export function drawStems(ctx: CanvasRenderingContext2D, width: number, height: number, data: StemsWaveform, view: View, palette: Palette, draw: StemDraw): void {
   const span = view.to - view.from;
   if (span <= 0 || width <= 0) return;
   const mid = draw.bottomUp ? height : height / 2;
@@ -54,16 +54,16 @@ export function drawStems(ctx: CanvasRenderingContext2D, width: number, height: 
     const t0 = view.from + x * perPx;
     const first = Math.floor(t0 * data.binsPerSecond);
     const last = Math.max(first, Math.floor((t0 + perPx) * data.binsPerSecond) - 1);
-    if (last < 0 || first >= data.bins) continue;
+    if (last < 0 || first >= data.detailBins) continue;
     const lo = Math.max(0, first);
-    const hi = Math.min(data.bins - 1, last);
+    const hi = Math.min(data.detailBins - 1, last);
     const dim = draw.played !== undefined && t0 < draw.played;
     let cum = 0;
     for (const fill of fills) {
       let peak = 0;
       let rms = 0;
-      const peaks = data.peak[fill.stem];
-      const means = data.rms[fill.stem];
+      const peaks = data.detail[fill.stem].peak;
+      const means = data.detail[fill.stem].rms;
       for (let bin = lo; bin <= hi; bin += 1) {
         if (peaks[bin]! > peak) peak = peaks[bin]!;
         if (means[bin]! > rms) rms = means[bin]!;

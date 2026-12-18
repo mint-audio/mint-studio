@@ -8,6 +8,7 @@ import { PanelBody } from "../../components/PanelBody";
 import { useServices, useStore, useStudio } from "../../services";
 import { useHint } from "../../shell/hints";
 import { useLaneDecks, useWorkspaceMode } from "../../workspace/useProfile";
+import { preferencesFor } from "../settings/preferences";
 import { Lane } from "./Lane";
 import {
   COLOUR_MODES, MAX_BEATS, MIN_BEATS, boothStep, laneGrid, referenceBpm, shownBeats, zoomBy, zoomLabel, type ColourMode, type LaneLayout, type LaneSize,
@@ -36,14 +37,16 @@ function readParams(params: unknown): WaveformsParams {
 }
 
 /**
- * Each lane's size by its state: an empty deck is a strip; a lane with a song grows. In Studio the focused deck's lane gets three times the
- * height of the others, or, with Focus lane on, all of it while the others shrink to strips. Booth keeps loaded lanes equal for mixing.
+ * Each lane's size. Booth reserves equal lanes per deck count, loaded or not, so loading or ejecting a deck mid-mix moves nothing
+ * (DESIGN.md, Fixed positions). Studio prepares: an empty deck is a one-line drop strip, a lane with a song grows, and the focused deck's
+ * lane gets three times the height of the others or, with Focus lane on, all of it while the others shrink to strips.
  */
 function laneSizes(lanes: readonly DeckId[], loaded: string, focused: DeckId, booth: boolean, focusLane: boolean): readonly LaneSize[] {
+  if (booth) return lanes.map(() => ({ strip: false, weight: 1 }));
   const full = lanes.filter((_, at) => loaded[at] === "1").length;
   return lanes.map((deck, at) => {
     if (loaded[at] !== "1") return { strip: true, weight: 0 };
-    if (booth || full < 2) return { strip: false, weight: 1 };
+    if (full < 2) return { strip: false, weight: 1 };
     if (focusLane) return { strip: deck !== focused, weight: 1 };
     return { strip: false, weight: deck === focused ? 3 : 1 };
   });
@@ -57,7 +60,10 @@ const BOOTH_NOTCH = 100;
  * playhead 40 % from the left. Studio zooms continuously and edits cues; Booth zooms in fixed steps and has no editing handles.
  */
 export function WaveformsPanel({ params, api }: Partial<IDockviewPanelProps<WaveformsParams>>) {
-  const { studio, view, commands } = useServices();
+  const services = useServices();
+  const { studio, view, commands } = services;
+  // A lane without its own choice draws in the profile's default colour mode (Settings, Play); "auto" is the built-in default.
+  const colourDefault = useStore(preferencesFor(services).state, (state) => state.preferences.waveformColour);
   const hint = useHint();
   const palette = usePalette();
   const booth = useWorkspaceMode() === "booth";
@@ -163,7 +169,7 @@ export function WaveformsPanel({ params, api }: Partial<IDockviewPanelProps<Wave
                 palette={palette}
                 beats={beats}
                 referenceBpm={tempo}
-                mode={settings.colours?.[deck]}
+                mode={settings.colours?.[deck] ?? (colourDefault === "auto" ? undefined : colourDefault)}
                 onMode={(mode) => save({ ...settings, colours: { ...settings.colours, [deck]: mode } })}
                 onZoom={step}
                 rows={grid.rows[at]!}

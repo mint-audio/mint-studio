@@ -45,7 +45,7 @@ fn every_control_fixture_matches_its_schema() {
 fn registry_fixtures_load_or_fail_like_the_schema_says() {
     let dir = schemas_dir().join("fixtures/control-registry");
     assert!(Registry::load(&fs::read_to_string(dir.join("valid/minimal.json")).unwrap()).is_ok());
-    for file in ["invalid/empty.json", "invalid/no-revision.json"] {
+    for file in ["invalid/empty.json", "invalid/no-revision.json", "invalid/pad-key-outside-block.json"] {
         assert!(Registry::load(&fs::read_to_string(dir.join(file)).unwrap()).is_err(), "{file}");
     }
 }
@@ -139,4 +139,44 @@ fn paths_may_point_into_arrays_but_only_at_declared_members() {
     }
     let import = Registry::shipped().get("library.import_rekordbox").unwrap();
     assert!(import.paths.iter().any(|p| p.param == "path_map/*/to"));
+}
+
+#[test]
+fn pad_keymaps_cover_every_pad_and_launch_pads() {
+    let maps = Registry::shipped().pad_keymaps().expect("the shipped registry has pad keymaps");
+    assert_eq!((maps.four.len(), maps.eight.len()), (16, 64));
+    // The 4x4 map is the 8x8 map's top-left block, so a key plays the same place in both.
+    for key in &maps.four {
+        assert!(maps.eight.contains(key), "{} is not the same pad in 8x8", key.key);
+    }
+    assert!(Registry::shipped().get(mint_studio_control::PAD_KEY_COMMAND).unwrap().momentary);
+}
+
+#[test]
+fn pad_keymaps_reject_what_the_schema_cannot_state() {
+    let mut shipped: Value = serde_json::from_str(&fs::read_to_string(schemas_dir().join("fixtures/control-registry/valid/registry.json")).unwrap()).unwrap();
+    let mut twice = shipped.clone();
+    twice["pad_keymaps"]["8x8"][1]["code"] = twice["pad_keymaps"]["8x8"][0]["code"].clone();
+    assert!(Registry::load(&twice.to_string()).unwrap_err().0.contains("bound twice"));
+    let mut same_pad = shipped.clone();
+    same_pad["pad_keymaps"]["8x8"][1]["column"] = json!(1);
+    assert!(Registry::load(&same_pad.to_string()).unwrap_err().0.contains("two keys"));
+    shipped["commands"].as_array_mut().unwrap().retain(|c| c["id"] != json!("clip.launch"));
+    assert!(Registry::load(&shipped.to_string()).unwrap_err().0.contains("momentary clip.launch"));
+}
+
+#[test]
+fn the_shipped_registry_passes_the_full_check() {
+    let strict = Registry::load(Registry::shipped_text()).unwrap();
+    assert_eq!(strict.commands().len(), Registry::shipped().commands().len());
+}
+
+#[test]
+fn one_of_failures_list_the_accepted_forms() {
+    let registry = Registry::shipped();
+    let error = registry.validate_params("deck.hotcue.set", &json!({"deck": 1, "index": 1, "position": 10.0})).unwrap_err();
+    assert_eq!((error.code, error.param.as_deref()), (ErrorCode::InvalidParams, Some("/position")));
+    assert!(error.message.ends_with("10.0 is none of the accepted forms: {frame: integer}, {beat: number}, {ms: number}"), "{}", error.message);
+    let error = registry.validate_params("analysis.run", &json!({})).unwrap_err();
+    assert!(error.message.contains("none of the accepted forms: {tracks: array}, {crate: string}, {all: true}"), "{}", error.message);
 }

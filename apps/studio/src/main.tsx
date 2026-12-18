@@ -6,7 +6,7 @@ import "./styles.css";
 import { App } from "./App";
 import { createBridges } from "./bridge/create";
 import { ServicesProvider } from "./services";
-import { createServices } from "./services.factory";
+import { createServices, startServices } from "./services.factory";
 import { browserDocumentStore, isTauri, tauriDocumentStore } from "./storage/documentStore";
 import { ThemeController } from "./theme/themeController";
 import { ProfileController } from "./workspace/profiles";
@@ -19,8 +19,7 @@ async function boot(): Promise<void> {
   const services = createServices({ bridges, documents, theme, profiles });
 
   await Promise.all([theme.init(), profiles.init()]);
-  services.studio.start();
-  services.commands.start();
+  startServices(services);
   // The kit gallery for visual review (`/?gallery`), only in the browser build on the mock bridges.
   const Root = !isTauri() && new URLSearchParams(window.location.search).has("gallery") ? (await import("./dev/Gallery")).Gallery : App;
   createRoot(document.getElementById("root")!).render(

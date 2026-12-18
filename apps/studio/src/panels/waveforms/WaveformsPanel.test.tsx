@@ -8,6 +8,7 @@ import { parseWaveformV2 } from "../../bridge/waveformV2";
 import { ServicesProvider } from "../../services";
 import { HintProvider, ShellHints } from "../../shell/hints";
 import { testServices } from "../../testServices";
+import { preferencesFor } from "../settings/preferences";
 import { WaveformsPanel, type WaveformsParams } from "./WaveformsPanel";
 
 /** The frame loop watches visibility through IntersectionObserver; this one lets a test hide and show elements. */
@@ -91,25 +92,31 @@ describe("Waveforms panel", () => {
     expect(screen.getAllByRole("group", { name: /^Deck . lane$/ }).map((lane) => lane.getAttribute("aria-label"))).toEqual(["Deck A lane", "Deck B lane", "Deck C lane", "Deck D lane"]);
   });
 
-  it("an empty deck's lane says so and how to load, in the deck's words, and is not a Tab stop", async () => {
+  it("an empty deck's lane says so once, as a drop target (the deck panel says how to load), and is not a Tab stop", async () => {
     const services = setup();
     show(services);
     const lane = await screen.findByRole("group", { name: "Deck B lane" });
     expect(within(lane).getByText("Deck B is empty")).toBeInTheDocument();
-    expect(within(lane).getByText("Drop a track here, or select one in the library and press Enter.")).toBeInTheDocument();
+    expect(within(lane).getByText("Drop a song here.")).toBeInTheDocument();
+    expect(within(lane).queryByText(/press Enter/)).toBeNull();
     const slider = within(lane).getByRole("slider");
     expect(slider).toHaveAttribute("aria-valuetext", "No song loaded");
     expect(slider).toHaveAttribute("tabindex", "-1");
     expect(slider).not.toHaveAccessibleDescription();
   });
 
-  it("collapses empty lanes to 28 px strips and gives a loaded lane the height", async () => {
+  it("collapses empty lanes to 32 px strips and gives a loaded lane the height (Studio)", async () => {
+    const empty = setup();
+    const first = show(empty);
+    await screen.findByRole("group", { name: "Deck A lane" });
+    expect(first.container.querySelector<HTMLElement>(".wave-lanes")!.style.gridTemplateRows).toBe("32px 32px");
+    first.unmount();
     const services = setup();
     await load(services, 1);
     const { container } = show(services);
     await screen.findByRole("slider", { name: /^Deck A waveform/ });
     const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
-    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 28px");
+    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 32px");
     expect(container.querySelector('.wave-lane[data-deck="2"] .wave-overview')).toHaveAttribute("hidden");
     await load(services, 2);
     await waitFor(() => expect(lanes.style.gridTemplateRows).toBe("minmax(0, 3fr) var(--wave-overview) minmax(0, 1fr) var(--wave-overview)"));
@@ -127,13 +134,13 @@ describe("Waveforms panel", () => {
     await user.click(toggle);
     expect(updateParameters).toHaveBeenLastCalledWith({ focusLane: true });
     const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
-    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 28px");
+    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 32px");
     // Focusing deck B's lane moves the focus lane to B, and keeps DOM focus on the lane.
     const b = screen.getByRole("slider", { name: /^Deck B waveform/ });
     act(() => b.focus());
     expect(b).toHaveFocus();
     expect(services.view.get().focusDeck).toBe(2);
-    expect(lanes.style.gridTemplateRows).toBe("28px minmax(0, 1fr) var(--wave-overview)");
+    expect(lanes.style.gridTemplateRows).toBe("32px minmax(0, 1fr) var(--wave-overview)");
   });
 
   it("reaches every loaded lane and the toolbar (one stop, arrows inside) by Tab", async () => {
@@ -246,6 +253,14 @@ describe("Waveforms panel", () => {
     expect(screen.getByRole("button", { name: "Deck B lane colours: Three-band" })).toBeInTheDocument();
   });
 
+  it("draws a lane without its own choice in the profile's default colour mode", async () => {
+    const services = setup();
+    await load(services, 1);
+    await preferencesFor(services).update((preferences) => ({ ...preferences, waveformColour: "mono" }));
+    show(services, { params: { colours: { 2: "three-band" } } });
+    expect(await screen.findByRole("button", { name: "Deck A lane colours: Mono" })).toBeInTheDocument();
+  });
+
   it("switches between stacked and parallel lanes in Studio", async () => {
     const services = setup();
     const updateParameters = vi.fn();
@@ -271,17 +286,32 @@ describe("Waveforms panel", () => {
     expect(services.view.get().zoomBeats[1]).toBe(32);
   });
 
-  it("names a failed analysis by its code, keeps the lane usable and retries", async () => {
+  it("Booth reserves equal lanes, each with its overview, whether or not a deck is loaded, so loading moves nothing", async () => {
     const services = setup();
+    await act(() => services.profiles.update({ workspace: "booth", decks: 4 }));
+    const { container } = show(services);
+    await screen.findByRole("group", { name: "Deck D lane" });
+    const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
+    const equal = Array.from({ length: 4 }, () => "minmax(0, 1fr) var(--wave-overview)").join(" ");
+    expect(lanes.style.gridTemplateRows).toBe(equal);
+    expect(container.querySelector('.wave-lane[data-deck="3"] .wave-overview')).not.toHaveAttribute("hidden");
+    await load(services, 3);
+    await screen.findByRole("slider", { name: /^Deck C waveform/ });
+    expect(lanes.style.gridTemplateRows).toBe(equal);
+  });
+
+  it("names a failed waveform by its code, keeps the lane usable and retries", async () => {
+    const services = setup();
+    // The load's own analysis wrote no waveform here, so asking for it fails.
     await load(services, 1, { waveform: false });
     show(services);
-    expect(await screen.findByText("Waveform failed (decode_failed)")).toBeInTheDocument();
+    expect(await screen.findByText("Waveform failed (invalid_input)")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("The beat grid still works.");
     expect(screen.getByRole("slider", { name: /^Deck A waveform/ })).not.toHaveAttribute("aria-disabled", "true");
     const hash = services.studio.state.get().decks[1].transport.stems!.track_hash;
     services.mock.analysis.putWaveform(hash, parseWaveformV2(mockMixWaveformV2({ hash, seconds: 240, bpm: 124, firstBeat: 0.2 })));
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.queryByText("Waveform failed (decode_failed)")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Waveform failed (invalid_input)")).not.toBeInTheDocument());
   });
 
   it("offers Retry in the lane menu too, for lanes too short for the button, and opens the menu outside the panel", async () => {

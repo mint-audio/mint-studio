@@ -1,15 +1,15 @@
 import { StateBlock } from "@mint-studio/ui";
-import type { KeyboardEvent, ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DeckId } from "../../bridge/engine";
 import { EngineGate } from "../../components/EngineGate";
 import { DECK_LETTER } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { useServices, useStore, useStudio } from "../../services";
-import { FX_SLOTS, MASTER_FX_SLOTS } from "../../state/fx";
+import { FX_SLOTS, fxPrefix, MASTER_FX_SLOTS } from "../../state/fx";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
 import { boothDeck, boothFocusStore, type ShownSlot } from "./boothFocus";
-import { BoothDetail, BoothRow, StudioSlot } from "./FxSlot";
+import { SlotCard, SlotChooser } from "./FxSlot";
 import { slotKey, useFxSlot, type SlotModel, type SlotTarget } from "./useFxSlot";
 
 /** Layout-matching skeleton while the catalog is on its way: one slot card per slot of the first deck. */
@@ -43,7 +43,7 @@ function CatalogGate({ children }: { children: ReactNode }) {
 }
 
 function StudioSlotFor({ target }: { target: SlotTarget }) {
-  return <StudioSlot model={useFxSlot(target)} />;
+  return <SlotCard model={useFxSlot(target)} booth={false} />;
 }
 
 function DeckSection({ deck }: { deck: DeckId }) {
@@ -92,7 +92,7 @@ function StudioEffects() {
 
 const sameShown = (a: ShownSlot, b: SlotTarget) => a.kind === b.kind && a.slot === b.slot;
 
-/** The focused deck's four slots and the two master slots as rows; the shown slot's parameters beside them. */
+/** The focused deck's four slots and the two master slots as choosers; the shown slot's card, the same as Studio's but larger, beside them. */
 function BoothStrip({ deck }: { deck: DeckId }) {
   const { view } = useServices();
   const focus = boothFocusStore(view);
@@ -114,20 +114,24 @@ function BoothStrip({ deck }: { deck: DeckId }) {
   }));
   return (
     <div className="fx-booth-body">
-      <div className="fx-rows">
-        {rows.map((model) => <BoothRow key={slotKey(model.target)} model={model} shown={model === current} onShow={() => show(model.target)} />)}
+      <div className="fx-rows" role="group" aria-label={`Slots of deck ${DECK_LETTER[deck]}${master ? " and the master" : ""}`}>
+        {rows.map((model) => <SlotChooser key={slotKey(model.target)} model={model} shown={model === current} onShow={() => show(model.target)} />)}
         {master ? null : <p className="fx-booth-note">No master effects: this engine has no master bus.</p>}
       </div>
-      <BoothDetail model={current} />
+      <SlotCard model={current} booth />
     </div>
   );
 }
 
 const ALL_DECKS: readonly DeckId[] = [1, 2, 3, 4];
 
+/** Keys that only move focus; any other key, or a pointer press, inside the strip is the DJ using that deck's effects. */
+const PASSING_KEYS = new Set(["Tab", "Shift", "Control", "Alt", "Meta"]);
+
 /**
  * Booth: deck chips choose whose slots show and focus that deck; until one is chosen the strip follows the master deck. Loading or playing
- * another deck never moves it, so the FX a DJ reaches for stay on the deck they were on. Targets stay 44 px and positions fixed.
+ * another deck never moves it, and neither does the master moving on while the shown deck has a slot on (an echo-out tail rings there) or
+ * once the DJ has used the strip: both keep the strip on that deck as if its chip were chosen. Targets stay 44 px and positions fixed.
  */
 function BoothEffects() {
   const { view } = useServices();
@@ -136,7 +140,16 @@ function BoothEffects() {
   const chosen = useStore(focus, (state) => state.deck);
   const master = useStudio((state) => state.clock?.masterDeck ?? null);
   const playing = useStudio((state) => ALL_DECKS.filter((one) => state.decks[one].transport.playing).join());
-  const deck = boothDeck(chosen, master, ALL_DECKS.filter((one) => playing.includes(String(one))), decks);
+  const sounding = useStudio((state) => ALL_DECKS.filter((one) => FX_SLOTS.some((slot) => state.controls[`${fxPrefix({ deck: one, slot })}.on`] === true)).join());
+  const followed = boothDeck(chosen, master, ALL_DECKS.filter((one) => playing.includes(String(one))), decks);
+  const [shownBefore, setShownBefore] = useState<DeckId | null>(null);
+  const keep = chosen === null && shownBefore !== null && shownBefore !== followed && decks.includes(shownBefore) && sounding.includes(String(shownBefore));
+  const deck = keep ? shownBefore : followed;
+  const pin = (one: DeckId) => focus.update((state) => (state.deck === null ? { ...state, deck: one } : state));
+  useEffect(() => {
+    if (keep) focus.update((state) => (state.deck === null ? { ...state, deck } : state));
+    setShownBefore(deck);
+  }, [keep, deck, focus]);
   const choose = (one: DeckId) => {
     focus.update((state) => ({ ...state, deck: one }));
     view.update((state) => ({ ...state, focusDeck: one }));
@@ -170,7 +183,15 @@ function BoothEffects() {
           </button>
         ))}
       </div>
-      <BoothStrip key={deck} deck={deck} />
+      <div
+        className="fx-booth-strip"
+        onPointerDownCapture={() => pin(deck)}
+        onKeyDownCapture={(event) => {
+          if (!PASSING_KEYS.has(event.key)) pin(deck);
+        }}
+      >
+        <BoothStrip key={deck} deck={deck} />
+      </div>
     </div>
   );
 }

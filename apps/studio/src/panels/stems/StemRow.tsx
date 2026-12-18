@@ -1,4 +1,5 @@
-import { Slider } from "@mint-studio/ui";
+import { Glyph, Slider, rovingTarget } from "@mint-studio/ui";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { STEM_NAMES, type DeckId, type StemName } from "../../bridge/engine";
 import { DECK_LETTER, STEM_LABEL, gainDb } from "../../components/format";
 import { useServices, useStudio } from "../../services";
@@ -38,16 +39,34 @@ function heardText(heard: Heard, gain: number): string {
   return `Silent: ${STEM_LABEL[heard.slice(4) as StemName]} solo`;
 }
 
-function RouteChip({ stem, model, lock, onRefusal }: { stem: StemName; model: SlotModel; lock: string | null; onRefusal: (message: string | null) => void }) {
+/** The stem's gain at 0 dB, and the most the level fader gives (+3.5 dB). */
+const UNITY = 1;
+const GAIN_MAX = 1.5;
+
+interface ChipProps {
+  readonly stem: StemName;
+  readonly letter: string;
+  readonly model: SlotModel;
+  readonly lock: string | null;
+  /** Holds the row's one Tab stop (roving tabindex). */
+  readonly current: boolean;
+  readonly onRefusal: (message: string | null) => void;
+  readonly onFocus: () => void;
+  readonly chipRef: (element: HTMLButtonElement | null) => void;
+}
+
+/** One effect slot as a toggle naming its effect: lit in the stem colour while the stem goes through it; an empty slot offers to choose one. */
+function RouteChip({ stem, letter, model, lock, current, onRefusal, onFocus, chipRef }: ChipProps) {
   const { commands } = useServices();
   const routed = model.unitId !== null && model.stems.includes(stem);
   const unitName = model.unit?.name ?? model.unitId;
   const last = routed && model.stems.length === 1;
-  const blocked = lock ?? (last ? `${STEM_LABEL[stem]} is the only stem through ${model.name}: at least one stays on` : null);
+  const blocked = lock ?? (last ? `${STEM_LABEL[stem]} is the only stem through this slot: at least one stays on` : null);
   const empty = model.unitId === null;
+  const slot = `${STEM_LABEL[stem]} through deck ${letter} slot ${model.target.slot}`;
   const label = empty
-    ? `${model.name} is empty: open Effects to choose an effect`
-    : `${STEM_LABEL[stem]} through ${model.name} (${unitName}, ${model.on ? "on" : "off"})${blocked ? `. ${blocked}` : ""}`;
+    ? `${slot}: empty. Choose an effect in Effects first`
+    : `${slot}: ${unitName}, ${model.on ? "on" : "off"}${blocked ? `. ${blocked}` : ""}`;
   const press = () => {
     if (empty) {
       void commands.run("view.panel.open", { panel: "effects" });
@@ -59,8 +78,10 @@ function RouteChip({ stem, model, lock, onRefusal }: { stem: StemName; model: Sl
   };
   return (
     <button
+      ref={chipRef}
       type="button"
       className="rack-route"
+      tabIndex={current ? 0 : -1}
       aria-label={label}
       aria-pressed={empty ? undefined : routed}
       aria-disabled={!empty && blocked !== null ? true : undefined}
@@ -69,9 +90,34 @@ function RouteChip({ stem, model, lock, onRefusal }: { stem: StemName; model: Sl
       data-hint={label}
       title={label}
       onClick={press}
+      onFocus={onFocus}
     >
-      <span aria-hidden="true">{model.target.slot}</span>
+      <span className="rack-route-slot" aria-hidden="true">{model.target.slot}</span>
+      <span className="rack-route-name" aria-hidden="true">{empty ? <Glyph name="plus" size={12} /> : unitName}</span>
     </button>
+  );
+}
+
+/** The deck's effect slots for one stem: a toolbar with one Tab stop, arrows (and Home, End) between its slots. */
+function RouteBar({ stem, letter, slots, lock, onRefusal }: { stem: StemName; letter: string; slots: readonly SlotModel[]; lock: string | null; onRefusal: (message: string | null) => void }) {
+  const [at, setAt] = useState(0);
+  const chips = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKeyDown = (event: KeyboardEvent) => {
+    const next = rovingTarget(event, at, slots.length, () => false, "horizontal");
+    if (next === null) return;
+    event.preventDefault();
+    setAt(next);
+    chips.current[next]?.focus();
+  };
+  return (
+    <span className="rack-routes" role="toolbar" aria-orientation="horizontal" aria-label={`${STEM_LABEL[stem]} effect slots, deck ${letter}`} onKeyDown={onKeyDown}>
+      {slots.map((model, index) => (
+        <RouteChip
+          key={model.target.slot} stem={stem} letter={letter} model={model} lock={lock} current={index === at} onRefusal={onRefusal}
+          onFocus={() => setAt(index)} chipRef={(element) => { chips.current[index] = element; }}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -94,19 +140,23 @@ export function StemRow({ deck, stem, slots, locked, routeLock, onRefusal }: Row
         <span className="rack-row-level" aria-live="off">{disabled ? "In the mix" : heardText(heard, gain)}</span>
       </span>
       <span className="rack-row-level-col">
-        <Slider
-          label={`${name} level, deck ${letter}`}
-          value={gain}
-          min={0}
-          max={1.5}
-          step={0.01}
-          defaultValue={1}
-          valueText={`${name}, ${kill ? "killed, " : ""}${gainDb(gain)}`}
-          onChange={(value) => run("deck.stem.gain", { gain: value })}
-          disabled={disabled}
-          color={`--studio-stem-${stem}`}
-          className="rack-fader"
-        />
+        <span className="rack-fader-slot">
+          <span className="rack-unity" style={{ left: `${(UNITY / GAIN_MAX) * 100}%` }} aria-hidden="true" />
+          <Slider
+            label={`${name} level, deck ${letter}`}
+            value={gain}
+            min={0}
+            max={GAIN_MAX}
+            step={0.01}
+            defaultValue={UNITY}
+            variant="fader"
+            valueText={`${name}, ${kill ? "killed, " : ""}${gainDb(gain)}`}
+            onChange={(value) => run("deck.stem.gain", { gain: value })}
+            disabled={disabled}
+            color={`--studio-stem-${stem}`}
+            className="rack-fader"
+          />
+        </span>
         <RackMeter deck={deck} stem={stem} />
       </span>
       <button
@@ -123,9 +173,7 @@ export function StemRow({ deck, stem, slots, locked, routeLock, onRefusal }: Row
       >
         Solo
       </button>
-      <span className="rack-routes" role="group" aria-label={`${name} effect routing, deck ${letter}`}>
-        {slots.map((model) => <RouteChip key={model.target.slot} stem={stem} model={model} lock={routeLock} onRefusal={onRefusal} />)}
-      </span>
+      <RouteBar stem={stem} letter={letter} slots={slots} lock={routeLock} onRefusal={onRefusal} />
     </li>
   );
 }

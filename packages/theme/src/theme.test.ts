@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { BUILTIN_THEMES, MINT_THEME, contrast, contrastWarnings, loadTheme, sanitizeThemeCss, stemColors, themeToCssVars } from "./index";
+import { BOOTH_SIZES, BUILTIN_THEMES, MINT_THEME, contrast, contrastWarnings, loadTheme, sanitizeThemeCss, stemColors, themeToCssVars } from "./index";
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../schemas/fixtures/theme-tokens");
 const fixture = (kind: "valid" | "invalid", name: string): unknown => JSON.parse(readFileSync(path.join(FIXTURES, kind, `${name}.json`), "utf8"));
@@ -107,6 +107,13 @@ describe("themeToCssVars", () => {
     expect(vars["--studio-radius-control"]).toBe("0.75rem");
     expect(vars["--studio-radius-pill"]).toBe("9999px");
     expect(vars["--studio-motion-base"]).toBe("180ms");
+  });
+
+  it("writes the Booth sizes as constants that text size and spacing never shrink", () => {
+    const small = themeToCssVars({ ...MINT_THEME, textSize: 0.85, spacing: 0.85 }, { reducedMotion: false });
+    expect([small["--studio-target-booth"], small["--studio-target-transport"], small["--studio-target-pad"]]).toEqual(["44px", "64px", "56px"]);
+    expect(small["--studio-text-readout"]).toBe("max(28px, 1.7rem)");
+    expect(BOOTH_SIZES.deck).toBe(252);
   });
 
   it("zeroes motion for reduced motion", () => {

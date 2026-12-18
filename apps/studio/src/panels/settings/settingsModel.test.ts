@@ -51,10 +51,12 @@ describe("Key bindings", () => {
 
 describe("Preferences", () => {
   it("reads a stored document leniently, field by field, and writes it back the same", () => {
-    const read = readPreferences(JSON.stringify({ v: 1, waveform_colour: "rainbow", auto_gain: { on: false, target_lufs: -60 }, quantize: { deck: false, launch: "4bars" }, keys: { "a#0": null, "b#0": { code: "KeyB", key: "B", mods: ["primary", "meta"] }, "c#0": 3 } }));
+    const read = readPreferences(JSON.stringify({ v: 1, waveform_colour: "rainbow", auto_gain: { on: false, target_lufs: -60 }, quantize: { deck: false, launch: "4bars" }, keys: { "a#0": null, "b#0": { code: "KeyB", key: "B", mods: ["primary", "meta"] }, "c#0": 3 }, ui_scale: 175 }));
     expect(read).toEqual({
       keys: { "a#0": null, "b#0": { code: "KeyB", key: "B", mods: ["primary"] } }, waveformColour: "auto", autoGain: { on: false, targetLufs: -10 }, quantize: { deck: false, launch: "4bars" },
+      uiScale: "auto",
     });
+    expect(readPreferences(writePreferences({ ...read, uiScale: 125 })).uiScale).toBe(125);
     expect(readPreferences(writePreferences(read))).toEqual(read);
     expect(() => readPreferences("[]")).toThrow();
   });

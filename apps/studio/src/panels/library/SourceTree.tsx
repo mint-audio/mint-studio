@@ -12,7 +12,8 @@ export type TreeItem =
   | { readonly type: "heading"; readonly id: string; readonly label: string }
   | { readonly type: "source"; readonly id: string; readonly plugin: PluginInfo; readonly auth: AuthState | undefined }
   | { readonly type: "all"; readonly id: string }
-  | { readonly type: "crate"; readonly id: string; readonly node: CrateNode; readonly depth: number; readonly hasChildren: boolean }
+  /** `crates`: for a folder, how many crates and smart crates it holds at any depth (its track count adds overlapping crates up). */
+  | { readonly type: "crate"; readonly id: string; readonly node: CrateNode; readonly depth: number; readonly hasChildren: boolean; readonly crates: number }
   | { readonly type: "clips"; readonly id: string; readonly count: number | null }
   | { readonly type: "history"; readonly id: string }
   | { readonly type: "session"; readonly id: string; readonly session: HistorySessionSummary };
@@ -76,10 +77,11 @@ export function treeItems(props: Pick<SourceTreeProps, "sources" | "auth" | "tre
     const children = new Map<Uid | null, CrateNode[]>();
     for (const node of props.tree.value.nodes) children.set(node.parent, [...(children.get(node.parent) ?? []), node]);
     for (const list of children.values()) list.sort((a, b) => a.position - b.position);
+    const inside = (uid: Uid): number => (children.get(uid) ?? []).reduce((sum, child) => sum + (child.kind === "folder" ? inside(child.uid) : 1), 0);
     const walk = (parent: Uid | null, depth: number) => {
       for (const node of children.get(parent) ?? []) {
         const hasChildren = (children.get(node.uid)?.length ?? 0) > 0;
-        items.push({ type: "crate", id: `crate-${node.uid}`, node, depth, hasChildren });
+        items.push({ type: "crate", id: `crate-${node.uid}`, node, depth, hasChildren, crates: node.kind === "folder" ? inside(node.uid) : 0 });
         if (node.kind === "folder" && props.expanded.includes(node.uid)) walk(node.uid, depth + 1);
       }
     };
@@ -269,7 +271,7 @@ export function SourceTree(props: SourceTreeProps) {
       case "source": {
         const words = lifecycleWords(item.plugin, item.auth);
         return (
-          <div key={item.id} {...common} aria-label={`${item.plugin.name}, ${words}`} aria-level={2} className="lib-tree-item" data-status={words.replace(/\s/g, "-")}>
+          <div key={item.id} {...common} aria-label={`${item.plugin.name}, source, ${words}`} aria-level={1} className="lib-tree-item" data-status={words.replace(/\s/g, "-")}>
             <span className="lib-tree-dot" aria-hidden="true" />
             <span className="lib-tree-name">{item.plugin.name}</span>
             <span className="lib-tree-meta" aria-hidden="true">{words === "ready" ? "" : words}</span>
@@ -281,12 +283,16 @@ export function SourceTree(props: SourceTreeProps) {
       case "crate": {
         const open = item.node.kind === "folder" ? expanded.includes(item.node.uid) : undefined;
         const kindWords = item.node.kind === "smart" ? "smart crate" : item.node.kind;
+        // A folder counts its crates: the tracks of overlapping crates would add up to a number that is no collection's size.
+        const amount = item.node.kind === "folder"
+          ? `${item.crates.toLocaleString()} ${item.crates === 1 ? "crate" : "crates"}`
+          : `${item.node.count.toLocaleString()} ${item.node.count === 1 ? "track" : "tracks"}`;
         return (
           <div
             key={item.id}
             {...common}
-            aria-label={`${item.node.name}, ${kindWords}, ${item.node.count.toLocaleString()} ${item.node.count === 1 ? "track" : "tracks"}`}
-            aria-level={item.depth + 2}
+            aria-label={`${item.node.name}, ${kindWords}, ${amount}`}
+            aria-level={item.depth + 1}
             aria-expanded={open}
             className="lib-tree-item studio-hold"
             data-kind={item.node.kind}
@@ -317,7 +323,7 @@ export function SourceTree(props: SourceTreeProps) {
                 container.current?.focus({ preventScroll: true });
               }} />
             ) : <span className="lib-tree-name" title={item.node.name}>{item.node.name}</span>}
-            <span className="lib-tree-meta" aria-hidden="true">{item.node.count.toLocaleString()}</span>
+            <span className="lib-tree-meta" aria-hidden="true">{item.node.kind === "folder" ? amount : item.node.count.toLocaleString()}</span>
             {holding === item.id ? <HoldRing /> : null}
           </div>
         );
@@ -363,7 +369,8 @@ export function SourceTree(props: SourceTreeProps) {
       onKeyUp={onKeyUp}
     >
       {sections(items).map((section) => (
-        <div key={section.id} role="group" aria-label={section.label} className="lib-tree-section">
+        // The headings are visual only: a tree's groups belong to a treeitem, so the sections are not groups and every top row is level 1.
+        <div key={section.id} role="none" className="lib-tree-section">
           <div className="lib-tree-heading section-label" aria-hidden="true">{section.label}</div>
           {section.items.map(row)}
         </div>
@@ -379,7 +386,7 @@ export function SourceTree(props: SourceTreeProps) {
   );
 }
 
-/** The tree's rows under their headings (Sources, Library), each heading a named group rather than a row. */
+/** The tree's rows under their headings (Sources, Library); a source row says "source" in its name instead. */
 function sections(items: readonly TreeItem[]): readonly { readonly id: string; readonly label: string; readonly items: readonly TreeItem[] }[] {
   const out: { id: string; label: string; items: TreeItem[] }[] = [];
   for (const item of items) {

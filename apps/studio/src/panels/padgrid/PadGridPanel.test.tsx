@@ -108,11 +108,12 @@ describe("pad grid panel", () => {
     expect(pad(2, 1)).toHaveFocus();
   });
 
-  it("says the grid is empty in the corner beside the column launches, never over a pad", async () => {
+  it("says the grid is empty once, in the middle of its quiet pads, and lets presses through", async () => {
     await setup("booth");
     const note = screen.getByRole("status");
     expect(note).toHaveTextContent("All 64 pads are empty. Drop a clip or capture from a deck.");
     expect(screen.getByRole("grid", { name: "Pad grid" })).not.toContainElement(note);
+    expect(within(screen.getByRole("grid", { name: "Pad grid" })).getAllByRole("columnheader").slice(0, 3).map((head) => head.textContent)).toEqual(["Row controls: stop", "Mute", "Headphone cue"]);
     await userEvent.setup().click(screen.getByRole("button", { name: "Capture from a deck" }));
     expect(screen.queryByText(/All 64 pads are empty/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop all pads" })).toBeVisible();
@@ -170,8 +171,8 @@ describe("pad grid panel", () => {
     expect(screen.queryByRole("group", { name: "Capture from a deck" })).not.toBeInTheDocument();
   });
 
-  it("offers the bars a deck has played, names the capture by its stems, and keeps Stop all while armed", async () => {
-    const { services, user } = await setup();
+  it("takes the next bars when a deck has not played enough, counting them in on the pad until it fires; the pad or Esc goes back", async () => {
+    const { services, hints, user } = await setup();
     const { tracks } = await services.host.search(SOURCE, "");
     await services.studio.loadTrack(1, SOURCE, tracks[0]!);
     await waitFor(() => expect(services.studio.state.get().decks[1].stage).toBe("ready"));
@@ -181,30 +182,43 @@ describe("pad grid panel", () => {
     const strip = screen.getByRole("group", { name: "Capture from a deck" });
     for (const stem of ["Drums", "Bass", "Music"]) await user.click(within(strip).getByRole("button", { name: stem }));
     fireEvent.pointerDown(pad(2, 2), { button: 0, pointerId: 1 });
-    expect(within(strip).getByRole("status")).toHaveTextContent(/Deck A has 2 of 4 bars/);
-    expect(screen.getByRole("button", { name: "Stop all pads" })).toBeInTheDocument();
+    // Two bars played of four: the press is kept, never asked about; the strip closes and the pad counts the next four in.
+    expect(screen.queryByRole("group", { name: "Capture from a deck" })).not.toBeInTheDocument();
+    expect(pad(2, 2)).toHaveAccessibleName("Row 2, column 2, empty, capturing 0 of 4 bars");
+    expect(pad(2, 2)).toHaveTextContent("0/4");
+    expect(hints.spoken.get()?.text).toMatch(/^Capturing the next 4 bars of deck A into row 2, column 2/);
+    // Esc is "Back": the strip is armed again with the same choices.
+    fireEvent.keyDown(pad(2, 2), { key: "Escape" });
+    const again = screen.getByRole("group", { name: "Capture from a deck" });
+    expect(within(again).getByRole("button", { name: "Vocals" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(again).getByRole("button", { name: "Drums" })).toHaveAttribute("aria-pressed", "false");
+    expect(pad(2, 2)).toHaveAccessibleName("Row 2, column 2, empty");
+    fireEvent.pointerDown(pad(2, 2), { button: 0, pointerId: 1 });
+    await services.studio.command({ cmd: "deck.seek", deck: 1, to: { beat: 17.5 } });
+    await waitFor(() => expect(pad(2, 2)).toHaveAccessibleName("Row 2, column 2, empty, capturing 2 of 4 bars"));
     expect(services.studio.state.get().pads["2.2"].pending).toBe(false);
-    await user.click(within(strip).getByRole("button", { name: "Take 2 bars" }));
+    await services.studio.command({ cmd: "deck.seek", deck: 1, to: { beat: 25.5 } });
     await waitFor(() => expect(services.studio.state.get().pads["2.2"].clip).not.toBeNull());
     const { clips } = await services.library.clipsList();
-    expect(clips[0]!.beats).toBe(8);
+    expect(clips[0]!.beats).toBe(16);
     expect(clips[0]!.name).toBe(`Vox · ${tracks[0]!.title}`);
     await waitFor(() => expect(pad(2, 2)).toHaveAccessibleName(new RegExp(`^Row 2, column 2, Vox · ${tracks[0]!.title}, loop, `)));
+    // The pad shows the track in one line; its stem dot says "Vox".
+    expect(pad(2, 2).querySelector(".pad-name")).toHaveTextContent(new RegExp(`^${tracks[0]!.title.replace(/[()]/g, ".")}$`));
+    expect(pad(2, 2).querySelectorAll(".pad-stems i")).toHaveLength(1);
   });
 
-  it("waits for the next bars when a deck has played none, counting them down on the pad, and fires from the deck's position", async () => {
+  it("starts the wait even when the deck has played nothing, and the pad press goes back to the strip", async () => {
     const { services, user } = await setup();
     const { tracks } = await services.host.search(SOURCE, "");
     await services.studio.loadTrack(1, SOURCE, tracks[0]!);
     await waitFor(() => expect(services.studio.state.get().decks[1].stage).toBe("ready"));
     await user.click(screen.getByRole("button", { name: "Capture from a deck" }));
-    const strip = screen.getByRole("group", { name: "Capture from a deck" });
     fireEvent.pointerDown(pad(4, 1), { button: 0, pointerId: 1 });
-    expect(within(strip).getByRole("status")).toHaveTextContent(/Deck A has 0 of 4 bars/);
-    expect(within(strip).queryByRole("button", { name: /^Take/ })).not.toBeInTheDocument();
-    await user.click(within(strip).getByRole("button", { name: "Next 4 bars" }));
-    expect(screen.queryByRole("group", { name: "Capture from a deck" })).not.toBeInTheDocument();
-    expect(pad(4, 1)).toHaveAccessibleName("Row 4, column 1, empty, capture in 4 bars");
+    expect(pad(4, 1)).toHaveAccessibleName("Row 4, column 1, empty, capturing 0 of 4 bars");
+    fireEvent.pointerDown(pad(4, 1), { button: 0, pointerId: 1 });
+    expect(screen.getByRole("group", { name: "Capture from a deck" })).toBeInTheDocument();
+    fireEvent.pointerDown(pad(4, 1), { button: 0, pointerId: 1 });
     await services.studio.command({ cmd: "deck.seek", deck: 1, to: { beat: 32 } });
     await waitFor(() => expect(services.studio.state.get().pads["4.1"].clip).not.toBeNull());
     expect((await services.library.clipsList()).clips[0]!.name).toBe(`Full · ${tracks[0]!.title}`);

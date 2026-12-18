@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::OnceLock;
 
+use jsonschema::error::ValidationErrorKind;
 use jsonschema::Validator;
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{ErrorBody, ErrorCode, Workspace};
-use crate::schemas::{compile, contracts, first_error};
+use crate::schemas::{compile, contract_schemas, contracts, first_error};
 
 const SHIPPED: &str = include_str!("../../../schemas/fixtures/control-registry/valid/registry.json");
 
@@ -61,6 +62,30 @@ pub struct Shortcut {
     #[serde(default)]
     pub params: Option<Value>,
 }
+
+/// A key of a pad grid keyboard map: it runs `clip.launch` on the pad at `row`, `column` (`pad_keymaps`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadKey {
+    pub code: String,
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<Modifier>,
+    pub row: u8,
+    pub column: u8,
+}
+
+/// The pad grid's keyboard maps, active while the pad grid has focus. `four`: row and column inside the 4×4 block
+/// that holds the focused pad. `eight`: the pad itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PadKeymaps {
+    #[serde(rename = "4x4")]
+    pub four: Vec<PadKey>,
+    #[serde(rename = "8x8")]
+    pub eight: Vec<PadKey>,
+}
+
+/// The command every pad key runs.
+pub const PAD_KEY_COMMAND: &str = "clip.launch";
 
 /// The `params` schema of a command, with its property names in document order.
 #[derive(Clone, Debug, PartialEq)]
@@ -204,15 +229,18 @@ impl std::error::Error for RegistryError {}
 #[derive(Deserialize)]
 struct RegistryFile {
     revision: u32,
+    #[serde(default)]
+    pad_keymaps: Option<PadKeymaps>,
     commands: Vec<CommandSpec>,
 }
 
-/// The loaded registry: typed entries, a lookup and a compiled params validator per command.
+/// The loaded registry: typed entries, a lookup and a params validator per command, compiled when first needed.
 pub struct Registry {
     revision: u32,
+    pad_keymaps: Option<PadKeymaps>,
     commands: Vec<CommandSpec>,
     index: HashMap<String, usize>,
-    validators: Vec<Validator>,
+    validators: Vec<OnceLock<Validator>>,
 }
 
 impl fmt::Debug for Registry {
@@ -230,18 +258,33 @@ pub struct Filter<'a> {
 }
 
 impl Registry {
-    /// The shipped registry, loaded and checked once.
+    /// The shipped registry, parsed once. Its params validators compile on first use: compiling all of them costs
+    /// seconds, which every `mint` invocation would pay. Its full check is [`Registry::load`] of
+    /// [`Registry::shipped_text`], which the crate's tests run.
     pub fn shipped() -> &'static Registry {
         static SHIPPED_REGISTRY: OnceLock<Registry> = OnceLock::new();
-        SHIPPED_REGISTRY.get_or_init(|| Registry::load(SHIPPED).unwrap_or_else(|e| panic!("the shipped registry is invalid: {e}")))
+        SHIPPED_REGISTRY.get_or_init(|| Registry::parse(SHIPPED, false).unwrap_or_else(|e| panic!("the shipped registry is invalid: {e}")))
+    }
+
+    /// The shipped registry's JSON text.
+    pub fn shipped_text() -> &'static str {
+        SHIPPED
     }
 
     /// Parses `text`, checks it against `control-registry` and the rules the schema cannot state, and compiles
     /// every `params` with every contract schema registered.
     pub fn load(text: &str) -> Result<Registry, RegistryError> {
-        let value: Value = serde_json::from_str(text).map_err(|e| RegistryError(format!("not JSON: {e}")))?;
-        if let Some((pointer, message)) = first_error(&contracts().registry, &value) {
-            return Err(RegistryError(format!("control-registry at {pointer}: {message}")));
+        Registry::parse(text, true)
+    }
+
+    /// `strict`: also check `text` against `control-registry`, compile every `params` now and check the params
+    /// bound to keys; otherwise only the structural rules, with validators compiled on first use.
+    fn parse(text: &str, strict: bool) -> Result<Registry, RegistryError> {
+        if strict {
+            let value: Value = serde_json::from_str(text).map_err(|e| RegistryError(format!("not JSON: {e}")))?;
+            if let Some((pointer, message)) = first_error(&contracts().registry, &value) {
+                return Err(RegistryError(format!("control-registry at {pointer}: {message}")));
+            }
         }
         let file: RegistryFile = serde_json::from_str(text).map_err(|e| RegistryError(e.to_string()))?;
         let mut index = HashMap::new();
@@ -272,6 +315,10 @@ impl Registry {
                     return Err(RegistryError(format!("{}: requires {name} which is not a param", spec.id)));
                 }
             }
+            if !strict {
+                validators.push(OnceLock::new());
+                continue;
+            }
             let validator = compile(&spec.params.schema).map_err(|e| RegistryError(format!("{} params: {e}", spec.id)))?;
             for shortcut in &spec.shortcuts {
                 let mut bound = shortcut.params.clone().unwrap_or_else(|| Value::Object(Map::new()));
@@ -285,13 +332,21 @@ impl Registry {
                     return Err(RegistryError(format!("{}: params bound to {} do not fit its params", spec.id, shortcut.key)));
                 }
             }
-            validators.push(validator);
+            validators.push(OnceLock::from(validator));
         }
-        Ok(Registry { revision: file.revision, commands: file.commands, index, validators })
+        if let Some(maps) = &file.pad_keymaps {
+            check_pad_keymaps(maps, index.get(PAD_KEY_COMMAND).map(|&i| &file.commands[i]))?;
+        }
+        Ok(Registry { revision: file.revision, pad_keymaps: file.pad_keymaps, commands: file.commands, index, validators })
     }
 
     pub fn revision(&self) -> u32 {
         self.revision
+    }
+
+    /// The pad grid's keyboard maps, if the registry has them (the shipped one does).
+    pub fn pad_keymaps(&self) -> Option<&PadKeymaps> {
+        self.pad_keymaps.as_ref()
     }
 
     pub fn commands(&self) -> &[CommandSpec] {
@@ -316,13 +371,113 @@ impl Registry {
         let Some(&i) = self.index.get(id) else {
             return Err(ErrorBody::new(ErrorCode::UnknownCommand, format!("Unknown command {id}.")));
         };
-        match first_error(&self.validators[i], params) {
-            None => Ok(()),
-            Some((pointer, message)) => {
-                let at = if pointer.is_empty() { "params".to_owned() } else { pointer.clone() };
-                Err(ErrorBody::new(ErrorCode::InvalidParams, format!("{id}: {at}: {message}")).with_param(pointer))
+        let validator = self.validators[i].get_or_init(|| {
+            let spec = &self.commands[i];
+            compile(&spec.params.schema).unwrap_or_else(|e| panic!("{} params do not compile: {e}", spec.id))
+        });
+        let Some(error) = validator.iter_errors(params).next() else { return Ok(()) };
+        let pointer = error.instance_path.to_string();
+        let message = match error.kind {
+            ValidationErrorKind::OneOfNotValid => one_of_message(&self.commands[i].params.schema, &error.schema_path.to_string(), &error.instance),
+            _ => None,
+        }
+        .unwrap_or_else(|| error.to_string());
+        let at = if pointer.is_empty() { "params".to_owned() } else { pointer.clone() };
+        Err(ErrorBody::new(ErrorCode::InvalidParams, format!("{id}: {at}: {message}")).with_param(pointer))
+    }
+}
+
+/// The rules of `pad_keymaps` the schema cannot state: `clip.launch` exists and is momentary, and within each map
+/// every `code`+`mods` pair and every pad appears once.
+fn check_pad_keymaps(maps: &PadKeymaps, launch: Option<&CommandSpec>) -> Result<(), RegistryError> {
+    if !launch.is_some_and(|spec| spec.momentary) {
+        return Err(RegistryError(format!("pad_keymaps needs a momentary {PAD_KEY_COMMAND}")));
+    }
+    for (name, keys) in [("4x4", &maps.four), ("8x8", &maps.eight)] {
+        let mut bound = HashSet::new();
+        let mut pads = HashSet::new();
+        for key in keys {
+            let mut mods = key.mods.clone();
+            mods.sort_by_key(|m| *m as u8);
+            if !bound.insert((key.code.clone(), mods)) {
+                return Err(RegistryError(format!("pad_keymaps {name}: key {} is bound twice", key.key)));
+            }
+            if !pads.insert((key.row, key.column)) {
+                return Err(RegistryError(format!("pad_keymaps {name}: row {} column {} has two keys", key.row, key.column)));
             }
         }
+    }
+    Ok(())
+}
+
+/// A `oneOf` failure as the shapes it accepts, e.g. `10.0 is none of the accepted forms: {frame: integer},
+/// {beat: number}, {ms: number}`. `schema_path` walks `root` (through `$ref`s into the contract schemas) to the
+/// `oneOf`; `None` when it does not lead there.
+fn one_of_message(root: &Value, schema_path: &str, instance: &Value) -> Option<String> {
+    let mut document = root;
+    let mut at = root;
+    let mut holder = root;
+    for segment in schema_path.split('/').filter(|s| !s.is_empty()) {
+        let segment = segment.replace("~1", "/").replace("~0", "~");
+        if segment == "$ref" {
+            (document, at) = resolve(document, at["$ref"].as_str()?)?;
+        } else {
+            holder = at;
+            at = match at {
+                Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
+                _ => at.get(&segment)?,
+            };
+        }
+    }
+    let forms: Vec<String> = at.as_array()?.iter().map(|branch| form(document, branch, holder)).collect::<Option<_>>()?;
+    Some(format!("{instance} is none of the accepted forms: {}", forms.join(", ")))
+}
+
+/// `reference` from `document`: `#…` inside it, else a contract schema by `$id` and its fragment.
+fn resolve<'a>(document: &'a Value, reference: &str) -> Option<(&'a Value, &'a Value)> {
+    let (id, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+    let document = if id.is_empty() { document } else { contract_schemas().get(id)? };
+    Some((document, document.pointer(fragment)?))
+}
+
+/// One `oneOf` branch in a line: `{name: type, …}` for an object of required members (declared in the branch or
+/// in `holder`, the schema with the `oneOf`), the constant or the type.
+fn form(document: &Value, branch: &Value, holder: &Value) -> Option<String> {
+    let outer = document;
+    let (document, branch) = match branch["$ref"].as_str() {
+        Some(reference) => resolve(document, reference)?,
+        None => (document, branch),
+    };
+    if let Some(required) = branch["required"].as_array() {
+        let members: Vec<String> = required
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|name| match branch["properties"].get(name) {
+                Some(declared) => (name, type_name(document, declared)),
+                None => (name, type_name(outer, &holder["properties"][name])),
+            })
+            .map(|(name, kind)| match kind {
+                Some(kind) => format!("{name}: {kind}"),
+                None => name.to_owned(),
+            })
+            .collect();
+        return Some(format!("{{{}}}", members.join(", ")));
+    }
+    if let Some(constant) = branch.get("const") {
+        return Some(constant.to_string());
+    }
+    type_name(document, branch)
+}
+
+fn type_name(document: &Value, schema: &Value) -> Option<String> {
+    let schema = match schema["$ref"].as_str() {
+        Some(reference) => resolve(document, reference)?.1,
+        None => schema,
+    };
+    match &schema["type"] {
+        Value::String(kind) => Some(kind.clone()),
+        Value::Array(kinds) => Some(kinds.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" | ")),
+        _ => schema.get("const").or_else(|| schema.get("enum")).map(Value::to_string),
     }
 }
 

@@ -1,5 +1,5 @@
 /* Set timeline (DESIGN.md, Set timeline). Tokens only; stem colours from --studio-stem-*. */
-.set-panel.panel-body { padding: 0; overflow: hidden; }
+.set-panel.panel-body { padding: 0; overflow: hidden; container: set-panel / size; }
 .set-layout { display: grid; grid-template-columns: 18.5rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; }
 
 /* Top bar of the panel: name, save, sets, play. */
@@ -25,6 +25,10 @@
 .set-muted { margin: 0; color: var(--studio-muted); font-size: var(--studio-text-sm); }
 
 .set-lineup { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+/* A short panel keeps the lineup's heading and the song search in view together: the list scrolls on its own. */
+@container set-panel (max-height: 40rem) {
+  .set-lineup { max-height: 11rem; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--studio-line) transparent; }
+}
 .set-lineup-row {
   position: relative; display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: var(--studio-space-2); min-height: 2.75rem;
   padding: 0 var(--studio-space-2) 0 var(--studio-space-1); border-radius: var(--studio-radius-control);
@@ -49,6 +53,9 @@
 .set-lineup-row[data-unusable] .set-lineup-title { color: var(--studio-muted); }
 .set-flag { display: inline-flex; flex: none; align-items: center; gap: 0.2rem; padding: 0 0.35rem; color: var(--studio-text); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-pill); }
 .set-analyse { justify-self: start; }
+.set-split { display: grid; gap: var(--studio-space-1); }
+.set-split-row { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
+.set-split-now { flex: 1; min-width: 0; overflow: hidden; color: var(--studio-muted); font-size: var(--studio-text-xs); white-space: nowrap; text-overflow: ellipsis; }
 
 .set-add { display: grid; gap: var(--studio-space-2); margin-top: var(--studio-space-1); }
 .set-add-row { display: flex; gap: var(--studio-space-2); }
@@ -106,6 +113,14 @@
 .set-line { flex: none; }
 .set-line .studio-state { padding: var(--studio-space-2) var(--studio-space-3); }
 .set-pending { display: grid; gap: var(--studio-space-3); }
+/* The planned set: the timeline over its inspector and notes; beside them when the panel is short (a bottom dock tab). */
+.set-work { display: flex; flex: 1 0 auto; flex-direction: column; gap: var(--studio-space-2); min-width: 0; }
+@container set-panel (max-height: 40rem) and (min-width: 72rem) {
+  .set-work { flex: 1 1 0; flex-direction: row; min-height: 0; }
+  .set-work > .tl { flex: 1 1 0; min-width: 0; min-height: 0; }
+  .set-work > .set-foot { flex: 0 0 clamp(20rem, 28%, 26rem); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); align-content: start; max-height: none; min-height: 0; }
+  .set-work .set-inspector-what { flex-basis: 100%; }
+}
 .set-skeleton { display: grid; gap: var(--studio-space-2); padding: var(--studio-space-3); background: var(--studio-bg); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-surface); }
 .set-skeleton span { display: block; width: 34%; height: 2rem; background: var(--studio-elevated); border-radius: var(--studio-radius-control); animation: set-shimmer 1.4s var(--studio-ease) infinite alternate; }
 
@@ -258,6 +273,8 @@
 .set-foot > * { min-height: 0; overflow: auto; }
 .set-notes { display: grid; align-content: start; gap: var(--studio-space-1); padding: var(--studio-space-2) var(--studio-space-3); background: var(--studio-surface); border: 1px solid color-mix(in srgb, var(--studio-line) 70%, transparent); border-radius: var(--studio-radius-surface); }
 .set-notes > .section-label { justify-content: space-between; margin: 0; }
+.set-notes-actions { display: inline-flex; align-items: center; gap: var(--studio-space-2); }
+.set-notes-actions .studio-button { min-height: 1.75rem; text-transform: none; letter-spacing: 0; }
 .set-diagnostics { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 0; padding: 0; list-style: none; }
 .set-diagnostics li { min-width: 0; }
 .set-diagnostic {

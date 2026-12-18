@@ -61,6 +61,8 @@ describe("demo collection", () => {
     for (const { uid } of (await library.setsList()).sets) expect(valid("library-set", await library.setsGet(uid))).toBe("valid");
     const sessions = (await library.historySessions({ limit: 20 })).sessions;
     expect(sessions.length).toBeGreaterThanOrEqual(6);
+    const older = (await library.historySessions({ limit: 20, before: sessions[1]!.uid })).sessions;
+    expect(older.map((one) => one.uid)).toEqual(sessions.slice(2).map((one) => one.uid));
     expect(valid("library-history", await library.historyGet(sessions[0]!.uid))).toBe("valid");
     const cued = tracks.find((track) => track.flags.has_cues)!;
     expect(valid("library-cues", await library.cuesGet(cued.uid))).toBe("valid");
@@ -79,6 +81,59 @@ describe("demo collection", () => {
     expect((await again.cuesGet(track.uid)).cues.map((cue) => cue.name)).toEqual(["Drop"]);
     expect(await again.gridGet(track.uid)).toMatchObject({ locked: true, origin: "user" });
     expect((await again.tracksGet([track.uid])).tracks[0]!.flags).toMatchObject({ has_cues: true, grid_locked: true });
+  });
+
+  it("keeps crates, smart crates, ratings, sets, history and analyses across a reload through storage, as the desktop library does", async () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
+    const first = demo(storage);
+    const crate = await first.cratesCreate({ parent: null, kind: "crate", name: "Friday warm-up" });
+    const smart = await first.cratesCreate({ parent: null, kind: "smart", name: "New smart crate", smart: { rules: { match: "all", rules: [{ field: "rating", op: "gte", value: 4 }] } } });
+    const [rated, added] = (await first.tracksQuery({ limit: 2, filter: { match: "all", rules: [{ field: "missing", op: "is", value: false }] } })).tracks;
+    await first.tracksUpdate({ uid: rated!.uid, rating: 5 });
+    await first.cratesAdd({ crate: crate.uid, tracks: [added!.uid, rated!.uid] });
+    const { uid: setUid } = (await first.setsList()).sets[0]!;
+    const set = await first.setsGet(setUid);
+    await first.setsPut({ ...set, uid: "01JH0000000000000000000SET", name: "Saturday plan" });
+    const doomed = (await first.cratesTree()).nodes.find((node) => node.parent === null && node.uid !== crate.uid && node.uid !== smart.uid)!;
+    await first.cratesDelete(doomed.uid);
+    const analysis = new MockAnalysis({ latencyMs: 0, library: first, demo: true, storage });
+    const todo = (await first.tracksQuery({ limit: 1, filter: { match: "all", rules: [{ field: "analyzed", op: "is", value: false }, { field: "missing", op: "is", value: false }] } })).tracks[0]!;
+    await analysis.batch({ tracks: [todo.uid] });
+    while (analysis.pending > 0) await wait(1);
+    const analysed = (await first.tracksGet([todo.uid])).tracks[0]!;
+    await wait();
+
+    const again = demo(storage);
+    const tree = (await again.cratesTree()).nodes;
+    expect(tree.find((node) => node.uid === crate.uid)).toMatchObject({ name: "Friday warm-up", count: 2 });
+    expect(tree.find((node) => node.uid === smart.uid)).toMatchObject({ kind: "smart", name: "New smart crate" });
+    expect(tree.some((node) => node.uid === doomed.uid)).toBe(false);
+    expect((await again.tracksQuery({ limit: 10, scope: { crate: crate.uid } })).tracks.map((track) => track.uid)).toEqual([added!.uid, rated!.uid]);
+    expect((await again.tracksGet([rated!.uid])).tracks[0]!.user.rating).toBe(5);
+    expect((await again.setsGet("01JH0000000000000000000SET")).name).toBe("Saturday plan");
+    expect((await again.tracksGet([todo.uid])).tracks[0]).toMatchObject({ identity: "content", analysis: analysed.analysis, meta: { bpm: analysed.meta.bpm } });
+    const reloaded = new MockAnalysis({ latencyMs: 0, library: again, demo: true, storage });
+    expect(await reloaded.result(analysed.content_hash!)).toMatchObject({ track_hash: analysed.content_hash, analysed_at: analysed.analysis!.analyzed_at });
+    expect(valid("library-crates", await again.cratesTree())).toBe("valid");
+  });
+
+  it("pages a query from one sort and sorts again after a change", async () => {
+    const library = demo();
+    const query = { limit: 500, sort: [{ field: "rating" as const, dir: "desc" as const }] };
+    const uids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await library.tracksQuery({ ...query, ...(cursor ? { cursor } : {}) });
+      uids.push(...page.tracks.map((track) => track.uid));
+      cursor = page.next;
+    } while (cursor);
+    expect(uids).toHaveLength(2000);
+    expect(new Set(uids).size).toBe(2000);
+    await library.tracksUpdate({ uid: uids[0]!, rating: 0 });
+    const first = await library.tracksQuery(query);
+    expect(first.tracks.slice(0, 50).some((track) => track.uid === uids[0])).toBe(false);
+    expect(first.tracks[0]!.uid).toBe(uids[1]);
   });
 
   it("runs a scan with progress and counts, and refuses a second scan of the same source", async () => {

@@ -1,7 +1,7 @@
 import { HoldRing, useHold } from "@mint-studio/ui";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { CommandSpec, Workspace } from "../bridge/control";
-import { isMac } from "../commands/keymap";
+import { isMac, KEY_BINDINGS, type KeyBinding } from "../commands/keymap";
 import { shortcutLabel } from "../commands/registry";
 import { Icon } from "../components/Icon";
 import { useServices, useStore } from "../services";
@@ -73,6 +73,13 @@ function FieldInput({ field, value, onChange, selection }: {
   );
 }
 
+/** A row's group and scope ("Mixer · Engine"), once when they are the same word ("Library"). */
+const commandMeta = (spec: CommandSpec): string => {
+  const group = commandGroup(spec);
+  const scope = SCOPE_TITLES[spec.scope];
+  return group === scope ? group : `${group} · ${scope}`;
+};
+
 /** The fields a row still asks for: a deck's row already names its deck. */
 const fieldsOf = (entry: PaletteEntry): readonly ParamField[] => commandForm(entry.spec).fields.filter((field) => !(entry.deck !== null && field.kind === "deck" && field.name === "deck"));
 
@@ -107,6 +114,8 @@ function check(field: ParamField, value: unknown, bound: { readonly tracks: read
 export interface CommandPaletteProps {
   readonly workspace: Workspace;
   readonly recents: PaletteRecents;
+  /** The keys in use (the profile's); the registry's defaults when absent. */
+  readonly bindings?: readonly KeyBinding[];
   readonly onClose: () => void;
 }
 
@@ -115,7 +124,7 @@ export interface CommandPaletteProps {
  * (DESIGN.md, Command palette). Not modal: decks stay operable and a click outside closes it. In Booth it lists only Booth commands, and
  * one that would silence an audible deck runs only after a hold.
  */
-export function CommandPalette({ workspace, recents, onClose }: CommandPaletteProps) {
+export function CommandPalette({ workspace, recents, bindings = KEY_BINDINGS, onClose }: CommandPaletteProps) {
   const services = useServices();
   const { commands, studio, view } = services;
   const say = useHint();
@@ -135,7 +144,8 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
   const decks = useVisibleDecks();
 
   const all = useMemo(() => paletteEntries(workspace, decks), [workspace, decks]);
-  const shown = useMemo(() => searchCommands(all, query, recents.list).slice(0, LIMIT), [all, query, recents]);
+  const matches = useMemo(() => searchCommands(all, query, recents.list), [all, query, recents]);
+  const shown = useMemo(() => matches.slice(0, LIMIT), [matches]);
   const current = shown[Math.min(active, shown.length - 1)] ?? null;
 
   const unavailable = (spec: CommandSpec): string | null =>
@@ -261,7 +271,7 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
           <header className="palette-form-head">
             <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Back to commands" onClick={() => setForm(null)}><Icon name="left" size={16} /></button>
             <span className="palette-form-title">{form.entry.label}</span>
-            <span className="palette-meta">{commandGroup(form.entry.spec)} · {SCOPE_TITLES[form.entry.spec.scope]}</span>
+            <span className="palette-meta">{commandMeta(form.entry.spec)}</span>
           </header>
           <div className="palette-fields">
             {fieldsOf(form.entry).map((field) => (
@@ -301,18 +311,18 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
               const selected = at === Math.min(active, shown.length - 1);
               const hold = needsHold(spec) && asksNothing(entry);
               const recent = query.trim() === "" && recents.list.includes(entry.key);
-              const shortcut = entryShortcut(entry);
+              const shortcut = entryShortcut(entry, bindings);
               return (
                 <li
                   key={entry.key} id={`${listId}-${at}`} role="option" aria-selected={selected} aria-disabled={why !== null || undefined}
                   className="palette-option studio-hold" data-holding={selected && listHold.holding ? true : undefined}
-                  data-hint={why ?? (hold ? `Hold to run ${entry.label}` : spec.id)}
+                  data-hint={why ? `${entry.label} · ${why}` : [hold ? `Hold to run ${entry.label}` : entry.label, shortcut ? shortcutLabel(shortcut, mac) : null].filter(Boolean).join(" · ")}
                   onPointerEnter={() => setActive(at)}
                   {...(hold && selected && !why ? { onPointerDown: listHold.props.onPointerDown, onPointerUp: listHold.props.onPointerUp, onPointerLeave: listHold.props.onPointerLeave, onPointerCancel: listHold.props.onPointerCancel } : { onClick: () => choose(entry) })}
                 >
                   <span className="palette-label">{entry.label}</span>
                   {recent ? <span className="palette-recent">Recent</span> : null}
-                  <span className="palette-meta">{why ?? `${commandGroup(spec)} · ${SCOPE_TITLES[spec.scope]}`}</span>
+                  <span className="palette-meta">{why ?? commandMeta(spec)}</span>
                   {hold ? <span className="palette-hold-tag"><Icon name="warning" size={12} />Hold</span> : null}
                   {shortcut ? <kbd className="palette-kbd">{shortcutLabel(shortcut, mac)}</kbd> : null}
                   {hold ? <HoldRing /> : null}
@@ -321,7 +331,7 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
             })}
             {shown.length === 0 ? <li className="palette-empty" role="presentation">No command matches “{query}”.</li> : null}
           </ul>
-          <p className="palette-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> run · {workspace === "booth" ? "Booth commands only" : `${all.length} commands`}</p>
+          <p className="palette-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> run · {query.trim() === "" ? `${all.length}` : `${matches.length} of ${all.length}`}{workspace === "booth" ? " Booth commands" : " commands"}</p>
         </>
       )}
     </section>

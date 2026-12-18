@@ -11,7 +11,7 @@ export interface RunningJob {
 }
 
 const LIBRARY_JOB: Readonly<Record<LibraryJobKind, string>> = {
-  scan: "Scanning", hash: "Hashing", rekordbox_import: "Importing rekordbox", rekordbox_export: "Exporting rekordbox", club_export: "Exporting for club", clip_import: "Importing clip",
+  scan: "Scanning", hash: "Hashing", rekordbox_import: "Importing rekordbox", rekordbox_export: "Exporting rekordbox", club_export: "Preparing for rekordbox", clip_import: "Importing clip",
 };
 
 /** Source plugin names by id ("Local files"), kept current by the host's change events; an id stays as said until its name is known. */

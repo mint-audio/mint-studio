@@ -2,8 +2,18 @@ import type { ClipRef } from "../engine";
 import { LibraryError, type LibraryBridge, type LibraryClip, type LibraryErrorCode, type LibraryEvent } from "../library";
 import { call, subscribe } from "./ipc";
 
-const asError = (code: string | null, message: string) => new LibraryError((code ?? "io_failed") as LibraryErrorCode, message);
+/**
+ * The library rejects with the contract's `{code, message}`; a rejection without a code is the IPC layer's (arguments the command could
+ * not read), a fault of this bridge, not of the library, so it stays a plain error and the executor reports it as `internal`.
+ */
+const asError = (code: string | null, message: string) => (code === null ? new Error(message) : new LibraryError(code as LibraryErrorCode, message));
 const run = <T>(command: string, args?: Record<string, unknown>) => call<T>(command, args, asError);
+
+/** An engine event as the library takes it: the body with its `event` tag, without the envelope (`v`, `frame`) the library refuses. */
+function eventBody<Event extends { readonly v: 1; readonly frame: number }>(event: Event): Omit<Event, "v" | "frame"> {
+  const { v: _v, frame: _frame, ...body } = event;
+  return body;
+}
 
 /** The library crate in the app shell: each method is one `library_<function>` command (src/bridge/TAURI_COMMANDS.md). */
 export class TauriLibrary implements LibraryBridge {
@@ -33,7 +43,7 @@ export class TauriLibrary implements LibraryBridge {
 
   cuesGet: LibraryBridge["cuesGet"] = (track) => run("library_cues_get", { input: { track } });
   cuesPut: LibraryBridge["cuesPut"] = (cues) => run("library_cues_put", { input: cues });
-  cuesSaveDeck: LibraryBridge["cuesSaveDeck"] = (input) => run("library_cues_save_deck", { input });
+  cuesSaveDeck: LibraryBridge["cuesSaveDeck"] = (input) => run("library_cues_save_deck", { input: { ...input, cues_changed: eventBody(input.cues_changed) } });
   cuesForDeck: LibraryBridge["cuesForDeck"] = (track) => run("library_cues_for_deck", { input: { track } });
 
   gridGet: LibraryBridge["gridGet"] = (track) => run("library_grid_get", { input: { track } });
@@ -49,7 +59,7 @@ export class TauriLibrary implements LibraryBridge {
   clipsList: LibraryBridge["clipsList"] = () => run("library_clips_list");
   clipsImport: LibraryBridge["clipsImport"] = (input) => run("library_clips_import", { input });
   clipsIncomingPath: LibraryBridge["clipsIncomingPath"] = () => run("library_clips_incoming_path");
-  clipsAddCaptured: LibraryBridge["clipsAddCaptured"] = (input) => run("library_clips_add_captured", { input });
+  clipsAddCaptured: LibraryBridge["clipsAddCaptured"] = (input) => run("library_clips_add_captured", { input: { ...input, clip_captured: eventBody(input.clip_captured) } });
   clipsUpdate: LibraryBridge["clipsUpdate"] = (change) => run("library_clips_update", { input: change });
   clipsDelete: LibraryBridge["clipsDelete"] = (uid) => run("library_clips_delete", { input: { uid } });
   clipRef = (clip: LibraryClip): Promise<ClipRef> => run("library_clip_ref", { input: { uid: clip.uid } });

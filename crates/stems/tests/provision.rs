@@ -222,6 +222,29 @@ fn unverified_license_needs_consent_and_missing_sources_are_named() {
 }
 
 #[test]
+fn status_summary_says_what_is_missing_and_what_to_do() {
+    let s = Setup::new();
+    let summary = Provisioner::new(s.dirs(), Sources::default()).unwrap().status().summary();
+    assert!(summary.starts_with("No stem model installed. Decks play the full mix. Run `mint stems setup` to install "), "{summary}");
+    assert!(summary.contains("No ONNX Runtime pack installed, and none is published for"), "{summary}");
+
+    let p = s.local();
+    install(&p, &Asset::model("tiny"), CONSENT, &CancelToken::default()).0.unwrap();
+    let summary = s.with_pack(s.pack(&[])).status().summary();
+    assert!(summary.contains("Stem model installed: ") && summary.contains("Tiny"), "{summary}");
+    assert!(summary.contains("No ONNX Runtime pack installed; `mint stems setup` installs one."), "{summary}");
+}
+
+#[test]
+fn a_split_without_weights_says_the_model_is_not_installed() {
+    let s = Setup::new();
+    let registry = mint_studio_stems::registry::Registry::open(&s.path("data/models")).unwrap();
+    let error = registry.verify("tiny").unwrap_err();
+    assert_eq!(error.code, mint_studio_stems::types::ErrorCode::ModelMissing);
+    assert_eq!(error.message, "Tiny is not installed; run `mint stems setup` to install it");
+}
+
+#[test]
 fn weights_copied_in_by_hand_are_verified_without_downloading() {
     let s = Setup::new();
     fs::write(s.path("data/models/tiny.onnx"), &s.weights).unwrap();
@@ -611,6 +634,12 @@ fn plan_steps_follow_required_and_are_ready_after_consent_or_blocked_without_a_s
     assert!(unsourced.steps.iter().all(|step| step.state == StepState::Blocked && step.blocked_code == Some(Code::SourceMissing)));
     assert_eq!(unsourced.download_bytes, 0, "blocked steps download nothing");
     assert!(unsourced.steps[0].license.is_some(), "a blocked step still shows the licence it will need for a manual drop");
+    assert_eq!(unsourced.steps[0].blocked_reason.as_deref(), Some("No download source is configured for Tiny; choose a sources file or the weights file."));
+    assert_eq!(
+        unsourced.steps[1].blocked_reason,
+        Some(format!("No download is published for the CPU runtime pack ({}) yet; choose a sources file or a runtime pack folder.", pack_id(Provider::Cpu))),
+        "a blocked step says plainly what is unavailable"
+    );
 
     let mut sources = analysis_sources(&s);
     sources.models.insert("tiny".into(), ModelSource { url: s.path("source/tiny.onnx").to_string_lossy().into_owned() });
@@ -619,6 +648,7 @@ fn plan_steps_follow_required_and_are_ready_after_consent_or_blocked_without_a_s
     assert_eq!(plan.steps[0].state, StepState::NeedsConsent);
     assert_eq!(plan.steps[0].remaining_bytes, s.weights.len() as u64);
     assert_eq!(plan.steps[0].license.as_ref().unwrap().spdx, "MIT");
+    assert_eq!(plan.steps[0].blocked_reason, None, "only blocked steps carry a reason");
     let tiny_beats = plan.steps.iter().find(|step| step.asset == Asset::analysis_model("tiny-beats")).unwrap();
     assert_eq!(tiny_beats.state, StepState::NeedsConsent);
     assert_eq!(plan.download_bytes, s.weights.len() as u64 + 1_500_000);

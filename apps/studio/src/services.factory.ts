@@ -1,5 +1,8 @@
 import type { Bridges, MockBridges } from "./bridge";
 import { Commands } from "./commands/executor";
+import { DECK_LETTER } from "./components/format";
+import { recordingsLog } from "./panels/export/recordingsLog";
+import { autoGainDb, preferencesFor } from "./panels/settings/preferences";
 import type { Services } from "./services";
 import { Studio } from "./state/studio";
 import { createViewStore } from "./state/view";
@@ -16,13 +19,57 @@ export interface ServiceParts {
   readonly clock?: () => number;
 }
 
-/** Wires the stores and the command executor onto the bridges. Nothing starts until `studio.start()` and `commands.start()`. */
+/** Wires the stores and the command executor onto the bridges. Nothing starts until `startServices`. */
 export function createServices({ bridges, documents, theme, profiles, clock }: ServiceParts): Services {
   const view = createViewStore();
-  const studio = new Studio({ engine: bridges.engine, host: bridges.host, library: bridges.library, analysis: bridges.analysis, ...(clock ? { clock } : {}) });
+  // The trim a deck loads with follows the profile's auto-gain preference (Settings, Play): off loads untrimmed.
+  const autoGain = ({ integrated_lufs, true_peak_db }: { readonly integrated_lufs: number | null; readonly true_peak_db: number }) => {
+    const { on, targetLufs } = preferencesFor({ documents, profiles }).state.get().preferences.autoGain;
+    return on ? autoGainDb(integrated_lufs, true_peak_db, targetLufs) : null;
+  };
+  const studio = new Studio({ engine: bridges.engine, host: bridges.host, library: bridges.library, analysis: bridges.analysis, autoGain, ...(clock ? { clock } : {}) });
   const commands = new Commands({
-    studio, library: bridges.library, analysis: bridges.analysis, setup: bridges.setup, suggest: bridges.suggest, control: bridges.control, view,
+    studio, host: bridges.host, library: bridges.library, analysis: bridges.analysis, setup: bridges.setup, suggest: bridges.suggest, control: bridges.control, view,
     workspace: () => profiles.state.get().settings.workspace,
   });
   return { ...bridges, studio, commands, view, documents, theme, profiles };
+}
+
+/**
+ * Starts the window's services once the profile is read: the engine connection, the command executor, the recordings log, the
+ * workspace the executor applies Booth rules by (sent on every change), and controller bindings that wait for UI state. Returns the stop.
+ */
+export function startServices(services: Services): () => void {
+  const { studio, commands, control, profiles, host } = services;
+  studio.start();
+  commands.start();
+  recordingsLog(services);
+  preferencesFor(services);
+  let shown: string | null = null;
+  const follow = () => {
+    const { workspace } = profiles.state.get().settings;
+    if (workspace === shown) return;
+    shown = workspace;
+    control.setWorkspace(workspace).catch((error: unknown) => studio.fail("Command executor", `The ${workspace === "booth" ? "Booth" : "Studio"} workspace was not applied to remote control. ${error instanceof Error ? error.message : String(error)}`));
+  };
+  follow();
+  const stopWorkspace = profiles.state.subscribe(follow);
+  const stopNotices = host.hardware.onNotice((notice) => {
+    if (notice.type !== "command" || !notice.needsBinding || !notice.command) return;
+    const from = notice.mapping ?? "The controller";
+    const params = commands.bind(notice.params ?? {});
+    if (!params) {
+      studio.fail(from, `${notice.command} needs a focused deck or a selected track first.`);
+      return;
+    }
+    void commands.run(notice.command, params).then((response) => {
+      if (!response.ok) studio.fail(from, `${notice.command} on ${params.deck === undefined ? "the app" : `deck ${DECK_LETTER[Number(params.deck)]}`}: ${response.error.message}`);
+    });
+  });
+  return () => {
+    stopNotices();
+    stopWorkspace();
+    commands.stop();
+    studio.stop();
+  };
 }

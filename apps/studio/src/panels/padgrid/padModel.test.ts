@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { PAD_INDICES } from "../../bridge/engine";
 import { EMPTY_PAD, type PadCell } from "../../state/pads";
 import {
-  barsPlayed, beatsText, blinkOn, captureName, clipPeaks, countdownText, fitBars, gridColumns, keyForPad, moveCursor, nameLines, padForKey, padLook, padName, passBeat,
+  barsPlayed, beatsText, blinkOn, captureName, clipPeaks, countdownText, gridColumns, keyForPad, moveCursor, padForKey, padLook, padName, padTitle, passBeat,
   passFraction,
 } from "./padModel";
 
@@ -52,6 +53,23 @@ describe("pad model", () => {
     expect(padForKey("off", "KeyW", false, { row: 1, column: 1 })).toBeNull();
   });
 
+  it("gives every pad of both registry maps one key that plays it back", () => {
+    for (const mode of ["4x4", "8x8"] as const) {
+      for (const focus of [{ row: 1, column: 1 }, { row: 6, column: 7 }] as const) {
+        const seen = new Set<string>();
+        for (const row of PAD_INDICES) {
+          for (const column of PAD_INDICES) {
+            const key = keyForPad(mode, { row, column }, focus);
+            if (!key) continue;
+            seen.add(`${key.code}${key.shift}`);
+            expect(padForKey(mode, key.code, key.shift, focus)).toEqual({ row, column });
+          }
+        }
+        expect(seen.size).toBe(mode === "4x4" ? 16 : 64);
+      }
+    }
+  });
+
   it("moves the grid cursor by cell, row ends and corners, never onto the empty header corner", () => {
     const columns = gridColumns(false);
     expect(moveCursor({ row: 1, col: 1 }, "ArrowLeft", false, columns)).toEqual({ row: 1, col: "cue" });
@@ -75,18 +93,20 @@ describe("pad model", () => {
     expect(barsPlayed({ beat: 0.5, timelineBeat: null, downbeat: 1, beatsPerBar: 4 })).toBe(0);
     expect(barsPlayed({ beat: 40, timelineBeat: 12.2, downbeat: 0, beatsPerBar: 4 })).toBe(3);
     expect(barsPlayed({ beat: null, timelineBeat: null, downbeat: 0, beatsPerBar: 4 })).toBeNull();
-    expect(fitBars(3)).toBe(2);
-    expect(fitBars(0)).toBeNull();
   });
 
-  it("names captures by their stems and splits names so near-twins stay apart", () => {
+  it("names captures by their stems; the pad shows the track, its stem dots the stems", () => {
     expect(captureName(["voice"], "Slow Night Bus")).toBe("Vox · Slow Night Bus");
     expect(captureName(["bass", "drums"], "X")).toBe("Drums+Bass · X");
     expect(captureName(["voice", "drums", "bass"], "X")).toBe("No Music · X");
     expect(captureName("mix", "X")).toBe("Full · X");
-    expect(nameLines("Vocal chop – hey")).toEqual(["Vocal chop", "hey"]);
-    expect(nameLines("Vox · Slow Night Bus")).toEqual(["Vox", "Slow Night Bus"]);
-    expect(nameLines("Four-floor kick 124")).toBeNull();
+    const loaded: PadCell = { ...EMPTY_PAD, state: "loaded", beats: 16 };
+    const capture = (name: string, stems: "mix" | readonly ("voice" | "drums")[]) => ({ name, source: { stems } }) as never;
+    expect(padTitle(loaded, capture("Vox · Slow Night Bus", ["voice"]))).toBe("Slow Night Bus");
+    expect(padTitle(loaded, capture("Full · Slow Night Bus", "mix"))).toBe("Slow Night Bus");
+    expect(padTitle(loaded, capture("Renamed by hand", ["voice", "drums"]))).toBe("Renamed by hand");
+    expect(padTitle(loaded, { name: "Vocal chop – hey" } as never)).toBe("Vocal chop – hey");
+    expect(padTitle(loaded, null)).toBe("Clip, 16 beats");
   });
 
   it("folds the row controls to the stop alone beside the clip browser", () => {

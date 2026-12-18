@@ -57,18 +57,20 @@ pub struct McpServer<T: Target>;  // Target: a Local executor or an Attached app
 | `heavy` | CPU, GPU or disk-bound work (scans, analysis, splits, installs, exports, renders); refused from remote clients in Booth unless `allow_live`. |
 | `stops_music` | Can silence a deck, pad or the output. In Booth the UI asks hold-to-confirm (duration and audibility as DESIGN.md, 800 ms) when its target is audible; remote clients follow [Booth rules](#booth-rules). |
 | `workspaces` | `studio`, `booth` or both: where menus, palette and keymap offer it. A command missing `booth` is refused from the Booth keymap and palette with `refused_workspace`; remote clients may still run it subject to Booth rules. |
-| `params` | JSON Schema 2020-12 fragment, always `type: object`, `additionalProperties: false`; `$ref`s point at other contracts by `$id` (engine `$defs` for deck, stem, row, quantize…, library `$defs` for uids, colours, queries). The executor validates every request against it (`invalid_params`, with `param` the JSON pointer). |
+| `params` | JSON Schema 2020-12 fragment, always `type: object`, `additionalProperties: false`; `$ref`s point at other contracts by `$id` (engine `$defs` for deck, stem, row, quantize…, library `$defs` for uids, colours, queries). The executor validates every request against it (`invalid_params`, with `param` the JSON pointer; a value that fits no `oneOf` branch is told the accepted forms, e.g. `{frame: integer}, {beat: number}, {ms: number}`). |
 | `result` | Optional schema of the result; absent means the called owner function's documented output. |
 | `momentary` | Params carry `action` (`press` / `release`); a key sends `press` on key down and `release` on key up; key repeat never re-sends. |
 | `job` | Starts a job; see [Jobs](#jobs). |
 | `paths` | Params naming files or folders and whether they are read or written; checked against the client's grants. `param` is a top-level param or a path into one: `name/field` steps into an object, `name/*` into every array item (`path_map/*/to`). |
 | `calls` | `domain:name` of the owner functions it runs, for implementers and `dry_run`. Informative; behaviour is the owner's contract. |
-| `shortcuts` | Default keys: `code` (`KeyboardEvent.code`, physical, so every layout uses the same hands), `key` (US label; the UI shows Cmd for `primary` on macOS), `mods` (`primary` = Ctrl on Windows/Linux and Cmd on macOS, `shift`, `alt`), `params` bound to the key. A bound value `{"$from": "selection.tracks" \| "selection.crate" \| "focus.deck"}` is filled by the UI when the key fires; with no selection the key does nothing. `code`+`mods` pairs are unique across the registry. `Escape` is never bound. No key fires while a text field has focus (DESIGN.md). |
+| `shortcuts` | Default keys: `code` (`KeyboardEvent.code`, physical, so every layout uses the same hands), `key` (US label; the UI shows Cmd for `primary` on macOS), `mods` (`primary` = Ctrl on Windows/Linux and Cmd on macOS, `shift`, `alt`), `params` bound to the key. A bound value `{"$from": "selection.tracks" \| "selection.crate" \| "focus.deck"}` is filled by the UI when the key fires; with no selection the key does nothing. `code`+`mods` pairs are unique across the registry's `shortcuts`. `Escape` is never bound. No key fires while a text field has focus (DESIGN.md). |
 | `since` | Registry `revision` that added it. |
 
-- The registry is data, embedded in `crates/control` from the fixture file. `revision` increases when commands are added or params gain optional fields; params never lose or tighten fields within schema_version 1.
+- The registry is data, embedded in `crates/control` from the fixture file. `revision` increases when commands are added, params gain optional fields or `pad_keymaps` changes; params never lose or tighten fields within schema_version 1. The one exception, in revision 3: `set.preview` `lead_bars` and `tail_bars` start at 1, because automix's preview always refused 0 (docs/automix.md, Preview), so no valid request changed meaning. Also in revision 3, `track.edit.put` `edit` takes a library-edit-list whose `uid`, `position`, `created_at` and `updated_at` are optional: the executor fills in a new ULID (a new edit list), 0 and the current time before anything runs (dry run, backends, undo and redo all see the filled params), and the library assigns position and timestamps itself.
+- **Pad keys** (`pad_keymaps`, revision 3): the pad grid's keyboard maps, so the panel defines no keys itself. Each entry is `{code, key, mods?, row, column}` (`code`, `key` and `mods` as in `shortcuts`) and runs `clip.launch` on that pad: `press` on key down, `release` on key up, never on key repeat, with the grid's quantize. They are live only while the pad grid panel has focus and its key map setting is `4x4` or `8x8` (off by default); there they take precedence over `shortcuts`, which is why they may share codes with them. `8x8`: the four letter rows of a US keyboard (`1`–`8`, `Q`–`I`, `A`–`K`, `Z`–`,`) are rows 1–4, and with Shift rows 5–8; column = position in the row. `4x4`: the left four keys of those rows (`1`–`4`, `Q`–`R`, `A`–`F`, `Z`–`V`), with `row` and `column` 1–4 inside the 4×4 block that holds the focused pad (block rows 1–4 or 5–8, columns 1–4 or 5–8), so on the top-left block every key plays the same pad as in `8x8`. Within a map `code`+`mods` pairs and pads are unique; every pad of the map has a key.
 - User keymap overrides live in UI settings as `{code, mods, command, params}` and replace defaults by `code`+`mods`; controller mappings bind command ids too (hardware, mapping 1.1).
-- `crates/control` tests check: ids unique, key pairs unique, every `params` compiles with every contract schema, every `$ref` resolves, and this document's table equals `registry.json`.
+- The shipped registry compiles each command's `params` when that command is first validated, so a CLI run pays only for the commands it runs; `Registry::load` (used on any other registry text, and by the tests on the shipped one) compiles and checks everything up front.
+- `crates/control` tests check: ids unique, key pairs unique, pad keymaps complete and unique, every `params` compiles with every contract schema, every `$ref` resolves, and this document's table equals `registry.json`.
 
 ### Requests and responses (`control-request`, `control-response`)
 
@@ -82,7 +84,10 @@ pub struct McpServer<T: Target>;  // Target: a Local executor or an Attached app
 
 `job` commands (`library.scan`, `library.import_rekordbox`, `library.export_rekordbox`, `analysis.run`, `stems.setup.install`, `stems.setup.import`, `stems.benchmark`, `stems.split`, `export.club`, `export.track`, `export.set`) get a control job id `<namespace>-<ULID>` (the `jobId` pattern) mapped to the owner's job, batch or export id.
 
-- Waiting (the default): the response comes at the job's terminal event; `result` is the owner's report (library `report` path and counts, analysis done/failed counts, stem batch summary, export report path), `job` the id. A failed job is `failed` with the owner's code; cancelled is `cancelled`.
+- Waiting (the default): the response comes at the job's terminal event; `result` is the owner's report, `job` the id. A failed job is `failed` with the owner's code; cancelled is `cancelled`. Results, the same attached and headless:
+  - library jobs (`library.scan`, `library.import_rekordbox`, `library.export_rekordbox`, `export.club`): `{job, report, counts, done, total}`, `job` the library's job id, `report` its report path; `counts` the `library.job` event's counts, else those of the report file (`counts` of a rekordbox report, `totals` of an export report), else null (`library_job_counts`).
+  - `analysis.run`: `{total, done, cached, failed, failures: [{track, code, message}]}`: tracks asked for, analysed (`cached` of them read from the cache), failed, and why each failed.
+  - stem batches: the batch summary; renders: the export report path.
 - `detach: true` (attached only; headless answers `invalid_params`, except in `mint mcp`, whose process outlives the request): answers `{job}` at once; progress through `app.jobs`, `app.inspect {parts: [jobs]}` or the channel's `jobs` events.
 - `app.job.cancel {job}` cancels through the owner (`library::job_cancel`, analysis `Queue::cancel`, stems `Queue::cancel`, engine `export.cancel`); unknown is `unknown_job`. The CLI's Ctrl-C on a waiting job sends it.
 - Finished jobs stay in `app.jobs` for 10 minutes.
@@ -106,9 +111,9 @@ The UI in Booth offers only `booth` commands. For **remote clients** (CLI and MC
 
 A headless CLI started with `--headless` while an app runs still reads `workspace` from the channel's `welcome`, and refuses `heavy` commands in Booth the same way; an app that answers but refuses that `hello` (`too_many_clients`, `auth_failed`…) counts as Booth. `--allow-live` lifts all of the above; the app shows a persistent "Remote control" indicator while an `allow_live` client is connected. Switching workspace never interrupts audio and never cancels running jobs.
 
-## Registry (initial, revision 2)
+## Registry (initial, revision 3)
 
-Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s` stops music, `S` Studio only (otherwise Studio and Booth). Params with `?` are optional; "one of a \| b" means exactly one. Keys show the default binding and its bound params in `registry.json` (deck 1 on the left hand, deck 2 on the right, as today's keymap; decks 3 and 4 have no default keys).
+Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s` stops music, `S` Studio only (otherwise Studio and Booth). Params with `?` are optional; "one of a \| b" means exactly one. Keys show the default binding and its bound params in `registry.json` (deck 1 on the left hand, deck 2 on the right, as today's keymap; decks 3 and 4 have no default keys). `deck.bend` sends one tick (`delta` ±1, 1 ms of track time) per key press and per key repeat, so holding the key bends until released: `D`/`F` slower/faster for deck 1, `H`/`J` for deck 2. `clock.nudge` moves the internal clock ±0.05 beat per press and repeat with `[`/`]`. `deck.cue.set` without `position` sets the cue point at the playhead (engine `deck.cue {action: set}`); with `position` it stores it there without moving the playhead (engine `deck.cue.set`), which is also how undo restores it. `deck.seek` `timeline: true` names an absolute `to` on the deck's edit-list timeline (engine 1.2). `library.history` `before` is a history session uid (the library pages past that session's `started_at`).
 
 | `id` | Label | Params | Scope | Flags | Keys |
 | --- | --- | --- | --- | --- | --- |
@@ -119,8 +124,8 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `deck.pause` | Pause | deck | engine | ws |  |
 | `deck.play_pause` | Play / pause | deck | engine | ws | X · , |
 | `deck.cue` | Cue (hold to preview) | deck, action | engine | ws | Z · M |
-| `deck.cue.set` | Set cue point here | deck | engine | wu |  |
-| `deck.seek` | Seek | deck, to, quantize? | engine | w |  |
+| `deck.cue.set` | Set cue point here | deck, position? | engine | wu |  |
+| `deck.seek` | Seek | deck, to, quantize?, timeline? | engine | w |  |
 | `deck.beat_jump` | Beat jump | deck, beats | engine | w | A · S · K · L |
 | `deck.tempo` | Set tempo | deck, bpm?, ratio?, ramp? (one of bpm \| ratio) | engine | w |  |
 | `deck.tempo.reset` | Reset tempo | deck | engine | w |  |
@@ -134,7 +139,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `deck.censor` | Censor | deck, on | engine | w |  |
 | `deck.trim` | Trim | deck, gain_db | engine | w |  |
 | `deck.trim.auto` | Auto-gain from loudness | deck | engine | w |  |
-| `deck.bend` | Pitch bend (nudge) | deck, delta | engine | w |  |
+| `deck.bend` | Pitch bend (nudge) | deck, delta | engine | w | D · F · H · J |
 | `deck.loop.set` | Set loop | deck, beats, start? | engine | w |  |
 | `deck.loop.toggle` | Loop on / off | deck, beats? | engine | w | V · / |
 | `deck.loop.halve` | Halve loop | deck | engine | w |  |
@@ -174,7 +179,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `mixer.master.gain` | Master level | gain | engine | w |  |
 | `clock.tempo` | Set master tempo | bpm?, beats_per_bar?, ramp? (one of bpm \| beats_per_bar) | engine | w |  |
 | `clock.tap` | Tap tempo | – | engine | w | Shift T |
-| `clock.nudge` | Nudge clock | beats | engine | w |  |
+| `clock.nudge` | Nudge clock | beats | engine | w | [ · ] |
 | `clock.source` | Clock source | source, deck? | engine | w |  |
 | `clock.master` | Make master deck | deck | engine | w |  |
 | `grid.quantize` | Launch quantize | value | engine | w |  |
@@ -224,7 +229,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `library.history.delete` | Delete history session | uid | library | whS |  |
 | `crate.list` | Crate tree | – | library | rh |  |
 | `crate.show` | Crate contents | crate, limit, cursor? | library | rh |  |
-| `crate.create` | New crate or folder | name, kind, parent?, position? | library | wuh | Ctrl N |
+| `crate.create` | New crate or folder | name, kind, parent?, position? | library | wuhS | Ctrl N |
 | `crate.create_smart` | New smart crate | name, parent?, smart | library | wuh |  |
 | `crate.build` | Build crate | name, parent?, tracks?, query?, chain? (one of tracks \| query \| chain) | library | wuh |  |
 | `crate.rename` | Rename crate | uid, name | library | wuh |  |
@@ -339,7 +344,7 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 | Global flag | Meaning |
 | --- | --- |
 | `--data-dir <dir>` | The app data dir (default: the app's, as [library](library.md#storage): `%APPDATA%\app.mint.studio`, `~/Library/Application Support/app.mint.studio`, `$XDG_DATA_HOME/app.mint.studio`; env `MINT_STUDIO_DATA_DIR` if set). Library, caches, models, runtime and the port file are all found under it. |
-| `--json` | stdout gets exactly one `control-response` per line per command run, nothing else; stderr is silent unless the CLI itself fails. Without it: human tables on stdout, progress on stderr. |
+| `--json` | stdout gets exactly one `control-response` per line per command run, nothing else; stderr is silent unless the CLI itself fails. Without it: human tables on stdout (tracks, commands, crates, suggestions; other results as indented JSON; nothing for a null result or an engine command's acknowledgement `{applied_frame, late?}`), errors and progress on stderr. |
 | `--headless` | Never attach; run in-process (`no_app` for commands that are not `headless`). |
 | `--allow-live` | Sent in `hello`; lifts [Booth rules](#booth-rules). |
 | `--detach` | Job commands return the job id at once (attached only). |
@@ -368,6 +373,7 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 | `mint track tag <track>… [--add <category>/<tag>]… [--remove <category>/<tag>]…` | `track.tag` (unknown tags created) | yes |
 | `mint track rate <track>… <0-5>` | `track.rate` | yes |
 | `mint track cues <track> [--set <cues json>]` | `track.cues` / `track.cues.put` | yes |
+| `mint track edit <track> --name <name> --bars <first>:<count>… [--uid <edit>]` | `track.grid` and `track.show` (the effective grid's bars), then `track.edit.put`: each `--bars` is a region in play order, bar 1 starting at the first downbeat of the grid override (beats form), else of the analysis; a tempo-marker override is refused (give source beats with `track.edit.put`). `--uid` replaces that edit list | yes |
 | `mint analyze (<path\|track>… \| --crate <crate> \| --all) [--jobs n] [--force]` | `analysis.run` (`--jobs` 1–16, default the analysis queue's) | yes |
 | `mint stems status` | `stems.status` | yes |
 | `mint stems setup [--model <id>] [--analysis] [--accept-license]` | `stems.setup.plan`, then `stems.setup.consent` (only with `--accept-license`; otherwise a `needs_consent` step exits 1 after the plan, whose response carries the licence; the licence line goes to stderr except with `--json`) and `stems.setup.install` | yes |
@@ -383,7 +389,7 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 
 Commands that need a running app: every `engine` scope command (`deck.*`, `mixer.*`, `clock.*`, `grid.*`, `clip.load/unload/launch/mode/capture`, `fx.*`, `set.preview`, `set.play`, `set.stop`, `export.record`), every `view.*`, `app.undo`, `app.redo`, `app.output.*`, `app.quit`. Everything else runs headless.
 
-**Offline render** (`export.track`, `export.set`) needs no app and no device: the executor creates an in-process engine with no output (`output.state.mode: "none"`) and runs `export.start` on it. `export.track`: `deck.load` of the track's done stems (missing stems are split first, as part of the job), its effective beat grid (grid override, else analysis), `deck.edit.set` with the edit list's regions when `edit` is given, `deck.play` at frame 0; `duration_frames` is the edit timeline's length, or the track's. Default `sample_rate` is the track's own (44100 or 48000, else 48000), `bit_depth` 16. `export.set`: `automix::compile` of the set's arrangement for offline, at 48000 by default. An existing output file is replaced; the path's folder must exist (`failed`/`io_error`).
+**Offline render** (`export.track`, `export.set`) needs no app and no device: the executor creates an in-process engine with no output (`output.state.mode: "none"`) and runs `export.start` on it. `export.track`: `deck.load` of the track's done stems (missing stems are split first, as part of the job), its effective beat grid (grid override, else analysis), `deck.edit.set` with the edit list's regions when `edit` is given, `deck.play` at frame 0; `duration_frames` is the edit timeline's length, or the track's. `export.set`: `automix::compile` of the set's arrangement for offline. **Default format** (both commands, offline and in the app alike): `bit_depth` 24, `sample_rate` the track's own for `export.track` (that of its stems, 44100 or 48000, else 48000), 48000 for `export.set`. 24-bit keeps the headroom of gain, EQ and effects without dither (the engine renders 16, 24 or 32; recordings default to 24 too); pass `bit_depth: 16` for older players; the rate never depends on the live output device, so a render is the same with or without the app. Club export renders edits at 16-bit for CDJ-safe files (docs/library.md). An existing output file is replaced; the path's folder must exist (`failed`/`io_error`).
 
 ### Scripts (`app.script`, `mint script`)
 
@@ -400,7 +406,7 @@ A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `
 - **Port file** `<data dir>/control/port.json` (`control-port-file`): `pid`, `port`, `token` (32 random bytes, base64url, new each start), `app_version`, `channel` `{major: 1, minor: 0}`, `started_at`. Written to a temp file and renamed; created readable by the user only (mode 0600 on macOS and Linux, an ACL granting only the current user on Windows); removed on clean exit. A port file whose `pid` is gone is stale: clients send nothing to its port. A second app instance that finds a live port file does not start a channel; live means the pid runs and its port answers the token with `welcome` (any refusal there comes from another process holding the port).
 - **Handshake**: the client sends `hello {channel, token, client {kind: cli | mcp, name}, allow_write?, allow_live?, grants?}` within 2 s; the token is compared in constant time. Wrong token: `closing {reason: auth_failed}`; another major: `version_mismatch`. Success: `welcome {app_version, channel, workspace, registry_revision}`. `allow_write` defaults to true for `cli`, false for `mcp`; `allow_live` to false.
 - **Then**: `request {request}` (with `id`) → `response {response}`; `subscribe {events}` with `workspace` (`workspace.changed`), `jobs` (`job.progress` at most 4 a second per job, `job.done`), `library` (`library.changed`), `decks` (`deck.state` throttled to 4 Hz), `clock` (`clock.state` at 4 Hz), `grid` (`clip.state`) → `event {event, payload}`. Requests of one connection run in order; a job request does not block later requests on the same connection.
-- **Limits**: 8 authenticated connections (`too_many_clients`); a connection counts once its `hello` is accepted, and the `hello` must arrive within 2 s of connecting in total, however slowly it is sent (`timeout`); at most 32 connections may be waiting for theirs (`too_many_clients`), 1 MiB per message (`message_too_large`), no message for 5 minutes closes it (`timeout`). `app_quit` is sent before the app exits.
+- **Limits**: 8 authenticated connections (`too_many_clients`); a connection counts once its `hello` is accepted, and the `hello` must arrive within 2 s of connecting in total, however slowly it is sent (`timeout`); at most 32 connections may be waiting for theirs (`too_many_clients`), 1 MiB per message (`message_too_large`), no message for 5 minutes closes it (`timeout`). `app_quit` is sent before the app exits, after the `app.quit` response. A client whose `app.quit` was sent and whose channel then closed before the response came takes the close as the response: `ok` with result `{}`; any other request on a closed channel is `no_app`.
 - **Clients**: the server keeps the list of authenticated connections, in the order they connected, for the app's "Remote control" indicator: per connection `kind` (`cli` or `mcp`), `name` (from `hello`), `allow_write` and `allow_live` (after the defaults above) and `connected_at` (RFC 3339 UTC, milliseconds, when its `welcome` was sent). A connection joins when its `welcome` is sent and leaves when it closes; each change calls the shell's listener with the whole list. Grants and tokens are never in it.
 - **Audit**: the app logs each remote request as client kind and name, command id and outcome code; never params (they can hold paths and library data).
 

@@ -10,7 +10,7 @@ import { useHint } from "../../shell/hints";
 import { padKey, type PadKey as CellKey } from "../../state/pads";
 import { CLIP_MIME, PAD_MIME, usePadActions } from "./clipDrag";
 import { playedFor } from "./padActions";
-import { Pad } from "./Pad";
+import { Pad, type WaitProgress } from "./Pad";
 import { PadIcon } from "./PadIcon";
 import {
   beatsUntil, blinkOn, countdownText, focusable, gridColumns, isBusy, keyForPad, moveCursor, padForKey, padLook, padName, passBeat, passFraction,
@@ -19,6 +19,24 @@ import {
 import { clipWave, libraryLists, padAnchors, padView, type Wave } from "./padView";
 
 const cellId = (row: number, col: ColumnId) => `${row}:${col}`;
+/** The screen-reader names of the row control columns' headers; the first also says what the stop column is. */
+const CONTROL_HEADER: Readonly<Record<Exclude<ColumnId, number>, string>> = { stop: "Row controls: stop", mute: "Mute", cue: "Headphone cue", gain: "Level" };
+
+/**
+ * What the frame loop last wrote to each node, so it touches the DOM only when a value changes: an unchanged write still invalidates
+ * style and layout, and at 60 writes a second on 64 pads and 8 meters that is most of the main thread.
+ */
+const written = new WeakMap<Element, Map<string, string>>();
+function write(node: Element, key: string, value: string, apply: () => void): void {
+  let seen = written.get(node);
+  if (!seen) {
+    seen = new Map();
+    written.set(node, seen);
+  }
+  if (seen.get(key) === value) return;
+  seen.set(key, value);
+  apply();
+}
 const ROW_GAIN_STEP = 0.05;
 const clampGain = (gain: number) => Math.round(Math.max(0, Math.min(1.5, gain)) * 100) / 100;
 
@@ -373,14 +391,13 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
 
   // Progress rings, countdowns, the clock-locked blink and the row meters: drawn on the shared frame loop, never through React state.
   const anchors = padAnchors(studio);
-  const spoken = useRef(new Map<CellKey, string>());
   useFrame(() => {
-    const element = root.current;
-    if (!element) return;
+    if (!root.current) return;
     const state = studio.state.get();
     const beat = studio.liveClockBeat();
     const bpm = state.clock?.bpm ?? 120;
-    element.dataset.blink = beat === null || blinkOn(beat, bpm) ? "on" : "off";
+    // The blink lives on the queued and stopping pads themselves, so a flip restyles those pads and not the whole grid.
+    const blink = beat === null || blinkOn(beat, bpm) ? "on" : "off";
     const { byUid: catalog } = latest.current;
     for (const row of PAD_INDICES) for (const column of PAD_INDICES) {
       const key = padKey(row, column);
@@ -402,32 +419,39 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
         });
         const total = Math.max(1, Math.ceil(cell.beats ?? 1));
         const at = passBeat(fraction, cell.beats ?? 1);
-        node.querySelector<SVGRectElement>(".pad-ring rect")?.style.setProperty("stroke-dashoffset", String(100 - fraction * 100));
-        if (live) live.textContent = String(at);
-        if (of) of.textContent = `/${total}`;
+        const offset = (100 - fraction * 100).toFixed(1);
+        const scale = fraction.toFixed(3);
+        const ring = node.querySelector<SVGRectElement>(".pad-ring rect");
+        if (ring) write(ring, "offset", offset, () => ring.style.setProperty("stroke-dashoffset", offset));
+        const bar = node.querySelector<HTMLElement>(".pad-count > span");
+        if (bar) write(bar, "scale", scale, () => bar.style.setProperty("transform", `scaleX(${scale})`));
+        if (live) write(live, "text", String(at), () => { live.textContent = String(at); });
+        if (of) write(of, "text", `/${total}`, () => { of.textContent = `/${total}`; });
         label = padName({ row, column, cell, clip, beat: at, countdown: null });
       } else {
+        write(node, "blink", blink, () => { node.dataset.blink = blink; });
         const left = cell.atBeat === null ? 0 : beatsUntil(cell.atBeat, now);
         const span = anchor && cell.atBeat !== null ? Math.max(1e-6, cell.atBeat - anchor.beat) : 1;
-        node.querySelector<HTMLElement>(".pad-count > span")?.style.setProperty("transform", `scaleX(${Math.max(0, Math.min(1, 1 - left / span))})`);
+        const scale = Math.max(0, Math.min(1, 1 - left / span)).toFixed(3);
+        const bar = node.querySelector<HTMLElement>(".pad-count > span");
+        if (bar) write(bar, "scale", scale, () => bar.style.setProperty("transform", `scaleX(${scale})`));
         const text = countdownText(left);
-        if (live) live.textContent = text;
-        if (of) of.textContent = "";
+        if (live) write(live, "text", text, () => { live.textContent = text; });
+        if (of) write(of, "text", "", () => { of.textContent = ""; });
         label = padName({ row, column, cell, clip, beat: null, countdown: Math.ceil(left - 1e-6) });
       }
-      if (spoken.current.get(key) !== label) {
-        spoken.current.set(key, label);
-        node.setAttribute("aria-label", label);
-      }
+      write(node, "label", label, () => node.setAttribute("aria-label", label));
     }
     const meter = studio.meter.get();
     for (const row of PAD_INDICES) {
       const bar = cells.current.get(`meter:${row}`);
       if (!bar) continue;
       const peak = meter?.rows[row];
-      const level = Math.min(1, Math.max(peak?.[0] ?? 0, peak?.[1] ?? 0));
-      bar.style.transform = `scaleX(${level})`;
-      bar.dataset.clip = (peak?.[0] ?? 0) > 1 || (peak?.[1] ?? 0) > 1 ? "true" : "false";
+      // Levels to the nearest 1 %: finer steps are invisible on a 3 px bar and would restyle it every frame.
+      const level = (Math.round(Math.min(1, Math.max(peak?.[0] ?? 0, peak?.[1] ?? 0)) * 100) / 100).toFixed(2);
+      const clipped = (peak?.[0] ?? 0) > 1 || (peak?.[1] ?? 0) > 1 ? "true" : "false";
+      write(bar, "level", level, () => { bar.style.transform = `scaleX(${level})`; });
+      write(bar, "clip", clipped, () => { bar.dataset.clip = clipped; });
     }
   }, root);
 
@@ -437,7 +461,8 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
   const tabbable = (row: number, col: ColumnId) => cursor.row === row && cursor.col === col;
   const naming = clips.state === "pending";
   const wait = view.wait;
-  const waitBars = useStudio((state) => (wait ? Math.max(0, wait.until - (playedFor(state.decks[wait.deck]) ?? 0)) : null));
+  const waitDone = useStudio((state) => (wait ? Math.max(0, Math.min(wait.choice.bars, wait.choice.bars - (wait.until - (playedFor(state.decks[wait.deck]) ?? 0)))) : null));
+  const waitProgress: WaitProgress | null = useMemo(() => (wait && waitDone !== null ? { done: waitDone, bars: wait.choice.bars } : null), [wait, waitDone]);
 
   return (
     <div
@@ -459,9 +484,9 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
       }}
     >
       <div role="row" className="pad-grid-row pad-grid-head">
-        {rowControls.map((control, at) => (
+        {rowControls.map((control) => (
           <div key={control} role="columnheader" className="pad-corner">
-            {at === 0 ? <span className="visually-hidden">Row controls</span> : null}
+            <span className="visually-hidden">{CONTROL_HEADER[control]}</span>
           </div>
         ))}
         {PAD_INDICES.map((column) => (
@@ -523,7 +548,7 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
                 tabbable={tabbable(row, column)}
                 keyLabel={keyForPad(view.keys, { row, column }, view.focus)}
                 capturing={view.captures[key] === true}
-                waitBars={view.wait !== null && view.wait.row === row && view.wait.column === column ? waitBars : null}
+                wait={view.wait !== null && view.wait.row === row && view.wait.column === column ? waitProgress : null}
                 armed={view.capturing}
                 staged={staged}
                 holding={deleting === key}

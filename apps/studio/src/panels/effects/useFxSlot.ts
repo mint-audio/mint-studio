@@ -62,11 +62,17 @@ export interface SlotModel {
   readonly error: string | null;
   /** Echo-out was pressed and the deck still plays: it pauses at its next beat. */
   readonly releasing: boolean;
+  /**
+   * Why echo-out cannot run on this slot now, or null when it can. An empty slot can: echo-out loads the catalog's first unit with echo out.
+   * Master slots have no echo-out (null is meaningless there; the button is not shown).
+   */
+  readonly releaseBlocked: string | null;
   chooseUnit(unit: string | null): Promise<boolean>;
   setOn(on: boolean): Promise<boolean>;
   setMix(mix: number): Promise<boolean>;
   setParam(param: number, value: number): Promise<boolean>;
   setStems(stems: readonly StemName[]): Promise<boolean>;
+  /** Echo-out in one press: fills an empty slot with the catalog's first echo-out unit, makes it audible and on, then releases the deck. */
   release(): Promise<boolean>;
 }
 
@@ -77,6 +83,15 @@ const ALL_STEMS: readonly StemName[] = STEM_NAMES;
  */
 export const AUDIBLE_MIX = 0.5;
 const NO_UNITS: readonly FxUnit[] = [];
+
+/** Why echo-out cannot run: no song, the slot's unit has none (or is not in the catalog), or an empty slot and no unit in the catalog has one. */
+export function releaseBlock(unitId: string | null, unit: FxUnit | undefined, catalog: readonly FxUnit[], live: boolean): string | null {
+  if (unitId !== null && !unit) return "This engine's effect catalog lacks the slot's effect";
+  if (unit && !unit.release) return `${unit.name} has no echo out: choose an effect marked with the echo icon`;
+  if (unitId === null && !catalog.some((one) => one.release)) return "No effect in this engine's catalog has echo out";
+  if (!live) return "Load a song on the deck first";
+  return null;
+}
 
 /** What a slot shows and the registry commands it runs (`fx.deck.*`, `fx.master.*`), with the slot's refusal kept for its line. */
 export function useFxSlot(target: SlotTarget): SlotModel {
@@ -108,6 +123,7 @@ export function useFxSlot(target: SlotTarget): SlotModel {
   const stems = held.stems ? (held.stems as readonly StemName[]) : ALL_STEMS;
   const unitParams = (unit: string | null, chosen: readonly StemName[]) =>
     target.kind === "deck" && chosen.length < ALL_STEMS.length ? { ...where, unit, stems: chosen } : { ...where, unit };
+  const unit = held.unit === null ? undefined : catalog.find((one) => one.id === held.unit);
 
   return {
     target,
@@ -115,7 +131,7 @@ export function useFxSlot(target: SlotTarget): SlotModel {
     short: slotShort(target),
     catalog,
     unitId: held.unit,
-    unit: held.unit === null ? undefined : catalog.find((one) => one.id === held.unit),
+    unit,
     stems,
     on,
     mix,
@@ -124,6 +140,7 @@ export function useFxSlot(target: SlotTarget): SlotModel {
     canRelease,
     error,
     releasing: released && playing,
+    releaseBlocked: releaseBlock(held.unit, unit, catalog, live),
     chooseUnit: async (unit) => {
       const ok = await run(`${group}.unit`, unitParams(unit, mixOnly ? ALL_STEMS : stems));
       return ok && unit !== null && mix === 0 ? run(`${group}.mix`, { ...where, mix: AUDIBLE_MIX }) : ok;
@@ -136,6 +153,11 @@ export function useFxSlot(target: SlotTarget): SlotModel {
     setParam: (param, value) => run(`${group}.param`, { ...where, param, value }),
     setStems: (next) => run(`${group}.unit`, unitParams(held.unit, next)),
     release: async () => {
+      const echo = held.unit === null ? catalog.find((one) => one.release) : unit;
+      if (!echo?.release) return false;
+      if (held.unit === null && !(await run(`${group}.unit`, unitParams(echo.id, mixOnly ? ALL_STEMS : stems)))) return false;
+      if (mix === 0 && !(await run(`${group}.mix`, { ...where, mix: AUDIBLE_MIX }))) return false;
+      if (!on && !(await run(`${group}.on`, { ...where, on: true }))) return false;
       const ok = await run("fx.deck.release", where);
       if (ok) setReleased(true);
       return ok;

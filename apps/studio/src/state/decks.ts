@@ -23,6 +23,9 @@ export interface DeckTransport {
   readonly sync: "off" | "tempo" | "phase";
   readonly syncLocked: boolean;
   readonly epoch: number;
+  /** The loaded track's hash (`deck.loaded`), from its stems or its mix file; null before a load. */
+  readonly trackHash: string | null;
+  /** The stems the engine plays; null before a load and on a mix-only deck. */
   readonly stems: StemCacheRef | null;
   /** 1.2: the master clock follows this deck. */
   readonly master: boolean;
@@ -78,6 +81,10 @@ export interface DeckSlot {
   readonly cached: boolean;
   readonly run: StemRun | null;
   readonly failure: Failure | null;
+  /** The split of a deck that plays its full mix finished: the stems it can switch to (`Studio.swapToStems`), null otherwise. */
+  readonly stemsReady: StemCacheRef | null;
+  /** Why the split of a deck that plays its full mix failed; the deck keeps playing the mix. */
+  readonly splitFailure: Failure | null;
   readonly transport: DeckTransport;
   /** The beat grid the deck plays (analysis or the library's override, then every `deck.beatgrid.changed`), in track seconds. */
   readonly grid: BeatGrid | null;
@@ -94,13 +101,13 @@ export interface DeckSlot {
 
 export const IDLE_TRANSPORT: DeckTransport = {
   playing: false, positionFrame: 0, durationFrames: 0, sampleRate: 48000, bpm: null, tempoRatio: 1, pitchSemitones: 0, beat: null, bar: null, step: null,
-  beatsPerBar: 4, keylock: false, loop: null, sync: "off", syncLocked: false, epoch: 0, stems: null, master: false, quantize: false, reverse: false,
+  beatsPerBar: 4, keylock: false, loop: null, sync: "off", syncLocked: false, epoch: 0, trackHash: null, stems: null, master: false, quantize: false, reverse: false,
   trimDb: 0, slip: { on: false, shadowBeat: null }, edit: null,
 };
 
 export const emptySlot = (): DeckSlot => ({
   stage: "empty", track: null, pluginId: null, trackUid: null, jobId: null, splitStage: null, splitFraction: 0, etaSeconds: null, cached: false, run: null,
-  failure: null, transport: IDLE_TRANSPORT, grid: null, cues: {}, cuePoint: null, savedLoops: {}, edit: null, analysis: null, error: null,
+  failure: null, stemsReady: null, splitFailure: null, transport: IDLE_TRANSPORT, grid: null, cues: {}, cuePoint: null, savedLoops: {}, edit: null, analysis: null, error: null,
 });
 
 /** The deck count of a profile: the engine always has four decks, the count decides which are shown. */

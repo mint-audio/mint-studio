@@ -3,9 +3,7 @@ import {
   AutomixError, HostError, type Accelerator, type AuthState, type AutomixArrangement, type AutomixBridge, type AutomixDiagnostic, type AutomixStatus, type HardwareBridge,
   type HardwareNotice, type HardwareSnapshot, type HostBridge, type PluginErrorCode, type PluginInfo, type PreparedTrack, type SourceBrowse, type StemJobEvent, type Track,
 } from "./host";
-import type { StemCacheRef } from "./engine";
 import { subscribe } from "./tauri/ipc";
-import { parseWaveform, type WaveformData } from "./waveform";
 
 const TREE_DEPTH = 3;
 const TREE_TRACKS = 500;
@@ -144,15 +142,6 @@ export class TauriHost implements HostBridge {
       if (event.type === "stems.started") this.lastRun = { provider: event.provider, state: "active", reason: event.device };
       listener(event);
     });
-  }
-
-  async waveform(stems: StemCacheRef): Promise<WaveformData> {
-    try {
-      return parseWaveform(await invoke<ArrayBuffer>("track_waveform", { trackHash: stems.track_hash, modelId: stems.model_id }));
-    } catch (error) {
-      const message = isRecord(error) && typeof error.message === "string" ? error.message : error instanceof Error ? error.message : String(error);
-      throw new HostError(isRecord(error) && error.code === "stems_not_ready" ? "not_found" : "internal", "stems", "Waveform", message);
-    }
   }
 
   /** Only what the splitter has reported: the runtime is probed when a split runs, not at startup. */

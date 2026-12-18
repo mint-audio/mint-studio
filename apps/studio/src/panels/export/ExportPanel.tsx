@@ -7,12 +7,12 @@ import { RekordboxExchange } from "./RekordboxExchange";
 import { Recordings } from "./Recordings";
 
 const TABS: readonly { readonly id: ExportTab; readonly label: string }[] = [
-  { id: "club", label: "Export for club" },
+  { id: "club", label: "Prepare for rekordbox" },
   { id: "rekordbox", label: "rekordbox XML" },
   { id: "recordings", label: "Recordings" },
 ];
 
-/** The Export sheet (Studio): Export for club, rekordbox XML exchange and the recordings of the mix (DESIGN.md, Export). */
+/** The Export sheet (Studio): Prepare for rekordbox (club export), rekordbox XML exchange and the recordings of the mix (DESIGN.md, Export). */
 export function ExportPanel() {
   const services = useServices();
   const form = exportForm(services);

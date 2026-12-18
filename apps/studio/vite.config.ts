@@ -8,6 +8,8 @@ export default defineConfig({
   resolve: { preserveSymlinks: true },
   server: { port: 1420, strictPort: true, fs: { allow: ["../.."] } },
   build: { target: "es2022", sourcemap: false },
+  // The workspace's own packages are source, not prebuilt dependencies: pre-bundling them would serve a stale copy after an edit.
+  optimizeDeps: { exclude: ["@mint-studio/ui", "@mint-studio/theme"] },
   test: {
     environment: "jsdom",
     // One jsdom per worker, a fresh context per file: environment setup stops dominating the run and loaded workers stop timing out.

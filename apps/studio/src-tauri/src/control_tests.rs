@@ -48,7 +48,7 @@ fn fixture_with(name: &str, live: Live) -> Fixture {
     let setup = Arc::new(SetupService::new(dirs, root.join("stem-sources.json"), splitter.clone(), Arc::new(|_| {})));
     let sample_rate = Arc::new(Mutex::new(48_000));
     let suggester = Arc::new(Suggester::new(service.clone(), analysis.clone(), root.join("cache"), live.clone(), Automix::default(), sample_rate.clone()));
-    let services = Services { library: service, analysis, plugins, splitter, setup, suggester, live, cache_dir: root.join("cache"), sample_rate };
+    let services = Services { library: service, analysis, plugins, splitter, setup, suggester, live, cache_dir: root.join("cache") };
     let (sender, requests) = channel();
     let sender = Mutex::new(sender);
     let clients: Arc<Mutex<Vec<Vec<ConnectedClient>>>> = Arc::default();
@@ -225,6 +225,17 @@ fn an_attached_cli_finds_and_adds_files_and_is_listed_while_connected() {
     assert_eq!(f.clients.lock().unwrap().last().map(Vec::len), Some(0), "the listener heard the client leave");
 }
 
+#[test]
+fn stopping_removes_the_port_file() {
+    let f = fixture("control-stop");
+    f.control.serve();
+    let port = f.root.join("data").join("control").join("port.json");
+    assert!(port.is_file(), "serving writes the port file");
+    f.control.stop();
+    assert!(!port.exists(), "a clean quit removes it");
+    assert!(f.control.clients().is_empty());
+}
+
 /// An offline engine only advances when it is rendered; this stands in for the audio callback.
 struct Render;
 impl Pump for Render {
@@ -268,17 +279,23 @@ fn undo_puts_a_cue_point_back_while_the_deck_plays() {
     assert_eq!(undone["ok"], true, "{undone}");
     eventually("the old cue point", || cue_ms().is_some_and(|ms| (ms - first).abs() < 1.0));
     assert!(live.state().deck(1).is_playing(), "putting the cue point back does not stop the deck");
+
+    let stored = run(&f, "deck.cue.set", json!({"deck": 1, "position": {"ms": 250}}));
+    assert_eq!((stored["ok"].clone(), stored["undo"].clone()), (json!(true), json!(true)), "{stored}");
+    eventually("the cue point at the given position", || cue_ms().is_some_and(|ms| (ms - 250.0).abs() < 10.0));
+    assert!(live.state().deck(1).is_playing(), "storing a cue point elsewhere leaves the deck playing");
 }
 
 #[test]
 fn a_preview_outside_one_to_sixteen_bars_is_refused() {
     let f = fixture("control-preview-bars");
     let (from, to) = ("01JAAAAAAAAAAAAAAAAAAAAAAA", "01JBBBBBBBBBBBBBBBBBBBBBBB");
-    for bars in [json!({"lead_bars": 0}), json!({"tail_bars": 0})] {
+    // The registry's params schema holds both to 1..16 bars, so the executor refuses before automix sees the request.
+    for (bars, param) in [(json!({"lead_bars": 0}), "/lead_bars"), (json!({"tail_bars": 0}), "/tail_bars")] {
         let mut params = json!({"from": from, "to": to});
         params.as_object_mut().unwrap().extend(bars.as_object().unwrap().clone());
         let refused = run(&f, "set.preview", params);
-        assert_eq!((refused["error"]["domain"].clone(), refused["error"]["domain_code"].clone()), (json!("automix"), json!("request")), "{refused}");
+        assert_eq!((refused["error"]["code"].clone(), refused["error"]["param"].clone()), (json!("invalid_params"), json!(param)), "{refused}");
     }
 }
 

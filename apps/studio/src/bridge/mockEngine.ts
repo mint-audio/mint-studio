@@ -1,5 +1,5 @@
 import {
-  ENGINE_FEATURES, EngineCommandError, PAD_INDICES, STEM_NAMES, type At, type ControlValue, type DeckId, type EngineBridge, type EngineCommand,
+  cancelled, ENGINE_FEATURES, EngineCommandError, PAD_INDICES, STEM_NAMES, type At, type ChangedBeatGrid, type ControlValue, type DeckId, type EngineBridge, type EngineCommand,
   type EngineEvent, type EngineMessage, type FxSlot, type MasterFxSlot, type PadIndex, type Peak, type Position, type Quantize, type StemName,
 } from "./engine";
 import { MockClock, Refusal, Tapper, glideAt, type ClockLead, type EventBody, type Glide } from "./mockEngineClock";
@@ -46,6 +46,8 @@ interface MockDeck {
   grid: MockGrid | null;
   /** The grid `deck.load` gave, for `deck.beatgrid.reset`. */
   loadGrid: MockGrid | null;
+  /** The track hash of the load in place. */
+  trackHash: string | null;
   cue: number;
   ratio: number;
   glide: Glide | null;
@@ -157,7 +159,7 @@ export class MockEngine implements EngineBridge {
   private connected = false;
   private started = false;
   private device: boolean;
-  private failNext = false;
+  private failNext = 0;
   private failNextClip = false;
   private recording: { path: string; since: number } | null = null;
   private recordings = 0;
@@ -244,12 +246,18 @@ export class MockEngine implements EngineBridge {
     this.later(this.connectMs, () => this.connect());
   }
 
-  /** The next `deck.load` fails with `io_error`. */
-  failNextLoad(): void {
-    this.failNext = true;
+  /** The next `loads` `deck.load`s fail with `io_error` (a load that plays the full mix first is two: the mix, then its stems). */
+  failNextLoad(loads = 1): void {
+    this.failNext = loads;
   }
 
   /** The next `clip.load` fails with `io_error` once the worker has tried to read the file. */
+  /** Demo and test control, for the mock executor's undo: the track a deck holds (its hash) and its grid now. */
+  deckGrid(id: DeckId): { readonly trackHash: string | null; readonly grid: ChangedBeatGrid | null } {
+    const deck = this.decks.get(id);
+    return { trackHash: deck?.trackHash ?? null, grid: deck?.grid?.wire() ?? null };
+  }
+
   failNextClipLoad(): void {
     this.failNextClip = true;
   }
@@ -276,7 +284,7 @@ export class MockEngine implements EngineBridge {
     this.masterFx.splice(0, 2, emptySlot(), emptySlot());
     for (const id of ALL_DECKS) {
       this.decks.set(id, {
-        id, loaded: false, ready: false, playing: false, playSince: 0, position: 0, epoch: 0, duration: 1, mix: false, grid: null, loadGrid: null, cue: 0,
+        id, loaded: false, ready: false, playing: false, playSince: 0, position: 0, epoch: 0, duration: 1, mix: false, grid: null, loadGrid: null, trackHash: null, cue: 0,
         ratio: 1, glide: null, pitch: 0, keylock: true, sync: "off", syncTo: null, loop: null, roll: null, preview: null, heldCue: false, hotcues: new Map(),
         saved: new Map(), quantize: false, slip: false, reverse: false, censor: false, shadow: null, trim: 0, timeline: null, region: 0, jog: 0, jump: null,
         releaseAt: null, tail: null, fx: [emptySlot(), emptySlot(), emptySlot(), emptySlot()], fxStems: [STEM_NAMES, STEM_NAMES, STEM_NAMES, STEM_NAMES],
@@ -792,6 +800,7 @@ export class MockEngine implements EngineBridge {
           if (command.match.client !== undefined && command.match.client !== "ui") continue;
           this.scheduled.splice(this.scheduled.indexOf(waiting), 1);
           this.emit({ event: "schedule.cancelled", seq: waiting.seq, client: "ui", ...(waiting.tag === undefined ? {} : { tag: waiting.tag }) });
+          waiting.reject(cancelled(waiting.tag));
         }
         return;
       case "deck.load":
@@ -800,7 +809,7 @@ export class MockEngine implements EngineBridge {
       case "deck.eject": {
         const deck = this.deck(command.deck);
         Object.assign(deck, {
-          loaded: false, ready: false, playing: false, position: 0, epoch: deck.epoch + 1, grid: null, loadGrid: null, roll: null, preview: null, heldCue: false,
+          loaded: false, ready: false, playing: false, position: 0, epoch: deck.epoch + 1, grid: null, loadGrid: null, trackHash: null, roll: null, preview: null, heldCue: false,
           shadow: null, timeline: null, jump: null, releaseAt: null, tail: null, censor: false, reverse: false, glide: null,
         });
         this.clearMarks(deck);
@@ -835,6 +844,12 @@ export class MockEngine implements EngineBridge {
       case "deck.cue":
         this.cue(this.requireReady(command.deck), command.action);
         return;
+      case "deck.cue.set": {
+        const deck = this.requireReady(command.deck);
+        deck.cue = this.toFrame(deck, command.position);
+        this.emitCues(deck);
+        return;
+      }
       case "deck.seek":
         this.seek(command);
         return;
@@ -1188,8 +1203,8 @@ export class MockEngine implements EngineBridge {
 
   private load(command: Extract<EngineCommand, { cmd: "deck.load" }>, seq: number): void {
     const id = command.deck;
-    if (this.failNext) {
-      this.failNext = false;
+    if (this.failNext > 0) {
+      this.failNext -= 1;
       throw new Refusal("io_error", "The file could not be decoded.", { deck: id });
     }
     if (Boolean(command.stems) === Boolean(command.mix)) throw new Refusal("invalid_value", "A load names exactly one of stems or mix.", { deck: id });
@@ -1222,6 +1237,7 @@ export class MockEngine implements EngineBridge {
     this.later(this.loadMs, () => {
       if (deck.epoch !== epoch) return;
       deck.loaded = true;
+      deck.trackHash = command.stems?.track_hash ?? command.mix!.track_hash;
       deck.cue = cue;
       for (const [index, frame] of cues) deck.hotcues.set(index, frame);
       for (const [index, loop] of loops) deck.saved.set(index, loop);

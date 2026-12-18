@@ -35,6 +35,16 @@ export interface Preview {
   readonly state: "pending" | "playing";
 }
 
+/** A stem split of lineup songs under way: one song at a time, `done` of `total` finished, `title` the one splitting now. */
+export interface Splitting {
+  readonly done: number;
+  readonly total: number;
+  readonly failed: number;
+  readonly title: string;
+  /** Asked to stop: the song splitting now finishes, the rest are left. */
+  readonly stopping: boolean;
+}
+
 export interface SetState {
   readonly lineup: readonly LineupSong[];
   /** Songs being looked up before they join the lineup. */
@@ -51,6 +61,9 @@ export interface SetState {
   readonly current: number;
   /** The planning or saving under way, in words. */
   readonly busy: string | null;
+  readonly splitting: Splitting | null;
+  /** The last stem split's failures, shown beside the split action with a retry. */
+  readonly splitFailure: Failure | null;
   readonly failure: Failure | null;
   readonly playing: AutomixStatus | null;
   readonly preview: Preview | null;
@@ -67,7 +80,7 @@ export const ZOOMS = [0.25, 0.35, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16] as c
 const POLL_MS = 1000;
 
 const initial = (): SetState => ({
-  lineup: [], adding: 0, options: DEFAULT_OPTIONS, seed: 1, name: "", saved: null, dirty: false, revisions: [], current: -1, busy: null, failure: null,
+  lineup: [], adding: 0, options: DEFAULT_OPTIONS, seed: 1, name: "", saved: null, dirty: false, revisions: [], current: -1, busy: null, splitting: null, splitFailure: null, failure: null,
   playing: null, preview: null, selected: null, sets: { state: "pending" }, pxPerBeat: 2,
 });
 
@@ -195,6 +208,52 @@ export class SetController {
     } catch (error) {
       this.update({ failure: failureOf("Analysis did not start", error) });
     }
+  }
+
+  /**
+   * Splits the stems of the lineup songs that lack only stems (the registry's `stems.split`, one song at a time so the panel can count),
+   * then, when a set is planned, replans around it so the newly split songs are placed. A song whose split fails is counted and left out.
+   */
+  async splitStems(): Promise<void> {
+    if (this.state.get().splitting) return;
+    const songs = this.state.get().lineup.filter((song) => unusableReason(song) === "No stems yet");
+    if (songs.length === 0) return;
+    this.update({ splitting: { done: 0, total: songs.length, failed: 0, title: songs[0]!.title, stopping: false }, splitFailure: null });
+    let failed = 0;
+    let lastFailure = "";
+    const split: Uid[] = [];
+    for (const [at, song] of songs.entries()) {
+      const now = this.state.get().splitting;
+      if (!now || now.stopping) break;
+      this.update({ splitting: { ...now, done: at, title: song.title } });
+      try {
+        resultOf(await this.services.commands.run("stems.split", { tracks: [song.uid] }));
+        split.push(song.uid);
+      } catch (error) {
+        failed += 1;
+        lastFailure = `${song.title}: ${error instanceof Error ? error.message : String(error)}`;
+        this.update({ splitting: { ...this.state.get().splitting!, failed } });
+      }
+    }
+    this.update({ splitting: null });
+    const words = (count: number) => `${count} ${count === 1 ? "song" : "songs"}`;
+    if (split.length > 0) {
+      try {
+        await this.reloadSongs(split);
+      } catch (error) {
+        this.update({ splitFailure: failureOf("The lineup did not refresh after the split", error) });
+        return;
+      }
+      this.services.studio.announce(`Split the stems of ${words(split.length)} for the set.`);
+      if (this.arrangement) await this.plan("replan");
+    }
+    if (failed > 0) this.update({ splitFailure: { title: `${words(failed)} could not be split`, message: lastFailure, code: "split_failed" } });
+  }
+
+  /** Stops a stem split after the song splitting now. */
+  stopSplitting(): void {
+    const splitting = this.state.get().splitting;
+    if (splitting) this.update({ splitting: { ...splitting, stopping: true } });
   }
 
   setOptions(change: Partial<SetOptions>): void {
@@ -536,6 +595,10 @@ export class SetController {
 
   dismissFailure(): void {
     this.update({ failure: null });
+  }
+
+  dismissSplitFailure(): void {
+    this.update({ splitFailure: null });
   }
 }
 

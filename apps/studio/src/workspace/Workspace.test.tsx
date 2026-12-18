@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ServicesProvider } from "../services";
 import type { AppWindow } from "../shell/appWindow";
 import type { StudioState } from "../state/studio";
+import { editorStore } from "../panels/editor/session";
 import { testServices } from "../testServices";
 import { Workspace } from "./Workspace";
 
@@ -11,11 +12,22 @@ let disposers: (() => void)[] = [];
 // Sheets load their code on first open; load it before the clock starts, as a second open in the app would find it.
 beforeAll(async () => { await Promise.all([import("../panels/settings/SettingsPanel")]); });
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
+// jsdom lays nothing out: the docks get the room a 1680 × 1050 window gives them, so default layouts are the desk's.
+beforeAll(() => {
+  for (const [property, size] of [["clientWidth", 1680 - 8], ["clientHeight", 1050 - 80]] as const) {
+    Object.defineProperty(HTMLElement.prototype, property, { configurable: true, get(this: HTMLElement) { return this.classList.contains("dock-frame") ? size : 0; } });
+  }
+});
+afterAll(() => {
+  Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+});
 
 function fakeWindow() {
   let guard: (() => boolean) | null = null;
   const appWindow: AppWindow = {
     quit: vi.fn(async () => undefined),
+    zoom: vi.fn(async () => undefined),
     onCloseRequested: (mayClose) => {
       guard = mayClose;
       return () => { guard = null; };
@@ -96,9 +108,33 @@ describe("Workspace", () => {
     await waitFor(() => expect(screen.getAllByRole("region", { name: "Settings" }).length).toBeGreaterThan(0));
     await user.click(screen.getByRole("radio", { name: "Booth" }));
     await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
+    // The gear stays where it was, disabled, and says why.
+    const gear = screen.getByRole("button", { name: "Settings" });
+    expect(gear).toHaveAttribute("aria-disabled", "true");
+    await user.click(gear);
+    expect(screen.queryAllByRole("region", { name: "Settings" })).toHaveLength(0);
+    expect(screen.getByRole("contentinfo", { name: "Hint bar" })).toHaveTextContent("Settings open in Studio");
     await user.click(screen.getByRole("radio", { name: "Studio" }));
     await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("studio"));
     expect(screen.queryAllByRole("region", { name: "Settings" })).toHaveLength(0);
+  });
+
+  it("names Booth's dimmer levels in percent and groups deck count and dimmer under one button", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "Booth" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
+    const inline = screen.getByRole("radiogroup", { name: "Dimmer" });
+    expect(within(inline).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["100 %", "70 %", "45 %"]);
+    const menu = screen.getByRole("button", { name: "Decks 2, dimmer 100 %" });
+    await user.click(menu);
+    const group = screen.getByRole("group", { name: "Deck count and dimmer" });
+    expect(within(group).getByRole("radio", { name: "2 decks" })).toHaveFocus();
+    await user.click(within(group).getByRole("radio", { name: "70 %" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.dim).toBe(70));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Deck count and dimmer" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Decks 2, dimmer 70 %" })).toHaveFocus();
   });
 
   it("opens the command palette with its registry key; help is never a dialog", async () => {
@@ -180,6 +216,17 @@ describe("Workspace", () => {
     await user.click(screen.getByRole("radio", { name: "Studio" }));
     await waitFor(() => expect(screen.getAllByRole("region", { name: "Library" })).toContain(library));
     expect(library.closest("[data-dock]")).not.toHaveAttribute("data-parked");
+  });
+
+  it("brings the track editor forward for view.editor, pointed at the track, though it was not on screen", async () => {
+    const { services } = await mount();
+    const entry = await services.library.tracksEnsure({ plugin_id: "org.mint.source.local-files", track: { id: "edit-me", title: "Fictional Edit", artist: "Nobody" } });
+    const editorShown = () => screen.queryAllByRole("region", { name: "Track editor" }).some((region) => region.hasAttribute("data-panel-body"));
+    expect(editorShown()).toBe(false);
+    const response = await act(async () => services.commands.run("view.editor", { track: entry.uid }));
+    expect(response.ok).toBe(true);
+    expect(editorStore(services.studio).get().target).toEqual({ kind: "track", track: entry.uid });
+    await waitFor(() => expect(editorShown()).toBe(true));
   });
 
   it("marks the panels already open in the Panels menu", async () => {

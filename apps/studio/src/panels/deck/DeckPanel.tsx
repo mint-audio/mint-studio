@@ -1,6 +1,7 @@
+import { BOOTH_SIZES } from "@mint-studio/theme";
 import { HoldButton, StateBlock } from "@mint-studio/ui";
 import type { DockviewPanelApi } from "dockview-react";
-import { useEffect, useRef, useState, type DragEvent, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { Workspace } from "../../bridge/control";
 import type { DeckId } from "../../bridge/engine";
 import type { Track } from "../../bridge/host";
@@ -21,6 +22,7 @@ import { DeckOverview } from "./DeckOverview";
 import { BoothModeSwitch, DeckPads, PadModeSelect } from "./DeckPads";
 import { BendButton, KeylockButton, TempoButton, TempoFader } from "./DeckTempo";
 import { DeckTransport, EjectButton, QuantizeButton, SlipButton } from "./DeckTransport";
+import { refusalLabel } from "./deckModel";
 import { useDeckView } from "./deckView";
 import { CueEditor, GridStrip, PrepTools } from "./DeckStudioTools";
 import { useDeckAnalysis, useStoredTrack, type DeckAnalysis, type Loadable, type StoredTrack } from "./useDeckData";
@@ -29,7 +31,7 @@ const STAGE_LABEL = { load: "Reading the song", split: "Splitting stems", encode
 
 /**
  * How much room the deck has, from the panel's width. Studio `l` puts the readouts beside the title and the tempo fader on the right;
- * Studio `s` stacks. Booth `l` (≥ 456 px) puts transport, pads and tempo side by side; `m` (≥ 340) gives the transport its own row and
+ * Studio `s` stacks. Booth `l` (≥ 476 px, its seven pad modes across) puts transport, pads and tempo side by side; `m` (≥ 340) gives the transport its own row and
  * keeps the tempo beside the pads; `s` (the 252 px minimum) stacks with the mode as a select and the tempo as a row. Booth targets never
  * shrink: under 252 px the panel scrolls sideways instead (DESIGN.md, Layouts).
  */
@@ -38,7 +40,7 @@ export type DeckSize = "s" | "m" | "l";
 function sizeOf(workspace: Workspace, width: number): DeckSize {
   if (width === 0) return "l";
   if (workspace === "studio") return width >= 620 ? "l" : "s";
-  return width >= 456 ? "l" : width >= 340 ? "m" : "s";
+  return width >= 476 ? "l" : width >= 340 ? "m" : "s";
 }
 
 function useDeckSize(root: RefObject<HTMLElement | null>, workspace: Workspace): DeckSize {
@@ -53,8 +55,8 @@ function useDeckSize(root: RefObject<HTMLElement | null>, workspace: Workspace):
   return sizeOf(workspace, width);
 }
 
-/** DESIGN.md, Layouts: a Booth deck is at least four 56 px pads wide; Studio's narrow deck keeps its eight pads at 32 px. */
-export const DECK_MIN_WIDTH: Readonly<Record<Workspace, number>> = { booth: 252, studio: 300 };
+/** DESIGN.md, Layouts: a Booth deck is at least four 56 px pads wide; Studio's narrow deck keeps its eight pads at 28 px. */
+export const DECK_MIN_WIDTH: Readonly<Record<Workspace, number>> = { booth: BOOTH_SIZES.deck, studio: 280 };
 
 /**
  * Tells the dock how much room the deck needs (DESIGN.md, Layouts: minimums are enforced by the dock): the header and the body's declared
@@ -100,6 +102,39 @@ function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTM
   }, [dock, frame, workspace, size]);
 }
 
+/**
+ * Keeps keyboard focus in the deck when its body changes with its state (loading, preparing, ready, empty): the control that had focus is
+ * found again by its name after the change, else the deck's panel takes focus, so focus never falls back to the page. Focus that left the
+ * deck on purpose (a click or Tab elsewhere) is left alone.
+ */
+function useFocusKept(frame: RefObject<HTMLElement | null>, stage: DeckSlot["stage"]) {
+  const name = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (!element) return undefined;
+    const onFocusIn = (event: globalThis.FocusEvent) => {
+      name.current = event.target instanceof HTMLElement ? event.target.getAttribute("aria-label") : null;
+    };
+    const onFocusOut = (event: globalThis.FocusEvent) => {
+      const to = event.relatedTarget;
+      if (to instanceof Node && !element.contains(to)) name.current = null;
+    };
+    element.addEventListener("focusin", onFocusIn);
+    element.addEventListener("focusout", onFocusOut);
+    return () => {
+      element.removeEventListener("focusin", onFocusIn);
+      element.removeEventListener("focusout", onFocusOut);
+    };
+  }, [frame]);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    const active = document.activeElement;
+    if (!element || name.current === null || (active && active !== document.body)) return;
+    const same = [...element.querySelectorAll<HTMLElement>("[aria-label]")].find((one) => one.getAttribute("aria-label") === name.current && !one.matches(":disabled"));
+    (same ?? element.closest<HTMLElement>("[data-panel-body]"))?.focus({ preventScroll: true });
+  }, [frame, stage]);
+}
+
 /** A drop onto an audible deck waits here for a hold (DESIGN.md, Booth rules: Hold to confirm). */
 type PendingDrop =
   | { readonly kind: "library"; readonly uid: Uid; readonly title: string }
@@ -136,8 +171,8 @@ function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: Deck
   if (slot.stage !== "ready") return <span className="deck-status" data-kind="idle" />;
   if (slot.error) {
     return (
-      <span className="deck-status" data-kind="error" role="alert" title={slot.error.message}>
-        <span className="deck-status-pill">{slot.error.code}</span>
+      <span className="deck-status" data-kind="error" role="alert" title={`${slot.error.message} (${slot.error.code})`}>
+        <span className="deck-status-pill">{refusalLabel(slot.error.code)}</span>
         <span className="deck-status-text">{slot.error.message}</span>
       </span>
     );
@@ -203,7 +238,7 @@ function ReadyDeck({ deck, slot, workspace, size, analysis, stored, alert }: {
   const letter = DECK_LETTER[deck];
 
   if (workspace === "booth") {
-    const bends = <div className="deck-bends"><BendButton deck={deck} direction={1} /><BendButton deck={deck} direction={-1} /></div>;
+
     if (size === "s") {
       return (
         <div className="deck-play" data-layout="booth-s">
@@ -223,11 +258,12 @@ function ReadyDeck({ deck, slot, workspace, size, analysis, stored, alert }: {
         </div>
       );
     }
-    // Booth m has no room for key lock on the loop strip: it sits under the tempo fader.
+    // The fader takes the whole height of its column, the bends beside it (Booth m has no room for key lock on the loop strip: it ends
+    // the pad mode row instead).
     const tempo = (
       <div className="deck-tempo" data-orientation="vertical" role="group" aria-label={`Tempo, deck ${letter}`}>
-        {size === "m" ? <div className="deck-fader-stack"><TempoFader deck={deck} slot={slot} orientation="vertical" />{keylock}</div> : <TempoFader deck={deck} slot={slot} orientation="vertical" />}
-        {bends}
+        <TempoFader deck={deck} slot={slot} orientation="vertical" />
+        <div className="deck-bends"><BendButton deck={deck} direction={1} /><BendButton deck={deck} direction={-1} /></div>
       </div>
     );
     return size === "l" ? (
@@ -241,7 +277,7 @@ function ReadyDeck({ deck, slot, workspace, size, analysis, stored, alert }: {
     ) : (
       <div className="deck-play" data-layout="booth-m">
         <div className="deck-transport-row">{transport}{q}{slip}</div>
-        <BoothModeSwitch deck={deck} />
+        <BoothModeSwitch deck={deck} compact after={keylock} />
         {pads}
         {tempo}
         <div className="deck-loops">{loops}</div>
@@ -304,6 +340,7 @@ export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelAp
   const root = useRef<HTMLDivElement>(null);
   const size = useDeckSize(root, workspace);
   useDockMinimum(dock, root, workspace, size);
+  useFocusKept(root, slot.stage);
   const [over, setOver] = useState(false);
   const [pending, setPending] = useState<PendingDrop | null>(null);
   const say = useHint();

@@ -1,4 +1,5 @@
 import { HoldButton } from "@mint-studio/ui";
+import { useRef } from "react";
 import type { DeckId } from "../../bridge/engine";
 import { DECK_LETTER } from "../../components/format";
 import { Icon } from "../../components/Icon";
@@ -134,15 +135,21 @@ export function EjectButton({ deck, empty }: { deck: DeckId; empty: boolean }) {
   const audible = useStudio((state) => deckAudible(state, deck));
   const letter = DECK_LETTER[deck];
   const label = empty ? `Deck ${letter} is empty` : audible ? `Hold to eject deck ${letter}` : `Eject deck ${letter}`;
+  const button = useRef<HTMLButtonElement>(null);
   return (
     <HoldButton
+      ref={button}
       className="studio-button deck-button deck-eject"
       required={audible}
       disabled={empty}
       aria-label={label}
       data-hint={label}
       data-command="deck.eject"
-      onConfirm={() => void run("deck.eject", { deck })}
+      onConfirm={() => {
+        // The button turns disabled once the deck is empty: focus moves to the deck's panel first, so it never falls back to the page.
+        if (button.current && document.activeElement === button.current) button.current.closest<HTMLElement>("[data-panel-body]")?.focus({ preventScroll: true });
+        void run("deck.eject", { deck });
+      }}
       onCancel={() => say(`Hold to eject deck ${letter}`)}
     >
       <Icon name="eject" size={16} />

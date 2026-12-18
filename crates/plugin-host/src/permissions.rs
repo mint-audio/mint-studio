@@ -106,12 +106,19 @@ impl Permissions {
         self.folders.contains(&FolderGrant::PluginData).then_some(self.plugin_data.as_path())
     }
 
-    /// Records a folder the user picked; only plugins that declare `user-selected` may be granted one.
+    /// Records a folder the user picked or named; only plugins that declare `user-selected` may be granted one, and only
+    /// an existing folder given by an absolute path.
     pub fn grant_folder(&self, folder: &Path) -> Result<(), PermissionDenied> {
         if !self.folders.contains(&FolderGrant::UserSelected) {
             return Err(PermissionDenied("the plugin does not declare the user-selected folders permission".into()));
         }
+        if folder.is_relative() {
+            return Err(PermissionDenied(format!("cannot use folder {}: give an absolute path", folder.display())));
+        }
         let folder = folder.canonicalize().map_err(|e| PermissionDenied(format!("cannot use folder {}: {e}", folder.display())))?;
+        if !folder.is_dir() {
+            return Err(PermissionDenied(format!("cannot use folder {}: it is not a folder", plain_path(&folder))));
+        }
         let mut granted = self.user_folders.lock().expect("folder grants lock");
         if !granted.contains(&folder) {
             granted.push(folder);

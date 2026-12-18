@@ -3,7 +3,7 @@ import { HoldRing, useHold } from "./HoldButton";
 import { Glyph } from "./Glyph";
 import { Kbd } from "./Kbd";
 import { type Anchor, type Placement } from "./layer";
-import { Popover, type DismissReason } from "./Popover";
+import { Popover, usePopoverShown, type DismissReason } from "./Popover";
 import "./menu.css";
 
 export interface MenuAction {
@@ -21,8 +21,10 @@ export interface MenuAction {
   readonly disabledReason?: string | undefined;
   /** Destructive: drawn in `danger` with a warning mark. */
   readonly danger?: boolean | undefined;
-  /** A checkable item (`menuitemcheckbox`). */
+  /** A checkable item: `menuitemcheckbox`, or `menuitemradio` when `radio` is set. */
   readonly checked?: boolean | undefined;
+  /** One of a set of exclusive choices (`menuitemradio`); the set is the run of radio items between separators or headings. */
+  readonly radio?: boolean | undefined;
   /** Runs only after an 800 ms hold (DESIGN.md, Hold to confirm). */
   readonly hold?: boolean | undefined;
   /** A decorative mark before the label: a swatch, a deck chip. A checked item with a mark shows its check on the right. */
@@ -78,10 +80,12 @@ function MenuList({ items, focus, onDone, onBack, large }: MenuListProps) {
   const [submenu, setSubmenu] = useState<{ readonly index: number; readonly element: HTMLElement } | null>(null);
   const refs = useRef<(HTMLElement | null)[]>([]);
   const typed = useRef({ text: "", at: 0 });
+  // The popover is hidden while it is measured and a browser ignores focus() on a hidden element: wait until it shows.
+  const shown = usePopoverShown();
 
   useEffect(() => {
-    if (!submenu) refs.current[active]?.focus({ preventScroll: false });
-  }, [active, submenu]);
+    if (shown && !submenu) refs.current[active]?.focus({ preventScroll: false });
+  }, [active, submenu, shown]);
 
   const openSubmenu = (index: number) => {
     const element = refs.current[index];
@@ -183,7 +187,7 @@ interface MenuItemRowProps {
 function MenuItemRow({ action, itemRef, focused, expanded, onFocus, onRun, onHoldDone }: MenuItemRowProps) {
   const reasonId = useId();
   const hold = useHold({ required: Boolean(action.hold), onConfirm: onHoldDone, disabled: action.disabled });
-  const role = action.checked === undefined ? "menuitem" : "menuitemcheckbox";
+  const role = action.checked === undefined ? "menuitem" : action.radio ? "menuitemradio" : "menuitemcheckbox";
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (action.hold && !action.items) {
       hold.props.onKeyDown(event);

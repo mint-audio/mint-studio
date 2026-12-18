@@ -256,9 +256,14 @@ fn callback_cost_with_four_decks_eight_rows_and_four_effects() {
     for (seq, step) in setup.enumerate() {
         rig.engine.handle_text(&command(100 + seq as u64, &step));
     }
-    rig.run(0.5);
-    let mut costs = Vec::new();
     let period = Duration::from_secs_f64(256.0 / RATE as f64);
+    // Paced like a sound card: asking for audio faster than real time starves the decks on a slow machine.
+    for _ in 0..(RATE / 512) {
+        rig.callback();
+        rig.events.extend(rig.engine.poll().into_iter().map(|e| e.body));
+        std::thread::sleep(period);
+    }
+    let mut costs = Vec::new();
     for _ in 0..(3 * RATE / 256) {
         let started = Instant::now();
         {

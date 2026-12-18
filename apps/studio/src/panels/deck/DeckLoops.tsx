@@ -3,7 +3,7 @@ import { DECK_LETTER } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import type { DeckSlot } from "../../state/studio";
 import { DeckButton } from "./DeckButton";
-import { JUMP_SIZES, LOOP_SIZES, beatsLabel } from "./deckModel";
+import { JUMP_SIZES, LOOP_SIZES, beatsLabel, loopBeats } from "./deckModel";
 import { useDeckView } from "./deckView";
 import { useDeckRun } from "./useDeckData";
 
@@ -22,7 +22,7 @@ export function DeckLoopStrip({ deck, slot, gridless }: { deck: DeckId; slot: De
   const [view, setView] = useDeckView(deck);
   const letter = DECK_LETTER[deck];
   const loop = slot.transport.loop;
-  const length = loop ? loop.endBeat - loop.startBeat : view.loopBeats;
+  const length = loop ? loopBeats(loop.startBeat, loop.endBeat) : view.loopBeats;
   const resize = (by: 1 | -1) => {
     setView({ loopBeats: step(LOOP_SIZES, length, by) });
     if (loop) void run(by === 1 ? "deck.loop.double" : "deck.loop.halve", { deck });

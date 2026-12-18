@@ -83,6 +83,7 @@
 .setup-consent-text a { color: var(--studio-accent); overflow-wrap: anywhere; }
 
 .setup-plan-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-3); }
+.setup-plan-foot .studio-button { flex: none; white-space: nowrap; }
 .setup-plan-total { font-size: var(--studio-text-sm); }
 
 /* Benchmark */

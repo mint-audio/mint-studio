@@ -37,14 +37,15 @@ pub(crate) struct ScopeTracks {
     pub whole_library: bool,
 }
 
-/// The primary location's local file, if it has one.
+/// The track's local file: the primary location's, else the first other location that has one
+/// (`ok` before `missing`), so a source location without a known path whose track also has an
+/// `app.mint.studio.file` location (as after a merge) still exports.
 pub(crate) fn local_file(track: &Track) -> Option<String> {
-    let p = track.locations.iter().find(|l| l.primary)?;
-    if p.plugin_id == FILE_PLUGIN {
-        Some(p.track_id.clone())
-    } else {
-        p.file.as_ref().map(|f| f.path.clone())
-    }
+    let path = |l: &Location| if l.plugin_id == FILE_PLUGIN { Some(l.track_id.clone()) } else { l.file.as_ref().map(|f| f.path.clone()) };
+    let primary = track.locations.iter().filter(|l| l.primary);
+    let ok = track.locations.iter().filter(|l| !l.primary && l.status == LocationStatus::Ok);
+    let rest = track.locations.iter().filter(|l| !l.primary && l.status != LocationStatus::Ok);
+    primary.chain(ok).chain(rest).find_map(path)
 }
 
 /// The tracks of a crate (hand order) or smart crate (evaluated now, in its order).

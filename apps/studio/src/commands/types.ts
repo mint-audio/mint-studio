@@ -1,6 +1,7 @@
 import type { AnalysisBridge } from "../bridge/analysis";
 import type { ControlBridge, ControlDomain, Workspace } from "../bridge/control";
 import type { DeckId } from "../bridge/engine";
+import type { HostBridge } from "../bridge/host";
 import type { LibraryBridge, Uid } from "../bridge/library";
 import type { SetupBridge } from "../bridge/setup";
 import type { SuggestBridge } from "../bridge/suggest";
@@ -35,6 +36,8 @@ export type AppCallName = keyof AppCalls;
 /** Everything a handler reaches. */
 export interface CommandContext {
   readonly studio: Studio;
+  /** Sources and track preparation (stem splits). */
+  readonly host: HostBridge;
   readonly library: LibraryBridge;
   readonly analysis: AnalysisBridge;
   readonly setup: SetupBridge;

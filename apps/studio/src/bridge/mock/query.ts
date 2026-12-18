@@ -203,16 +203,30 @@ const WEIGHTS: readonly (readonly [number, (track: LibraryTrack, context: RuleCo
   [1, (track, context) => [track.meta.album, track.meta.genre, track.meta.label, track.user.comment, fileName(track), ...track.user.tags.map((tag) => context.tagNames.get(tag) ?? "")].filter(Boolean).join(" ")],
 ];
 
+/** Folded column texts and their words, by the raw text: a search reads every track, and most column texts repeat between searches. */
+const searchable = new Map<string, { readonly column: string; readonly words: readonly string[] }>();
+const SEARCHABLE_LIMIT = 250_000;
+
+function searchableOf(raw: string): { readonly column: string; readonly words: readonly string[] } {
+  let found = searchable.get(raw);
+  if (!found) {
+    const column = fold(raw);
+    found = { column, words: column.split(/[^\p{L}\p{N}']+/u) };
+    if (searchable.size >= SEARCHABLE_LIMIT) searchable.clear();
+    searchable.set(raw, found);
+  }
+  return found;
+}
+
 /** The relevance of a track for search text (0: no match): every term must hit a column, title 4, artist 3, the rest 1. */
 export function relevance(track: LibraryTrack, text: string, context: RuleContext): number {
   const wanted = terms(text);
   if (wanted.length === 0) return 1;
-  const columns = WEIGHTS.map(([weight, read]) => [weight, fold(read(track, context))] as const);
+  const columns = WEIGHTS.map(([weight, read]) => [weight, searchableOf(read(track, context))] as const);
   let score = 0;
   for (const term of wanted) {
     let best = 0;
-    for (const [weight, column] of columns) {
-      const words = column.split(/[^\p{L}\p{N}']+/u);
+    for (const [weight, { column, words }] of columns) {
       const hit = term.phrase ? column.includes(term.value) : words.some((word) => (term.prefix ? word.startsWith(term.value) : word === term.value));
       if (hit) best = Math.max(best, weight * (words[0]?.startsWith(term.value) ? 1.25 : 1));
     }
@@ -228,8 +242,8 @@ const sortValue = (track: LibraryTrack, field: SortField, extra: { readonly rele
   switch (field) {
     case "relevance": return extra.relevance;
     case "position": return extra.position;
-    case "title": case "artist": return fold(track.meta[field]);
-    case "album": case "genre": case "label": return track.meta[field] ? fold(track.meta[field]!) : null;
+    case "title": case "artist": return searchableOf(track.meta[field]).column;
+    case "album": case "genre": case "label": return track.meta[field] ? searchableOf(track.meta[field]!).column : null;
     case "year": return track.meta.year ?? null;
     case "bpm": return track.meta.bpm;
     case "key": {
@@ -259,6 +273,7 @@ function compareValue(a: SortValue, b: SortValue, dir: "asc" | "desc"): number {
 
 interface Row {
   readonly track: LibraryTrack;
+  readonly uid: string;
   readonly key: readonly SortValue[];
 }
 
@@ -314,12 +329,18 @@ function facetValues(tracks: readonly LibraryTrack[], field: FacetField): FacetV
     .slice(0, FACET_LIMIT);
 }
 
+/** A query's matching rows in order: what every page of it slices, so a caller may keep it while the library is unchanged. */
+export interface SortedQuery {
+  readonly rows: readonly Row[];
+  readonly hash: string;
+  readonly order: ReturnType<typeof compareRows>;
+}
+
 /**
- * Runs a query over `rows` (the scope already applied, in scope order). `defaultSort` is the scope's order when the query gives none
- * (`position` for a crate, `date_added desc` elsewhere, `relevance` with text).
+ * Filters and sorts `rows` (the scope already applied, in scope order) for a query, ignoring its cursor, limit and facets. `defaultSort` is
+ * the scope's order when the query gives none (`position` for a crate, `date_added desc` elsewhere, `relevance` with text).
  */
-export function runQuery(rows: readonly LibraryTrack[], query: LibraryQuery, context: RuleContext, revision: number, defaultSort: readonly SortKey[]): LibraryPage {
-  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 500) throw new LibraryError("invalid_query", "limit is 1 to 500.");
+export function sortQuery(rows: readonly LibraryTrack[], query: LibraryQuery, context: RuleContext, defaultSort: readonly SortKey[]): SortedQuery {
   if (query.filter) validateRules(query.filter, context);
   const text = query.text?.trim() ?? "";
   const sort: readonly SortKey[] = query.sort && query.sort.length > 0 ? query.sort : text ? [{ field: "relevance", dir: "desc" }] : defaultSort;
@@ -330,22 +351,37 @@ export function runQuery(rows: readonly LibraryTrack[], query: LibraryQuery, con
     const score = text ? relevance(track, text, context) : 1;
     if (score === 0) continue;
     if (query.filter && !matches(track, query.filter, context)) continue;
-    found.push({ track, key: sort.map((key) => sortValue(track, key.field, { relevance: score, position: positions.get(track.uid) ?? 0 })) });
+    found.push({ track, uid: track.uid, key: sort.map((key) => sortValue(track, key.field, { relevance: score, position: positions.get(track.uid) ?? 0 })) });
   }
   const order = compareRows(sort);
-  const sorted = found.map((row) => ({ ...row, uid: row.track.uid })).sort(order);
-  const hash = queryHash(query);
+  return { rows: found.sort(order), hash: queryHash(query), order };
+}
+
+/** One page of a sorted query: the rows after the cursor (found by binary search), the next cursor and, on the first page, the facets. */
+export function pageQuery(sorted: SortedQuery, query: LibraryQuery, revision: number): LibraryPage {
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 500) throw new LibraryError("invalid_query", "limit is 1 to 500.");
+  const { rows, hash, order } = sorted;
   let from = 0;
   if (query.cursor) {
     const anchor = decodeCursor(query.cursor, hash);
-    from = sorted.findIndex((row) => order(row, anchor) > 0);
-    if (from < 0) from = sorted.length;
+    let high = rows.length;
+    while (from < high) {
+      const middle = (from + high) >> 1;
+      if (order(rows[middle]!, anchor) > 0) high = middle;
+      else from = middle + 1;
+    }
   }
-  const page = sorted.slice(from, from + query.limit);
+  const page = rows.slice(from, from + query.limit);
   const last = page[page.length - 1];
-  const next = last && from + query.limit < sorted.length ? encodeCursor(hash, last.key, last.uid) : null;
+  const next = last && from + query.limit < rows.length ? encodeCursor(hash, last.key, last.uid) : null;
   const facets = !query.cursor && query.facets?.length
-    ? Object.fromEntries(query.facets.map((field) => [field, facetValues(sorted.map((row) => row.track), field)]))
+    ? Object.fromEntries(query.facets.map((field) => [field, facetValues(rows.map((row) => row.track), field)]))
     : undefined;
-  return { revision, total: sorted.length, tracks: page.map((row) => row.track), next, ...(facets ? { facets } : {}) };
+  return { revision, total: rows.length, tracks: page.map((row) => row.track), next, ...(facets ? { facets } : {}) };
+}
+
+/** Runs a query over `rows` in one step: `sortQuery`, then `pageQuery`. */
+export function runQuery(rows: readonly LibraryTrack[], query: LibraryQuery, context: RuleContext, revision: number, defaultSort: readonly SortKey[]): LibraryPage {
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 500) throw new LibraryError("invalid_query", "limit is 1 to 500.");
+  return pageQuery(sortQuery(rows, query, context, defaultSort), query, revision);
 }

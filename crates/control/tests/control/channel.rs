@@ -414,3 +414,38 @@ fn a_port_file_of_a_gone_app_is_stale_whoever_holds_its_port() {
     let fresh = serve_channel(app.exec.clone(), dir.path(), ServeOptions::new(dir.path(), audit)).expect("a refusal is not the app that wrote the token");
     drop(fresh);
 }
+
+/// An app that welcomes one client, reads one request and exits without answering it, as a quitting app may.
+fn app_that_exits_on_request() -> (tempfile::TempDir, thread::JoinHandle<Value>) {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut port_file = read_port_file(&port_file_path(app().dir.path())).unwrap().unwrap();
+    port_file.port = listener.local_addr().unwrap().port();
+    write_port_file(&port_file_path(dir.path()), &port_file).unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        read_message(&mut reader);
+        let welcome = json!({"type": "welcome", "app_version": "0.1.0-test", "channel": {"major": 1, "minor": 0}, "workspace": "studio", "registry_revision": 1});
+        stream.write_all(format!("{welcome}\n").as_bytes()).unwrap();
+        let request = read_message(&mut reader);
+        stream.shutdown(std::net::Shutdown::Both).unwrap();
+        request
+    });
+    (dir, server)
+}
+
+#[test]
+fn app_quit_answered_by_the_channel_closing_is_success() {
+    let (dir, server) = app_that_exits_on_request();
+    let app = attach(dir.path(), &cli()).unwrap();
+    let response = app.request(Request { id: Some(RequestId::Number(7)), ..Request::new("app.quit", json!({})) }).unwrap();
+    assert!(response.ok, "{response:?}");
+    assert_eq!((response.command.as_deref(), response.ran, response.id), (Some("app.quit"), Some(Ran::Attached), Some(RequestId::Number(7))));
+    assert_eq!(server.join().unwrap()["request"]["command"], "app.quit");
+
+    let (dir, server) = app_that_exits_on_request();
+    let app = attach(dir.path(), &cli()).unwrap();
+    assert!(matches!(app.request(Request::new("app.version", json!({}))), Err(ChannelError::Closed(_))));
+    server.join().unwrap();
+}

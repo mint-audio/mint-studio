@@ -43,6 +43,27 @@ describe("CommandPalette", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("counts the matches, names a row in the hint bar by its title and key (never its id), and says a group once", async () => {
+    const { input } = await mount("studio");
+    const user = userEvent.setup();
+    const foot = document.querySelector(".palette-foot")!;
+    const total = Number(/(\d+) commands/.exec(foot.textContent ?? "")?.[1]);
+    expect(total).toBeGreaterThan(100);
+    await user.type(input, "rate");
+    const options = screen.getAllByRole("option");
+    expect(foot).toHaveTextContent(`${options.length} of ${total} commands`);
+    expect(options[0]).toHaveTextContent("Rate");
+    await user.clear(input);
+    await user.type(input, "crossfader center");
+    const crossfader = screen.getAllByRole("option")[0]!;
+    expect(crossfader.dataset.hint).toBe("Crossfader to center · W");
+    expect(screen.getAllByRole("option").every((option) => !/\b[a-z]+\.[a-z_.]+\b/.test(option.dataset.hint ?? ""))).toBe(true);
+    await user.clear(input);
+    await user.type(input, "new tag");
+    const tag = screen.getAllByRole("option").find((option) => option.querySelector(".palette-label")?.textContent === "New tag")!;
+    expect(tag.querySelector(".palette-meta")!.textContent).not.toMatch(/^(\w+) · \1$/);
+  });
+
   it("asks a command's arguments inline and refuses what is missing", async () => {
     const { run, input } = await mount("studio");
     const user = userEvent.setup();

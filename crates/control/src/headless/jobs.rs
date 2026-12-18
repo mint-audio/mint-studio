@@ -14,7 +14,7 @@ use super::library::query_uids;
 use super::stems::local_file;
 use super::{absolute, analysis_error, facts, input, library_error, output, render, stems, HeadlessBackend};
 use crate::backend::{BackendError, BackendResult, Call};
-use crate::jobs::JobHandle;
+use crate::jobs::{library_job_counts, JobHandle};
 use crate::protocol::Domain;
 
 /// How often a waiting job looks at cancellation.
@@ -78,7 +78,10 @@ fn library_job(library: &Library, job: &JobHandle, start: impl FnOnce(&Library) 
         match rx.recv_timeout(TICK) {
             Ok(LibraryEvent::Job { job: id, state, done, total, counts, report, error, .. }) if id == started.job => match state {
                 LibraryJobState::Running => job.progress(done, total),
-                LibraryJobState::Done => return Ok(json!({"job": id, "report": report, "counts": output(counts)?, "done": done, "total": total})),
+                LibraryJobState::Done => {
+                    let counts = library_job_counts(output(counts)?, report.as_deref());
+                    return Ok(json!({"job": id, "report": report, "counts": counts, "done": done, "total": total}));
+                }
                 LibraryJobState::Cancelled => return Err(BackendError::Cancelled),
                 LibraryJobState::Failed => {
                     let (code, message) = error.map_or(("io_failed".to_owned(), "the library job failed".to_owned()), |e| (super::code_name(&e.code), e.message));

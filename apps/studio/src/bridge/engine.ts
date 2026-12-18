@@ -263,6 +263,7 @@ export type EngineCommandBody =
   | { cmd: "deck.play"; deck: DeckId }
   | { cmd: "deck.pause"; deck: DeckId }
   | { cmd: "deck.cue"; deck: DeckId; action: "press" | "release" | "set" }
+  | { cmd: "deck.cue.set"; deck: DeckId; position: Position }
   | { cmd: "deck.seek"; deck: DeckId; to: Position; relative?: boolean; quantize?: boolean; timeline?: boolean }
   | { cmd: "deck.jog"; deck: DeckId; delta: number; mode?: "auto" | "bend" | "scratch" | "search" }
   | { cmd: "deck.scratch"; deck: DeckId; on: boolean }
@@ -355,9 +356,13 @@ export type EngineCommand = EngineCommandBody & { at?: At; tag?: string };
 /** One line of an `export.start` script: a whole command message. */
 export type ScriptedCommand = EngineCommand & { v: 1; seq: number; client: Client };
 
+/**
+ * Why `EngineBridge.send` rejected: the engine's `error` code, `disconnected` for a lost engine, or `cancelled` for a scheduled command
+ * that `schedule.cancel` withdrew before it fired (its `schedule.cancelled` arrives in place of the ack).
+ */
 export class EngineCommandError extends Error {
   constructor(
-    readonly code: EngineErrorCode | "disconnected",
+    readonly code: EngineErrorCode | "disconnected" | "cancelled",
     message: string,
     readonly deck?: DeckId,
     readonly pad?: { readonly row: PadIndex; readonly column: PadIndex },
@@ -366,6 +371,10 @@ export class EngineCommandError extends Error {
     this.name = "EngineCommandError";
   }
 }
+
+/** The rejection of a scheduled command `schedule.cancel` withdrew. */
+export const cancelled = (tag: string | undefined): EngineCommandError =>
+  new EngineCommandError("cancelled", `The scheduled command${tag === undefined ? "" : ` tagged "${tag}"`} was cancelled before it fired.`);
 
 export type EngineMessage =
   | { readonly kind: "event"; readonly event: EngineEvent }
@@ -376,7 +385,10 @@ export type EngineMessage =
 export interface EngineBridge {
   readonly label: string;
   subscribe(listener: (message: EngineMessage) => void): () => void;
-  /** Resolves with the `applied_frame` of the engine's `ack`; rejects with `EngineCommandError` for an `error` event or a lost engine. */
+  /**
+   * Resolves with the `applied_frame` of the engine's `ack`; rejects with `EngineCommandError` for an `error` event, a lost engine
+   * (`disconnected`), or a scheduled command `schedule.cancel` withdrew before it fired (`cancelled`, on its `schedule.cancelled`).
+   */
   send(command: EngineCommand): Promise<number>;
   /** Asks a disconnected bridge to connect again; `subscribe` listeners hear `connected` when it works. */
   reconnect(): void;

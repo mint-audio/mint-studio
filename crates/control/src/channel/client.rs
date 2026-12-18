@@ -10,12 +10,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use serde_json::json;
+
 use super::framing::{read_frame, write_message, FrameError};
 use super::port_file::{pid_alive, port_file_path, read_port_file, PortFile};
 use super::{ChannelError, ChannelVersion, CloseReason, HelloClient, Message};
 use crate::client::ClientKind;
 use crate::events::{ChannelEvent, EventKind};
-use crate::protocol::{ErrorBody, ErrorCode, Request, RequestId, Response, Workspace};
+use crate::protocol::{ErrorBody, ErrorCode, Ran, Request, RequestId, Response, Workspace};
+
+/// The command whose answer may be the channel closing.
+const QUIT: &str = "app.quit";
 
 /// A port file whose app does not answer within this is stale.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
@@ -194,10 +199,12 @@ impl Attached {
     }
 
     /// Sends one request and waits for its response (a job waits for its end unless `detach`). The caller's id
-    /// is kept; the wire carries the client's own.
+    /// is kept; the wire carries the client's own. An `app.quit` the app received may close the channel before its
+    /// response arrives: that close is its success.
     pub fn request(&self, request: Request) -> Result<Response, ChannelError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let caller_id = request.id.clone();
+        let quit = request.command == QUIT && !request.dry_run;
         let (tx, rx) = mpsc::channel();
         match self.pending.lock().expect("pending lock").as_mut() {
             Some(pending) => pending.insert(id, tx),
@@ -212,6 +219,7 @@ impl Attached {
         }
         match rx.recv() {
             Ok(response) => Ok(response.with_id(caller_id)),
+            Err(_) if quit => Ok(Response::ok(QUIT, json!({}), Ran::Attached).with_id(caller_id)),
             Err(_) => Err(ChannelError::Closed(self.closed())),
         }
     }

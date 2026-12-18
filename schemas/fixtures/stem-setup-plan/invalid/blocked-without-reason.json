@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "os": "linux",
+  "model_id": "htdemucs",
+  "reason": "No CUDA runtime pack is available; HT-Demucs runs on the CPU.",
+  "expected": { "provider": "cpu", "device": "CPU (8 threads)" },
+  "steps": [{ "asset": { "kind": "runtime_pack", "id": "cpu-linux" }, "state": "blocked", "remaining_bytes": 0, "blocked_code": "source_missing" }],
+  "download_bytes": 0,
+  "benchmark_needed": true
+}

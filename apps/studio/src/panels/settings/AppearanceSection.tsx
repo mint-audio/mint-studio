@@ -5,6 +5,9 @@ import { useServices, useStore } from "../../services";
 import type { MotionSetting } from "../../theme/themeController";
 import { DEFAULT_PROFILE, type DimLevel } from "../../workspace/profiles";
 import { useProfileSettings } from "../../workspace/useProfile";
+import { UI_SCALES, type UiScale } from "../../shell/uiScale";
+import { isTauri } from "../../storage/documentStore";
+import { preferencesFor } from "./preferences";
 import { useWorkspace } from "../../workspace/WorkspaceContext";
 
 const MOTION_LABEL: Readonly<Record<MotionSetting, string>> = { system: "Follow the system", reduce: "Reduce", full: "Full" };
@@ -68,7 +71,29 @@ function Layouts() {
   );
 }
 
-/** Appearance: theme, Booth dimmer, motion, and the profile's layouts. */
+/** The interface size: Auto, or a fixed zoom. The browser preview has the browser's own zoom instead. */
+function InterfaceSize() {
+  const services = useServices();
+  const preferences = preferencesFor(services);
+  const scale = useStore(preferences.state, (state) => state.preferences.uiScale);
+  return (
+    <div className="settings-pair">
+      <div>
+        <p className="settings-label">Interface size</p>
+        <p className="settings-help">
+          {isTauri() ? "Auto is 125 % on a window 2400 px wide or more (a 2560 × 1440 screen), 150 % on a 5K screen and 100 % below." : "The browser preview follows the browser's zoom (Ctrl + and Ctrl −)."}
+        </p>
+      </div>
+      <SegmentedControl<UiScale>
+        label="Interface size" value={scale} disabled={!isTauri()}
+        options={UI_SCALES.map((value) => ({ value, label: value === "auto" ? "Auto" : `${value} %` }))}
+        onChange={(value) => void preferences.update((current) => ({ ...current, uiScale: value }))}
+      />
+    </div>
+  );
+}
+
+/** Appearance: theme, interface size, Booth dimmer, motion, and the profile's layouts. */
 export function AppearanceSection() {
   const { theme } = useServices();
   const workspace = useWorkspace();
@@ -79,6 +104,7 @@ export function AppearanceSection() {
     <div className="settings-stack">
       <h4 className="settings-subhead">Theme</h4>
       <Themes />
+      <InterfaceSize />
       <h4 className="settings-subhead">Booth</h4>
       <div className="settings-pair">
         <div>

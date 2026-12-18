@@ -135,11 +135,14 @@ export function EnergyCell({ energy }: { energy: number | null }) {
   );
 }
 
-/** Five stars, each a button; pressing the current rating clears it. The cell shows the library's answer, not the click. */
+/**
+ * Five stars, each a button; pressing the current rating clears it. The cell shows the library's answer, not the click. A set star is ★ and
+ * an unset one ☆, so the rating reads by shape where colours are forced.
+ */
 export function RatingCell({ rating, title, onRate }: { rating: Rating; title: string; onRate: ((rating: Rating) => void) | null }) {
   const stars = [1, 2, 3, 4, 5] as const;
   if (!onRate) {
-    return <span className="lib-stars" aria-label={rating === 0 ? "Unrated" : `${rating} of 5 stars`}>{stars.map((n) => <span key={n} aria-hidden="true" data-on={n <= rating || undefined}>★</span>)}</span>;
+    return <span className="lib-stars" aria-label={rating === 0 ? "Unrated" : `${rating} of 5 stars`}>{stars.map((n) => <span key={n} aria-hidden="true" data-on={n <= rating || undefined}>{n <= rating ? "★" : "☆"}</span>)}</span>;
   }
   return (
     <span className="lib-stars" role="group" aria-label={`Rating of ${title}: ${rating === 0 ? "unrated" : `${rating} of 5`}`}>
@@ -153,7 +156,7 @@ export function RatingCell({ rating, title, onRate }: { rating: Rating; title: s
           aria-label={n === rating ? `Clear rating of ${title}` : `Rate ${title} ${n} ${n === 1 ? "star" : "stars"}`}
           onClick={(event) => { event.stopPropagation(); onRate(n === rating ? 0 : n); }}
         >
-          ★
+          {n <= rating ? "★" : "☆"}
         </button>
       ))}
     </span>
@@ -175,10 +178,21 @@ export function ColourCell({ colour, title, onOpen }: { colour: TrackColour | nu
   );
 }
 
+const TAGS_SHOWN = 2;
+
 export function TagsCell({ track, catalog, title, onOpen }: { track: LibraryTrack; catalog: TagCatalog | null; title: string; onOpen: ((anchor: HTMLElement) => void) | null }) {
   const names = new Map(catalog?.categories.flatMap((category) => category.tags.map((tag) => [tag.uid, tag.name] as const)) ?? []);
   const tags = track.user.tags.map((uid) => names.get(uid)).filter((name): name is string => Boolean(name));
-  const chips = tags.length === 0 ? <span className="lib-dim">{onOpen ? "Add tags" : ""}</span> : tags.map((name) => <span key={name} className="lib-tag">{name}</span>);
+  // Two chips and a count of the rest, so a cell never ends in a chip cut mid-word; the full list is in the tooltip and the name.
+  const shown = tags.slice(0, TAGS_SHOWN);
+  const chips = tags.length === 0 ? <span className="lib-dim">{onOpen ? "Add tags" : ""}</span> : (
+    <>
+      {shown.map((name) => <span key={name} className="lib-tag">{name}</span>)}
+      {tags.length > shown.length ? (
+        <span className="lib-tag-more"><span aria-hidden="true">+{tags.length - shown.length}</span><span className="visually-hidden">, {tags.slice(TAGS_SHOWN).join(", ")}</span></span>
+      ) : null}
+    </>
+  );
   if (!onOpen) return <span className="lib-tags" title={tags.join(", ")}>{chips}</span>;
   return (
     <button type="button" tabIndex={-1} className="lib-tags lib-cell-button" title={tags.join(", ")} aria-label={`Tags of ${title}: ${tags.length > 0 ? tags.join(", ") : "none"}`} onClick={(event) => { event.stopPropagation(); onOpen(event.currentTarget); }}>

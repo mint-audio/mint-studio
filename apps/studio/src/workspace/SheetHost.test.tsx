@@ -55,6 +55,18 @@ describe("Studio sheets", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
+  it("closes the palette when a sheet opens, so Tab in the sheet never reaches it; the sheet is not modal", async () => {
+    const { user } = await mount();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(await screen.findByRole("combobox", { name: "Search commands" })).toBeInTheDocument();
+    const gear = screen.getByRole("button", { name: "Settings" });
+    gear.focus();
+    await user.keyboard("{Enter}");
+    const sheet = await screen.findByRole("dialog", { name: "Settings" });
+    expect(screen.queryByRole("combobox", { name: "Search commands" })).toBeNull();
+    expect(sheet).not.toHaveAttribute("aria-modal");
+  });
+
   it("replaces Settings with Setup from 'Run Setup again', and its close button returns focus to the gear", async () => {
     const { user } = await mount();
     const gear = screen.getByRole("button", { name: "Settings" });

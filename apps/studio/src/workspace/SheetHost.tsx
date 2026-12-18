@@ -21,7 +21,8 @@ export function useSheet(): SheetControl | null {
 /**
  * A Studio sheet (Setup, Export, Settings, Plugins, Theme): a side sheet docked to the right edge, full height under the top bar, over a
  * scrim that keeps the desk visible but out of reach. One at a time; Esc, the close button or a click on the scrim close it, and focus
- * goes back to `returnTo` (the control that opened the first sheet). The decks keep playing: only the pointer and Tab are held here.
+ * goes back to `returnTo` (the control that opened the first sheet). The decks keep playing. It is not modal (DESIGN.md, No modal
+ * dialogs): the top bar stays live (its gear closes the sheet), so Tab from the sheet's last control goes on to the top bar.
  */
 export function SheetHost({ id, onClose, returnTo }: { readonly id: string; readonly onClose: () => void; readonly returnTo: HTMLElement | null }) {
   const panel = panelById(id);
@@ -55,7 +56,7 @@ export function SheetHost({ id, onClose, returnTo }: { readonly id: string; read
   const titleId = `sheet-title-${panel.id}`;
   return (
     <div className="side-sheet-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <aside ref={root} className="side-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} data-sheet={panel.id}>
+      <aside ref={root} className="side-sheet" role="dialog" aria-labelledby={titleId} tabIndex={-1} data-sheet={panel.id}>
         <header className="side-sheet-head">
           <h2 id={titleId} className="side-sheet-title">{panel.title}</h2>
           <button type="button" className="studio-button studio-button-ghost icon-button" aria-label={`Close ${panel.title}`} data-hint="Close (Esc)" onClick={onClose}>

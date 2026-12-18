@@ -35,7 +35,15 @@ export interface TagBarProps {
   readonly notation: KeyNotation;
   /** Booth: the large variant. */
   readonly large?: boolean;
+  /** Without the "fits the master deck" chips (Booth keeps them in its toolbar as `FitChips`). */
+  readonly fits?: boolean;
+  /** The chips wrap onto lines instead of scrolling (in Booth's Filters popover). */
+  readonly wrap?: boolean;
 }
+
+/** How many filters the line holds besides the two "fits the master deck" chips. */
+export const facetFilterCount = (tags: Readonly<Record<Uid, TagMode>>, chosen: FacetChoice): number =>
+  Object.keys(tags).length + chosen.colours.length + chosen.bpms.length + chosen.keys.length;
 
 type FacetKind = "key" | "bpm" | "colour";
 const FACET_LABEL: Readonly<Record<FacetKind, string>> = { key: "Key", bpm: "BPM", colour: "Colour" };
@@ -48,11 +56,12 @@ const camelotOrder = (text: string) => Number.parseInt(text, 10) * 2 + (text.end
  * BPM and colour from the first page's facets, then tag chips by category, each cycling any → all → none → off on a click. Every chip
  * says its state in text, not colour alone. The strip scrolls sideways (the wheel scrolls it too); "Clear" keeps its place at the end.
  */
-export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, keyFits, bpmNear, onKeyFits, onBpmNear, facets, chosen, onChosen, notation, large }: TagBarProps) {
+export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, keyFits, bpmNear, onKeyFits, onBpmNear, facets, chosen, onChosen, notation, large, fits = true, wrap = false }: TagBarProps) {
   const [open, setOpen] = useState<{ kind: FacetKind; anchor: HTMLElement } | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const categories = catalog?.categories.filter((category) => category.tags.length > 0) ?? [];
-  const active = Object.keys(tags).length + (keyFits ? 1 : 0) + (bpmNear ? 1 : 0) + chosen.colours.length + chosen.bpms.length + chosen.keys.length;
+  const active = facetFilterCount(tags, chosen) + (fits && keyFits ? 1 : 0) + (fits && bpmNear ? 1 : 0);
+  const [more, setMore] = useState(false);
   const count = (kind: FacetKind) => (kind === "key" ? chosen.keys : kind === "bpm" ? chosen.bpms : chosen.colours).length;
   const summary = (kind: FacetKind): string => {
     if (kind === "key") return chosen.keys.map((text) => keyText(parseKey(text), notation) || text).join(", ");
@@ -63,6 +72,22 @@ export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, key
   const onWheel = (event: WheelEvent<HTMLDivElement>) => {
     if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && strip.current) strip.current.scrollLeft += event.deltaY;
   };
+  // Whether chips run on past the strip's end: then it fades there and a "more" button scrolls it, so none is cut off unseen.
+  const overflow = () => {
+    const element = strip.current;
+    setMore(!wrap && element !== null && element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+  };
+  const overflowLive = useRef(overflow);
+  overflowLive.current = overflow;
+  // Chips come and go with the catalog and filters: measured after every render; a resize of the strip measures again.
+  useLayoutEffect(() => overflowLive.current());
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => overflowLive.current());
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   // One Tab stop for the whole strip (roving tabindex): arrows move between chips, Home and End go to the ends, Space toggles.
   const rove = useRef(0);
@@ -116,14 +141,11 @@ export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, key
   };
 
   return (
-    <div className="lib-tagbar-wrap" data-large={large || undefined}>
-      <div ref={strip} className="lib-tagbar" role="toolbar" aria-label="Filters" aria-orientation="horizontal" onWheel={onWheel} onFocus={onFocus} onKeyDown={onKeyDown}>
-        <div className="lib-tagbar-group" role="group" aria-label="Fits the master deck">
-          <FitChip mark="±" label="Key fits" against={against} known={keyKnown} on={keyFits} onToggle={onKeyFits}
-            fits={`Keys that mix with ${against ?? "the master deck"}`} unknown={`${capital(against)} has no key yet`} empty="Load a deck to filter by its key" />
-          <FitChip mark="≈" label="BPM near" against={against} known={bpmKnown} on={bpmNear} onToggle={onBpmNear}
-            fits={`Within 6% of ${against ?? "the master deck"}'s tempo, or half or double`} unknown={`${capital(against)} has no tempo yet`} empty="Load a deck to filter by its tempo" />
-        </div>
+    <div className="lib-tagbar-wrap" data-large={large || undefined} data-wrap={wrap || undefined} data-more={more || undefined}>
+      <div ref={strip} className="lib-tagbar" role="toolbar" aria-label="Filters" aria-orientation="horizontal" onWheel={onWheel} onScroll={overflow} onFocus={onFocus} onKeyDown={onKeyDown}>
+        {fits ? (
+          <FitChips against={against} keyKnown={keyKnown} bpmKnown={bpmKnown} keyFits={keyFits} bpmNear={bpmNear} onKeyFits={onKeyFits} onBpmNear={onBpmNear} />
+        ) : null}
         <div className="lib-tagbar-group" role="group" aria-label="Facets">
           {facetButton("key")}
           {facetButton("bpm")}
@@ -157,11 +179,19 @@ export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, key
           </div>
         ))}
       </div>
-      <button type="button" className="lib-chip lib-chip-clear" disabled={active === 0}
-        aria-label={active > 0 ? `Clear ${active} ${active === 1 ? "filter" : "filters"}` : "Clear filters"}
-        onClick={() => { onTags({}); onKeyFits(false); onBpmNear(false); onChosen({ bpms: [], keys: [], colours: [] }); }}>
-        {active > 0 ? `Clear ${active}` : "Clear"}
-      </button>
+      <span className="lib-tagbar-end">
+        {more ? (
+          <button type="button" className="lib-chip lib-chip-more" aria-label="Show more filters" title="More filters: scroll the line"
+            onClick={() => strip.current?.scrollBy?.({ left: strip.current.clientWidth * 0.8, behavior: "smooth" })}>
+            <span aria-hidden="true">›</span>
+          </button>
+        ) : null}
+        <button type="button" className="lib-chip lib-chip-clear" disabled={active === 0}
+          aria-label={active > 0 ? `Clear ${active} ${active === 1 ? "filter" : "filters"}` : "Clear filters"}
+          onClick={() => { onTags({}); if (fits) { onKeyFits(false); onBpmNear(false); } onChosen({ bpms: [], keys: [], colours: [] }); }}>
+          {active > 0 ? `Clear ${active}` : "Clear"}
+        </button>
+      </span>
       {open ? (
         <Popover anchor={open.anchor} label={`${FACET_LABEL[open.kind]} filter`} onClose={() => setOpen(null)} className="lib-facet-popover">
           <FacetList kind={open.kind} facets={facets} chosen={chosen} onChosen={onChosen} notation={notation} large={large} />
@@ -173,12 +203,24 @@ export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, key
 
 const capital = (text: string | null) => (text ? `${text[0]!.toUpperCase()}${text.slice(1)}` : "The master deck");
 
+/** "Key fits deck A" and "BPM near deck A", as a group; `short` drops the deck from the words (Booth's toolbar), the name keeps it. */
+export function FitChips({ against, keyKnown, bpmKnown, keyFits, bpmNear, onKeyFits, onBpmNear, short = false }: Pick<TagBarProps, "against" | "keyKnown" | "bpmKnown" | "keyFits" | "bpmNear" | "onKeyFits" | "onBpmNear"> & { short?: boolean }) {
+  return (
+    <div className="lib-tagbar-group" role="group" aria-label="Fits the master deck">
+      <FitChip mark="±" label="Key fits" short={short ? "Key" : null} against={against} known={keyKnown} on={keyFits} onToggle={onKeyFits}
+        fits={`Keys that mix with ${against ?? "the master deck"}`} unknown={`${capital(against)} has no key yet`} empty="Load a deck to filter by its key" />
+      <FitChip mark="≈" label="BPM near" short={short ? "BPM" : null} against={against} known={bpmKnown} on={bpmNear} onToggle={onBpmNear}
+        fits={`Within 6% of ${against ?? "the master deck"}'s tempo, or half or double`} unknown={`${capital(against)} has no tempo yet`} empty="Load a deck to filter by its tempo" />
+    </div>
+  );
+}
+
 /**
  * "Key fits deck A" or "BPM near deck A": a toggle while the deck's key or tempo is known. A loaded deck without one says so on the chip
  * (unavailable, not silently doing nothing); a chip left on keeps its place and can still be turned off.
  */
-function FitChip({ mark, label, against, known, on, onToggle, fits, unknown, empty }: {
-  mark: string; label: string; against: string | null; known: boolean; on: boolean; onToggle: (on: boolean) => void; fits: string; unknown: string; empty: string;
+function FitChip({ mark, label, short, against, known, on, onToggle, fits, unknown, empty }: {
+  mark: string; label: string; short: string | null; against: string | null; known: boolean; on: boolean; onToggle: (on: boolean) => void; fits: string; unknown: string; empty: string;
 }) {
   const usable = against !== null && known;
   return (
@@ -187,8 +229,8 @@ function FitChip({ mark, label, against, known, on, onToggle, fits, unknown, emp
       aria-label={`${label} ${against ?? "deck"}${against && !known ? `: ${unknown}` : ""}`}
       title={!against ? empty : known ? fits : unknown}
       onClick={() => { if (usable || on) onToggle(!on); }}>
-      <span aria-hidden="true">{mark}</span> {label} {against ?? "deck"}
-      {against && !known ? <span className="lib-chip-note" aria-hidden="true">· no {label.startsWith("Key") ? "key" : "tempo"} yet</span> : null}
+      <span aria-hidden="true">{mark}</span> {short ?? `${label} ${against ?? "deck"}`}
+      {against && !known ? <span className="lib-chip-note" aria-hidden="true">· no {label.startsWith("Key") ? "key" : "tempo"}{short ? "" : " yet"}</span> : null}
     </button>
   );
 }

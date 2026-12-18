@@ -510,7 +510,7 @@ describe("mock engine 1.2: effects", () => {
 });
 
 describe("mock engine 1.2: scheduling and controls", () => {
-  it("fires a command scheduled on the clock on its beat and withdraws a tagged one", async () => {
+  it("fires a command scheduled on the clock on its beat and withdraws a tagged one, whose send rejects as cancelled", async () => {
     await internalClock();
     await load(1);
     const play = send({ cmd: "deck.play", deck: 1, at: { clock: { beat: 8 } } });
@@ -519,11 +519,11 @@ describe("mock engine 1.2: scheduling and controls", () => {
     expect(await play).toBe(8 * BEAT);
     await send({ cmd: "schedule.cancel", match: { tag: "drop" } });
     expect(last("schedule.cancelled")).toMatchObject({ tag: "drop" });
+    await expect(tagged).rejects.toMatchObject({ code: "cancelled" });
     advance(2000);
     expect(deckState(1).trim_db).toBe(0);
     expect(await refusal({ cmd: "deck.seek", deck: 1, to: { beat: 0 }, at: { frame: 0 } })).toBe("unsupported_command");
     expect(await refusal({ cmd: "deck.trim", deck: 1, gain_db: 0, tag: "x" })).toBe("invalid_value");
-    void tagged;
   });
 
   it("writes and refuses controls by path", async () => {

@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryTrack, Uid } from "../../bridge/library";
-import { DEFAULT_COLUMNS } from "./columns";
-import { TrackTable, type TableEdits } from "./TrackTable";
+import { BOOTH_COLUMNS, DEFAULT_COLUMNS } from "./columns";
+import { fitColumns, TrackTable, type TableEdits } from "./TrackTable";
 import type { PagedTracks } from "./usePagedTracks";
 import type { LibraryActions } from "./useLibraryActions";
 
@@ -18,8 +18,8 @@ const track = (index: number): LibraryTrack => ({
   added_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
 } as unknown as LibraryTrack);
 
-function setup() {
-  const rows = Array.from({ length: TOTAL }, (_, index) => track(index));
+function setup(loaded = TOTAL) {
+  const rows = Array.from({ length: loaded }, (_, index) => track(index));
   const reach = vi.fn();
   const paged: PagedTracks = {
     status: { kind: "ready" }, total: TOTAL, rows, facets: {}, reach, retry: () => undefined, indexOf: (uid) => rows.findIndex((row) => row.uid === uid),
@@ -33,7 +33,16 @@ function setup() {
       scrollTop={0} onScrollTop={onScrollTop} notation="camelot" reference={{ key: null, bpm: null, name: null }} catalog={null} plugins={[]}
       jobs={{ analysis: {}, stems: {}, deckJobs: 0 }} decks={[1, 2]} audible={new Set()} actions={actions} edits={edits} onMenu={vi.fn()} />,
   );
-  return { ...view, rows, reach, onSelect, onScrollTop };
+  /** The next pages arrive: the table is drawn again over every row. */
+  const arrive = () => {
+    const all = Array.from({ length: TOTAL }, (_, index) => track(index));
+    view.rerender(
+      <TrackTable variant="studio" label="Tracks" paged={{ ...paged, rows: all }} columns={DEFAULT_COLUMNS} sort={[]} onSort={vi.fn()} selected={[]} active={0} onSelect={onSelect}
+        scrollTop={0} onScrollTop={onScrollTop} notation="camelot" reference={{ key: null, bpm: null, name: null }} catalog={null} plugins={[]}
+        jobs={{ analysis: {}, stems: {}, deckJobs: 0 }} decks={[1, 2]} audible={new Set()} actions={actions} edits={edits} onMenu={vi.fn()} />,
+    );
+  };
+  return { ...view, rows, reach, onSelect, onScrollTop, edits, actions, arrive };
 }
 
 const shownRows = (grid: HTMLElement) => within(grid).queryAllByRole("row").filter((row) => row.getAttribute("aria-rowindex") !== "1");
@@ -88,5 +97,33 @@ describe("track table at 100,000 rows", () => {
     expect(onSelect).toHaveBeenLastCalledWith(["t0", "t1"], 1);
     fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
     expect(onSelect).toHaveBeenLastCalledWith([`t${TOTAL - 1}`], TOTAL - 1);
+  });
+
+  it("Ctrl+End past the loaded pages walks to the last of all the tracks, not the last loaded", () => {
+    const { onSelect, reach, arrive } = setup(400);
+    const grid = screen.getByRole("grid", { name: "Tracks" });
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    expect(reach).toHaveBeenLastCalledWith(TOTAL);
+    expect(onSelect).not.toHaveBeenCalledWith(["t399"], 399);
+    arrive();
+    expect(onSelect).toHaveBeenLastCalledWith([`t${TOTAL - 1}`], TOTAL - 1);
+  });
+
+  it("Enter on a Rating cell in Studio opens the rating choices instead of loading", () => {
+    const { edits, actions } = setup();
+    const grid = screen.getByRole("grid", { name: "Tracks" });
+    const rating = DEFAULT_COLUMNS.findIndex((column) => column.id === "rating");
+    for (let column = 1; column < rating; column += 1) fireEvent.keyDown(grid, { key: "ArrowRight" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(edits.openRating).toHaveBeenCalledWith(["t0"], expect.any(HTMLElement));
+    expect(actions.load).not.toHaveBeenCalled();
+  });
+
+  it("drops Booth's time, then rating, when the panel is narrow, and never BPM or key", () => {
+    const ids = (room: number) => fitColumns(BOOTH_COLUMNS, room).map((column) => column.id);
+    expect(ids(0)).toEqual(["status", "title", "bpm", "key", "time", "rating"]);
+    expect(ids(1000)).toEqual(["status", "title", "bpm", "key", "time", "rating"]);
+    expect(ids(450)).toEqual(["status", "title", "bpm", "key", "rating"]);
+    expect(ids(300)).toEqual(["status", "title", "bpm", "key"]);
   });
 });

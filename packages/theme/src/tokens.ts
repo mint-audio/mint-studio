@@ -30,6 +30,13 @@ export const RANGES = {
   iconWeight: { min: 1, max: 3.5, fallback: 2 },
 } as const satisfies Record<string, Range>;
 
+/**
+ * Booth sizes in CSS px (DESIGN.md, Tokens and Booth rules): constants, not theme fields, so `spacing`, `textSize` and window size never
+ * shrink them. `gap` is the least room between adjacent targets; `deck` is the narrowest Booth deck panel, four pads and their gaps across
+ * plus the deck's 8 px sides.
+ */
+export const BOOTH_SIZES = { target: 44, transport: 64, pad: 56, gap: 4, deck: 4 * 56 + 3 * 4 + 2 * 8 } as const;
+
 export const NAME_MAX = 40;
 export const CSS_MAX = 20000;
 

@@ -4,7 +4,7 @@
  * nothing moves when state changes; Booth targets never shrink (the panel scrolls instead).
  */
 .deck.panel-body {
-  padding: var(--studio-space-1) var(--studio-space-2);
+  padding: var(--studio-space-1);
   /* Scroll edges: a shade appears at the top or bottom only while there is more to scroll to. */
   background:
     linear-gradient(var(--studio-surface) 40%, transparent) top / 100% 1.5rem no-repeat local,
@@ -34,6 +34,13 @@
 .deck-frame[data-workspace="booth"][data-size="s"] { --deck-body: calc(var(--deck-round) + var(--deck-target) * 4 + var(--deck-pad) * 2 + var(--deck-gap) * 6); }
 .deck-body { flex: 1 0 auto; display: flex; flex-direction: column; min-height: var(--deck-body); min-width: 0; }
 .deck-body > .deck-play { flex: 1 1 auto; }
+/*
+ * Studio's open editor (grid, cue names) takes the room the panel has, never more: the deck fills the panel's height and the editor
+ * scrolls inside its own area, so no control falls off the panel's edge.
+ */
+.deck-frame[data-workspace="studio"] { height: 100%; }
+.deck-frame[data-workspace="studio"] > .deck-body { flex: 1 1 0; }
+.deck-body > .deck-play[data-editor] { min-height: 0; }
 .deck-frame[data-deck="2"] { --deck-colour: var(--deck-2); }
 .deck-frame[data-deck="3"] { --deck-colour: var(--deck-3); }
 .deck-frame[data-deck="4"] { --deck-colour: var(--deck-4); }
@@ -53,7 +60,7 @@
 .deck-button.studio-button { flex: none; min-width: var(--deck-target); min-height: var(--deck-target); height: var(--deck-target); padding: 0 var(--studio-space-2); gap: var(--studio-space-1); white-space: nowrap; }
 .deck-note { margin: 0; font-size: var(--studio-text-sm); color: var(--studio-muted); }
 .deck-note-failed { color: var(--studio-text); padding: var(--studio-space-1) var(--studio-space-2); border-left: 3px solid var(--studio-danger); }
-.deck-select { min-width: 3.5rem; height: var(--deck-target); min-height: var(--deck-target); padding: 0 var(--studio-space-1); font-weight: 700; text-align: center; }
+.deck-select.studio-input { min-width: 3.5rem; height: var(--deck-target); min-height: var(--deck-target); padding: 0 1.25rem 0 var(--studio-space-2); background-position: right 0.25rem center; font-weight: 700; text-align: left; }
 
 /* Header: art and letter, title and artist on their own lines (full width); the readouts; the status line; eject. */
 .deck-top {
@@ -65,7 +72,7 @@
 .deck-frame[data-workspace="booth"] .deck-top { grid-template-rows: var(--deck-target) calc(var(--studio-text-readout) + 1rem) 1rem; }
 .deck-ident { grid-area: ident; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
 .deck-id { position: relative; flex: none; width: 2.5rem; height: 2.5rem; }
-.deck-id .deck-chip { position: absolute; right: -4px; bottom: -4px; width: 1.125rem; height: 1.125rem; font-size: var(--studio-text-xs); background: var(--deck-colour); box-shadow: 0 0 0 2px var(--studio-surface); }
+.deck-id .deck-chip { position: absolute; left: -3px; top: -3px; width: 1.125rem; height: 1.125rem; font-size: var(--studio-text-xs); background: var(--deck-colour); box-shadow: 0 0 0 2px var(--studio-surface); }
 .deck-frame[data-focused] .deck-id .deck-chip { box-shadow: 0 0 0 2px var(--studio-surface), 0 0 0 3px var(--studio-text); }
 .deck-art { display: grid; place-items: center; width: 100%; height: 100%; object-fit: cover; border-radius: var(--studio-radius-control); background: var(--studio-bg); border: 1px solid var(--panel-edge); }
 .deck-art-blank { color: color-mix(in srgb, var(--deck-colour) 70%, var(--studio-muted)); background: linear-gradient(135deg, color-mix(in srgb, var(--deck-colour) 22%, var(--studio-bg)), var(--studio-bg)); opacity: var(--studio-dim, 1); }
@@ -82,14 +89,15 @@
 
 /* The reserved status line: badges, then the deck's status text. One line; badges truncate with the text in their tooltip. */
 .deck-statusline { grid-area: status; display: flex; align-items: center; gap: var(--studio-space-1); height: 1rem; margin: 0; min-width: 0; overflow: hidden; }
-.deck-badge { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--studio-space-1); font: 700 var(--studio-text-xs)/1.3 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); border: 1px solid var(--panel-edge); border-radius: 0.25rem; }
-.deck-badge[data-on], .deck-badge-on { color: var(--studio-accent); border-color: color-mix(in srgb, var(--studio-accent) 55%, transparent); }
+/* Badges and the status pill are one shape: a filled pill (badges on the panel's bg, a refusal in danger with ink text). */
+.deck-badge { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); background: var(--studio-bg); border-radius: var(--studio-radius-pill); }
+.deck-badge[data-on], .deck-badge-on { color: var(--studio-accent); }
 .deck-badge-gain:not([data-on]) { color: var(--studio-muted); }
 .deck-status { flex: 1 1 0; display: inline-flex; align-items: center; gap: var(--studio-space-1); min-width: 0; overflow: hidden; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); white-space: nowrap; }
 .deck-status[data-kind="idle"] { opacity: var(--studio-dim, 1); }
 .deck-status[data-kind="pending"] { color: var(--studio-text); }
 .deck-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.deck-status-pill { flex: none; padding: 1px var(--studio-space-1); font: 700 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
+.deck-status-pill { flex: none; padding: 1px 6px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
 .deck-status[data-kind="error"] .deck-status-text { color: var(--studio-text); }
 
 /* Readouts: key, BPM (with "edited"), Booth's tempo button, remaining time over elapsed. */
@@ -105,19 +113,31 @@
 .deck-value, .deck-readout { font: 700 var(--studio-text-lg)/1.1 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .deck-sub { display: inline-flex; align-items: center; gap: var(--studio-space-1); font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted); white-space: nowrap; }
 .deck-edited { padding: 0 3px; color: var(--studio-text); border: 1px solid var(--studio-line); border-radius: 2px; font-weight: 700; }
-.deck-bpm { min-width: 6.5rem; }
-.deck-time { flex: 1 1 auto; min-width: 7rem; container: deck-time / inline-size; }
-/* The time box's head says what each figure is: "REMAIN" over the large figure and "ELAPSED" before the small one. Narrower, the large
-   figure keeps only its minus sign and the head names the elapsed time; narrowest (and in the end warning) only "REMAIN" and END stay. */
-@container deck-time (width < 10.25rem) {
-  .deck-remain-label { display: none; }
-  .deck-frame[data-end] .deck-elapsed-line { display: none; }
+.deck-bpm { min-width: 6rem; }
+/*
+ * The time box: the remaining time, large, under "REMAIN" (or the END label), and the elapsed time in its own small cell beside it under
+ * "ELAPSED". Its sizes are in `ch` of the readout's own face at the readout's size, so a wide face (Terminal's monospace) widens the
+ * box instead of overflowing it. Where the box is too narrow for both, the elapsed cell goes first (the hint still names it), then the
+ * tenths (Booth's medium and narrow decks at the readout size); the remaining time itself never shrinks or clips.
+ */
+.deck-frame { --deck-readout-size: var(--studio-text-lg); }
+.deck-frame[data-workspace="booth"] { --deck-readout-size: var(--studio-text-readout); }
+.deck-box.deck-time {
+  display: flex; align-items: stretch; justify-content: space-between; gap: var(--studio-space-2); flex: 1 1 auto; container: deck-time / inline-size;
+  font: 600 var(--deck-readout-size)/1 var(--studio-font); min-width: calc(5.4ch + var(--studio-space-2) * 2);
 }
-@container deck-time (width < 6.5rem) {
-  .deck-remain-label { display: inline; }
-  .deck-elapsed-line { display: none; }
+.deck-time-remain { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; gap: 1px; min-width: 0; }
+.deck-time-elapsed { flex: none; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 1px; }
+.deck-elapsed { font: 600 var(--studio-text-sm)/1.1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); white-space: nowrap; }
+.deck-frame[data-workspace="booth"] .deck-elapsed { font-size: var(--studio-text-md); }
+.deck-frame[data-workspace="studio"][data-size="l"] .deck-box.deck-time { min-width: calc(10.5ch + var(--studio-space-2) * 2); }
+.deck-frame[data-workspace="studio"][data-size="s"] .deck-box.deck-time { min-width: calc(7ch + var(--studio-space-2) * 2); }
+@container deck-time (width < 10ch) {
+  .deck-time-elapsed { display: none; }
 }
-.deck-elapsed { color: var(--studio-text); }
+@container deck-time (width < 7ch) {
+  .deck-tenths { display: none; }
+}
 .deck-tenths { font-size: 0.62em; font-weight: 600; }
 .deck-key { min-width: 3.25rem; }
 .deck-key[data-match="true"] { border-color: color-mix(in srgb, var(--studio-accent) 60%, transparent); }
@@ -126,24 +146,27 @@
 
 /* Booth readouts (Booth rules: Readouts): time and BPM at the readout size, weight 600; key and tempo percent at lg. */
 .deck-frame[data-workspace="booth"] .deck-readout { font-size: var(--studio-text-readout); font-weight: 600; line-height: 0.95; letter-spacing: -0.02em; }
-.deck-frame[data-workspace="studio"][data-size="l"] .deck-time { min-width: 11.5rem; }
+
+/* Studio s: no room for "match" or "clash" beside KEY; screen readers still hear it, and a clashing key's edge is marked. */
+.deck-frame[data-workspace="studio"][data-size="s"] .deck-key .deck-sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.deck-frame[data-workspace="studio"][data-size="s"] .deck-key[data-match="false"] { border-color: color-mix(in srgb, var(--studio-danger) 60%, transparent); }
 .deck-frame[data-workspace="booth"] .deck-box { padding: 2px 6px; column-gap: var(--studio-space-1); }
 .deck-frame[data-workspace="booth"] .deck-bpm, .deck-frame[data-workspace="booth"] .deck-key { flex: none; min-width: 0; }
-.deck-frame[data-workspace="booth"] .deck-time { min-width: 0; }
+.deck-bpm > .deck-readout { min-width: 3.8ch; text-align: right; }
+.deck-frame[data-workspace="booth"] .deck-box.deck-time { min-width: calc(4.6ch + 14px); }
 .deck-frame[data-workspace="booth"] .deck-key { grid-template-areas: "label" "value"; grid-template-columns: auto; }
 .deck-frame[data-workspace="booth"] .deck-key .deck-value { font-size: var(--studio-text-lg); }
 .deck-frame[data-workspace="booth"] .deck-key .deck-sub { display: none; }
 
-/* Booth s: the time drops its tenths so key, BPM and time fit the 252 px deck at the readout size. */
-.deck-frame[data-workspace="booth"][data-size="s"] .deck-tenths { display: none; }
-.deck-frame[data-workspace="booth"][data-size="s"] .deck-box { padding: 2px 4px; }
+/* Booth m and s: key, BPM, (m) the tempo percent and the time (whole seconds) fit the deck at the readout size. */
+.deck-frame[data-workspace="booth"]:is([data-size="s"], [data-size="m"]) .deck-box { padding: 2px 4px; }
 .deck-frame[data-workspace="booth"][data-size="s"] .deck-readout { letter-spacing: -0.03em; }
 .deck-frame[data-workspace="booth"][data-size="s"] .deck-title { font-size: var(--studio-text-md); }
 .deck-frame[data-workspace="booth"][data-size="s"] .deck-id { width: 2rem; height: 2rem; }
 .deck-frame[data-workspace="booth"][data-size="s"] .deck-mode-select { min-width: 0; }
 
 /* Remaining time and the end warning: 30 s outlined with "END 30"; 15 s filled danger with ink text, "END 15", the outline blinking at 1 Hz. */
-.deck-remain-box { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.deck-remain-box { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 .deck-remaining { display: block; text-align: right; }
 .deck-end-label { font: 800 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; color: var(--studio-text); white-space: nowrap; }
 .deck-end-label:empty { display: none; }
@@ -153,7 +176,7 @@
 .deck-frame[data-end] .deck-time { border-color: var(--studio-danger); box-shadow: inset 0 0 0 1px var(--studio-danger); }
 .deck-frame[data-end] .deck-end-label { padding: 1px 3px; border: 1px solid var(--studio-danger); border-radius: 2px; }
 .deck-frame[data-end="15"] .deck-time { color: var(--studio-ink); background: var(--studio-danger); box-shadow: none; outline: 2px solid var(--studio-danger); outline-offset: 1px; animation: deck-end-blink 1s steps(1, end) infinite; }
-.deck-frame[data-end="15"] .deck-time :is(.deck-label, .deck-sub, .deck-elapsed, .deck-end-label) { color: var(--studio-ink); opacity: 1; }
+.deck-frame[data-end="15"] .deck-time :is(.deck-label, .deck-elapsed, .deck-end-label) { color: var(--studio-ink); opacity: 1; }
 .deck-frame[data-end="15"] .deck-end-label { border-color: var(--studio-ink); }
 @keyframes deck-end-blink { 50% { outline-color: var(--studio-text); } }
 @media (prefers-reduced-motion: reduce) {
@@ -219,18 +242,20 @@
 .deck-play[data-layout="studio-s"] .deck-transport-row { position: relative; }
 .deck-tools { grid-area: tools; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
 .deck-tools > .deck-tempo { flex: 1 1 auto; }
+/* Studio s at its least (four decks in a 1440 px window): its rows' groups sit a control gap apart. */
+.deck-play[data-layout="studio-s"] :is(.deck-tools, .deck-loops, .deck-loopstrip) { column-gap: var(--deck-gap); }
+.deck-play[data-layout="studio-s"] :is(.deck-prep, .deck-loops) .deck-button.studio-button { padding-inline: var(--studio-space-1); }
 .deck-play[data-layout^="studio"] .deck-transport-row { grid-area: main; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
 .deck-play[data-layout="studio-s"] .deck-transport-row > .deck-transport { flex: 1 1 auto; }
 .deck-play[data-layout^="studio"] .deck-modebar { display: flex; align-items: center; gap: var(--deck-gap); margin-left: auto; min-width: 0; }
 .deck-play[data-layout="studio-s"] .deck-modebar { margin-left: 0; }
 .deck-play[data-layout="studio-s"] .deck-mode-select { flex: 1 1 auto; width: auto; }
-.deck-play[data-layout="studio-s"] .deck-pad-top > span + span { display: none; }
 
 /* Booth l: pad modes, then transport (CUE PLAY over SYNC MASTER) beside the pads and the tempo; the loop strip and toggles under. */
 .deck-play[data-layout="booth-l"] {
   grid-template-columns: calc(var(--deck-round) * 2 + var(--deck-gap)) calc(var(--deck-pad) * 4 + var(--deck-gap) * 3) minmax(calc(var(--deck-target) * 2 + var(--deck-gap)), 1fr);
   grid-template-rows: var(--deck-target) calc(var(--deck-pad) * 2 + var(--deck-gap)) var(--deck-target);
-  grid-template-areas: "modes modes modes" "transport pads tempo" "loops loops loops";
+  grid-template-areas: "modes modes tempo" "transport pads tempo" "loops loops loops";
   column-gap: var(--studio-space-2);
 }
 /* Booth m: transport and toggles in a row, pad modes, pads with the tempo beside, the loop strip with key lock. */
@@ -287,6 +312,15 @@
 
 /* Pad modes (Booth l and m): a radio row of chips, every mode one press away. */
 .deck-modes { grid-area: modes; }
+.deck-modes.studio-segmented { gap: 4px; }
+.deck-modes .studio-segment { padding: 0 4px; font-size: var(--studio-text-sm); }
+.deck-modes .studio-segment + .studio-segment::before { content: ""; position: absolute; left: -3px; top: 25%; bottom: 25%; width: 1px; background: var(--studio-line); }
+.deck-modes .studio-segment[aria-checked="true"]::before, .deck-modes .studio-segment[aria-checked="true"] + .studio-segment::before { display: none; }
+.deck-modes-row { grid-area: modes; display: flex; align-items: stretch; gap: 4px; min-width: 0; }
+.deck-modes-row > .deck-modes { flex: 1 1 auto; min-width: 0; }
+.deck-modes-more.studio-input { flex: none; width: 5.25rem; height: auto; }
+.deck-modes-row > .deck-keylock.studio-button { height: auto; }
+.deck-modes-more[data-on] { color: var(--studio-ink); background-color: var(--studio-accent); border-color: var(--studio-accent); }
 .deck-modes .studio-segment:not([aria-checked="true"]) { opacity: var(--studio-dim, 1); }
 .deck-modebar { grid-area: modes; display: flex; align-items: center; gap: var(--deck-gap); min-width: 0; }
 .deck-mode-select { flex: 1 1 auto; min-width: 7rem; text-align: left; }
@@ -300,7 +334,7 @@
   --pad: var(--cue-1);
   position: relative; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1px; min-width: 0; min-height: 0; padding: 2px var(--studio-space-1);
   text-align: left; color: var(--studio-muted); background: var(--studio-bg); border: 1px solid var(--studio-line);
-  border-radius: calc(var(--studio-radius-control) * 0.7); cursor: pointer; touch-action: none; overflow: hidden;
+  border-radius: calc(var(--studio-radius-control) * 0.7); cursor: pointer; touch-action: none; overflow: hidden; container: deck-pad / inline-size;
   transition: background var(--studio-motion-fast) var(--studio-ease);
 }
 .deck-frame[data-workspace="booth"] .deck-pad { padding: var(--studio-space-1) 6px; }
@@ -310,8 +344,12 @@
 .deck-pad:active:not([aria-disabled="true"]) { transform: translateY(1px); }
 .deck-pad-top { position: absolute; top: 2px; left: 5px; right: 4px; display: flex; justify-content: space-between; gap: 2px; font: 700 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 .deck-pad-top + .deck-pad-main { margin-top: 0.5rem; }
+/* A pad too narrow for its number and a time keeps the number; the name, time and state stay in its name and the hint bar. */
+@container deck-pad (width < 4.5rem) {
+  .deck-pad-top > span + span { display: none; }
+}
 .deck-pad-main {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; overflow: hidden; overflow-wrap: anywhere;
+  display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   font: 700 var(--studio-text-xs)/1.15 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
 }
 .deck-frame[data-workspace="booth"] .deck-pad-main { font-size: var(--studio-text-sm); }
@@ -332,8 +370,13 @@
 .deck-play[data-layout="booth-s"] .deck-loopstrip { justify-content: space-between; width: 100%; }
 .deck-loop-main.studio-button { min-width: 3.75rem; }
 .deck-frame[data-workspace="booth"] .deck-loop-main.studio-button { min-width: 4rem; }
-.deck-jump .deck-select { width: 3.5rem; }
+.deck-jump .deck-select { width: 3.75rem; }
 .deck-frame[data-workspace="booth"] .deck-jump .deck-select { width: 4.25rem; }
+
+/* Key lock: a quiet toggle named "Key" (never the layout lock's padlock); on, its outline and text take the accent, unfilled. */
+.deck-keylock.studio-button { font-weight: 700; letter-spacing: 0.04em; }
+.deck-keylock.studio-button[aria-pressed="true"] { color: var(--studio-accent); background: var(--studio-bg); border-color: var(--studio-accent); box-shadow: none; }
+.deck-keylock.studio-button[aria-pressed="true"]:hover { background: var(--studio-hover); }
 
 /* Tempo: the fader's track is thin but its hit area is a full target; Booth bends beside it; Studio's tempo button over it. */
 .deck-tempo { grid-area: tempo; display: flex; flex-direction: column; align-items: stretch; gap: var(--deck-gap); min-width: 0; min-height: 0; }
@@ -344,12 +387,21 @@
 .deck-fader[data-orientation="vertical"] { flex: 1 1 0; min-height: 4rem; }
 .deck-fader[data-orientation="horizontal"] { flex: 1 1 auto; }
 .deck-fader .studio-slider { margin: 0; }
+.deck-fader .studio-slider-fader { background: var(--studio-line); }
+/* The scale behind the fader: marks at the ends and quarters of the range and a longer centre detent (0 %), on the rail's travel. */
+.deck-fader-scale { position: absolute; pointer-events: none; }
+.deck-fader[data-orientation="vertical"] .deck-fader-scale { top: 0.625rem; bottom: 0.625rem; left: 0; right: 0; }
+.deck-fader[data-orientation="horizontal"] .deck-fader-scale { left: 0; right: 0; top: 0; bottom: 0; }
+.deck-fader-mark { position: absolute; background: var(--studio-muted); opacity: var(--studio-dim, 1); }
+.deck-fader[data-orientation="vertical"] .deck-fader-mark { top: calc(var(--at) * 100%); left: calc(50% - 0.625rem); width: 1.25rem; height: 1px; }
+.deck-fader[data-orientation="vertical"] .deck-fader-mark[data-centre] { left: calc(50% - 1rem); width: 2rem; height: 2px; margin-top: -1px; background: var(--studio-text); }
+.deck-fader[data-orientation="horizontal"] .deck-fader-mark { left: calc(var(--at) * 100%); top: calc(50% - 0.625rem); height: 1.25rem; width: 1px; }
+.deck-fader[data-orientation="horizontal"] .deck-fader-mark[data-centre] { top: calc(50% - 1rem); height: 2rem; width: 2px; margin-left: -1px; background: var(--studio-text); }
 .deck-fader .studio-slider-vertical { height: calc(100% - 1.25rem); min-height: 2.5rem; }
+.deck-fader[data-orientation="horizontal"] .studio-slider-horizontal { width: calc(100% - 1.25rem); }
 .deck-fader .studio-slider::before { content: ""; position: absolute; }
 .deck-fader .studio-slider-horizontal::before { left: 0; right: 0; top: 50%; height: var(--deck-target); transform: translateY(-50%); }
 .deck-fader .studio-slider-vertical::before { top: 0; bottom: 0; left: 50%; width: var(--deck-target); transform: translateX(-50%); }
-.deck-fader-stack { display: flex; flex-direction: column; gap: var(--deck-gap); min-height: 0; }
-.deck-fader-stack > .deck-fader { flex: 1 1 0; min-height: 0; }
 .deck-bends { display: flex; flex-direction: column; justify-content: space-between; gap: var(--deck-gap); }
 .deck-bends .deck-button.studio-button { flex: 1 1 0; height: auto; padding: 0; width: var(--deck-target); }
 .deck-tempo-range.studio-button { flex-direction: column; justify-content: center; gap: 1px; padding: 2px var(--studio-space-1); height: auto; }
@@ -364,6 +416,15 @@
 
 /* Studio editors (cue names, beat grid): they take the pads' and loop strip's place while open, with their own scroll edge. */
 .deck-editor { grid-area: editor; display: flex; flex-direction: column; gap: var(--studio-space-1); min-height: 0; overflow: auto; padding: var(--studio-space-1) var(--studio-space-2); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-control); }
+/* The grid editor scrolls as a whole; a shade at an edge says there is more. */
+.deck-editor.deck-grid {
+  background:
+    linear-gradient(var(--studio-bg) 40%, transparent) top / 100% 1rem no-repeat local,
+    linear-gradient(transparent, var(--studio-bg) 60%) bottom / 100% 1rem no-repeat local,
+    linear-gradient(var(--studio-scrim), transparent) top / 100% 0.375rem no-repeat scroll,
+    linear-gradient(transparent, var(--studio-scrim)) bottom / 100% 0.375rem no-repeat scroll,
+    var(--studio-bg);
+}
 .deck-editor-head { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
 .deck-editor-note { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-xs); color: var(--studio-muted); }
 .deck-editor-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-gap) var(--studio-space-3); }

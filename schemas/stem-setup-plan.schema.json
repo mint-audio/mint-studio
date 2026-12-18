@@ -109,6 +109,11 @@
           "enum": [
             "source_missing"
           ]
+        },
+        "blocked_reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One plain sentence the UI and CLI show for a blocked step: what is unavailable and what the user can do instead."
         }
       },
       "allOf": [
@@ -125,15 +130,18 @@
           },
           "then": {
             "required": [
-              "blocked_code"
+              "blocked_code",
+              "blocked_reason"
             ],
             "properties": {
-              "blocked_code": true
+              "blocked_code": true,
+              "blocked_reason": true
             }
           },
           "else": {
             "properties": {
-              "blocked_code": false
+              "blocked_code": false,
+              "blocked_reason": false
             }
           }
         },

@@ -38,7 +38,7 @@ export class JobTracker<K extends LibraryJobKind> {
 
   /**
    * Runs the registry command that starts the job; its refusal (`target_invalid`, `no_space`, `busy`, …) ends it as failed. `say` posts
-   * the outcome to the hint bar ("Export for club finished: 36 copied, 14 warnings").
+   * the outcome to the hint bar ("Prepare for rekordbox finished: 36 copied, 14 warnings").
    */
   async start(command: string, params: Readonly<Record<string, unknown>>, say: (text: string) => void): Promise<void> {
     if (this.busy) return;
@@ -138,7 +138,7 @@ export function reportSummary(report: ExportReport | RekordboxReport): string {
 const trackers = new WeakMap<Services, Map<LibraryJobKind, JobTracker<LibraryJobKind>>>();
 
 const TITLES: Partial<Record<LibraryJobKind, string>> = {
-  club_export: "Export for club", rekordbox_import: "rekordbox import", rekordbox_export: "rekordbox export",
+  club_export: "Prepare for rekordbox", rekordbox_import: "rekordbox import", rekordbox_export: "rekordbox export",
 };
 
 /** The window's tracker for a job kind, made on first use. */

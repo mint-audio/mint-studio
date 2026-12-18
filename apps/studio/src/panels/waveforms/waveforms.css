@@ -8,9 +8,10 @@
   --wave-target: 2rem;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--studio-space-1); flex: 1; min-height: 0;
 }
-.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-target: var(--studio-target-booth); }
+/* Booth reads the overview at arm's length: its 14 px sections strip over a 24 px strip of the song (14 px with four lanes). */
+.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-target: var(--studio-target-booth); --wave-overview: 38px; }
 
-/* Lanes are sized by state (laneGrid): a lane with a song grows, an empty one is a 28 px strip with its one line. */
+/* Lanes (laneGrid): Booth reserves equal lanes per deck count; in Studio a lane with a song grows and an empty one is a 32 px drop strip. */
 .wave-lanes { display: grid; grid-template-columns: var(--wave-rail) minmax(0, 1fr); column-gap: 3px; row-gap: 2px; min-height: 0; min-width: 0; }
 .wave-lane { display: contents; }
 
@@ -32,7 +33,7 @@
 .wave-body[data-lanes="4"][data-layout="parallel"] .wave-rail-mode, .wave-rail[data-strip] .wave-rail-mode { display: none; }
 /* Four lanes in 240 px: the overview keeps its 14 px sections strip and an 8 px strip of the song; the detail views get the rest. */
 .wave-body[data-lanes="4"] { --wave-overview: 22px; }
-.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: 24px; }
+.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: 28px; }
 
 /* The menu is portalled to the body, so it carries its own target size. */
 .wave-menu-popover {

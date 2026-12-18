@@ -4,6 +4,7 @@
 //! classes with a cos² window 4/3 of a semitone wide; each frame's profile is normalised to its largest class, and the
 //! frames louder than 1 % of the loudest are summed. The tonic and mode are those whose profile correlates best; the
 //! confidence is Mint's (the margin over the runner-up times the correlation), at most 0.85 as the contract asks of DSP.
+//! A lone root-position triad (three sounding classes, the loudest its root) is its own key at the lowest confidence.
 use rustfft::{num_complex::Complex32, FftPlanner};
 
 use mint_studio_stems::audio::Stereo;
@@ -17,6 +18,11 @@ const WINDOW_SEMITONES: f64 = 4.0 / 3.0;
 const PEAK_FLOOR: f32 = 1e-3;
 const MAX_CONFIDENCE: f64 = 0.85;
 const MIN_CONFIDENCE: f64 = 0.08;
+/// A pitch class counts as sounding above this share of the summed profile.
+const SOUNDING: f64 = 0.07;
+/// The confidence of a key read from a lone triad: the lowest a key is given, as one chord hints at its key without
+/// proving it.
+const TRIAD_CONFIDENCE: f64 = MIN_CONFIDENCE;
 
 const MAJOR: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
 const MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
@@ -96,14 +102,20 @@ pub fn chroma(pcm: &Stereo, sample_rate: u32) -> [f64; 12] {
     sum
 }
 
-/// The key that best fits a summed profile; `None` when fewer than four pitch classes sound or no key stands out.
+/// The key that best fits a summed profile. When only three pitch classes sound and they are a major or minor triad
+/// whose root is the loudest (the bass doubles it), the key is that triad's at `TRIAD_CONFIDENCE`. `None` when fewer
+/// pitch classes sound, when three do that are not such a triad, or when no key stands out.
 pub fn estimate(chroma: &[f64; 12]) -> Option<Estimate> {
     let total: f64 = chroma.iter().sum();
     if total <= 0.0 {
         return None;
     }
     let normalised = chroma.map(|v| v / total);
-    if normalised.iter().filter(|&&v| v > 0.07).count() < 4 {
+    let sounding: Vec<usize> = (0..12).filter(|&class| normalised[class] > SOUNDING).collect();
+    if sounding.len() == 3 {
+        return triad(&normalised, &sounding);
+    }
+    if sounding.len() < 4 {
         return None;
     }
     let mut candidates = Vec::with_capacity(24);
@@ -129,6 +141,19 @@ pub fn estimate(chroma: &[f64; 12]) -> Option<Estimate> {
         return None;
     }
     Some(Estimate { tonic: best.2, mode: best.1, confidence: ((confidence * 1.15).min(MAX_CONFIDENCE) * 1000.0).round() / 1000.0 })
+}
+
+/// The key of a lone root-position triad: three sounding classes a major or minor triad apart from the loudest.
+fn triad(normalised: &[f64; 12], sounding: &[usize]) -> Option<Estimate> {
+    let root = *sounding.iter().max_by(|a, b| normalised[**a].total_cmp(&normalised[**b]))?;
+    let mut above: Vec<usize> = sounding.iter().map(|class| (class + 12 - root) % 12).collect();
+    above.sort_unstable();
+    let mode = match above.as_slice() {
+        [0, 4, 7] => Mode::Major,
+        [0, 3, 7] => Mode::Minor,
+        _ => return None,
+    };
+    Some(Estimate { tonic: root as u8, mode, confidence: TRIAD_CONFIDENCE })
 }
 
 #[cfg(test)]
@@ -157,6 +182,32 @@ mod tests {
         let tone: Vec<f32> = (0..44_100 * 2).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / 44_100.0).sin() as f32 * 0.5).collect();
         let inverted: Vec<f32> = tone.iter().map(|v| -v).collect();
         assert_eq!(chroma(&[tone, inverted], 44_100), [0.0; 12]);
+    }
+
+    #[test]
+    fn a_lone_root_position_triad_is_its_own_key_at_the_lowest_confidence() {
+        let mut chroma = [0.0; 12];
+        // A minor with the root doubled in the bass, and a trace of kick below the floor.
+        (chroma[9], chroma[0], chroma[4], chroma[5]) = (48.0, 24.0, 24.0, 3.0);
+        assert_eq!(estimate(&chroma), Some(Estimate { tonic: 9, mode: Mode::Minor, confidence: TRIAD_CONFIDENCE }));
+        let mut chroma = [0.0; 12];
+        (chroma[7], chroma[11], chroma[2]) = (40.0, 23.0, 22.0);
+        assert_eq!(estimate(&chroma), Some(Estimate { tonic: 7, mode: Mode::Major, confidence: TRIAD_CONFIDENCE }));
+    }
+
+    #[test]
+    fn three_classes_that_are_no_root_position_triad_have_no_key() {
+        // C major with E in the bass: the loudest class is not the root.
+        let mut chroma = [0.0; 12];
+        (chroma[4], chroma[0], chroma[7]) = (48.0, 24.0, 24.0);
+        assert_eq!(estimate(&chroma), None);
+        // A suspended chord (C F G) and a dyad.
+        let mut chroma = [0.0; 12];
+        (chroma[0], chroma[5], chroma[7]) = (48.0, 24.0, 24.0);
+        assert_eq!(estimate(&chroma), None);
+        let mut chroma = [0.0; 12];
+        (chroma[0], chroma[7]) = (48.0, 24.0);
+        assert_eq!(estimate(&chroma), None);
     }
 
     #[test]

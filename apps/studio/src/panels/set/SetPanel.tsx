@@ -1,4 +1,4 @@
-import { HoldButton, SegmentedControl, Skeleton, StateBlock } from "@mint-studio/ui";
+import { HoldButton, ProgressBar, SegmentedControl, Skeleton, StateBlock } from "@mint-studio/ui";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { LibraryTrack } from "../../bridge/library";
 import { Icon } from "../../components/Icon";
@@ -67,6 +67,46 @@ function LineupRow({ song, index, count, controller }: { song: LineupSong; index
         <button type="button" className="studio-button studio-button-ghost icon-button" aria-label={`Remove ${song.title} from the lineup`} onClick={() => controller.removeSong(song.uid)}><Icon name="x" size={14} /></button>
       </span>
     </li>
+  );
+}
+
+const songs = (count: number) => `${count} ${count === 1 ? "song" : "songs"}`;
+
+/** Lineup songs that lack only their stems: a split makes them placeable. */
+const stemless = (lineup: readonly LineupSong[]) => lineup.filter((song) => unusableReason(song) === "No stems yet").length;
+
+/** The stem split of the lineup's stemless songs: its action, its progress while it runs, and its failures with a retry. */
+function SplitStems({ controller, state }: { controller: SetController; state: SetState }) {
+  const { splitting, splitFailure } = state;
+  const waiting = stemless(state.lineup);
+  if (splitting) {
+    const progress = `${splitting.done} of ${songs(splitting.total)}${splitting.failed > 0 ? `, ${splitting.failed} failed` : ""}`;
+    return (
+      <div className="set-split" role="status">
+        <ProgressBar label="Splitting stems" value={splitting.done / splitting.total} valueText={progress} showLabel size="thin" />
+        <div className="set-split-row">
+          <span className="set-split-now" title={splitting.title}>{splitting.stopping ? "Stopping after" : "Splitting"} {splitting.title}</span>
+          <button type="button" className="studio-button studio-button-ghost" disabled={splitting.stopping} onClick={() => controller.stopSplitting()}
+            data-hint="Stop after the song splitting now">Stop</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      {waiting > 0 ? (
+        <button type="button" className="studio-button set-analyse" onClick={() => void controller.splitStems()}
+          data-hint={state.revisions.length > 0 ? "Split them one at a time, then replan so they are placed" : "Split them one at a time so the plan can place them"}>
+          <Icon name="stems" size={14} /> Split stems of {songs(waiting)}
+        </button>
+      ) : null}
+      {splitFailure ? (
+        <StateBlock kind="failed" title={splitFailure.title} detail={splitFailure.message}>
+          {waiting > 0 ? <button type="button" className="studio-button" onClick={() => void controller.splitStems()}>Retry</button> : null}
+          <button type="button" className="studio-button studio-button-ghost" onClick={() => controller.dismissSplitFailure()}>Dismiss</button>
+        </StateBlock>
+      ) : null}
+    </>
   );
 }
 
@@ -211,6 +251,8 @@ export function SetPanel() {
   const playable = arrangement !== null && !blocked && connection === "connected" && state.busy === null;
   const edited = arrangement ? hasUserEdits(arrangement) : false;
   const totalSeconds = state.lineup.reduce((sum, song) => sum + song.seconds, 0);
+  const waiting = stemless(state.lineup);
+  const planning = state.busy !== null || state.splitting !== null;
 
   const names = (song: Song): SongNames => {
     const found = state.lineup.find((one) => one.track_id === song.track.track_id && one.plugin_id === song.track.plugin_id);
@@ -237,17 +279,17 @@ export function SetPanel() {
   };
 
   const planButton = (
-    <HoldButton required={edited} className={`studio-button${arrangement ? "" : " studio-button-primary"}`} disabled={usable.length === 0 || state.busy !== null}
-      data-hint={usable.length === 0 ? "Add songs that are analysed and split into stems first" : edited ? "Hold to plan from scratch: your edits and locks are dropped" : "Plan a set from the lineup"}
+    <HoldButton required={edited} className={`studio-button${arrangement ? "" : " studio-button-primary"}`} disabled={usable.length === 0 || planning}
+      data-hint={state.splitting ? "Stems are splitting: the set replans when they are done" : usable.length === 0 ? "Add songs that are analysed and split into stems first" : edited ? "Hold to plan from scratch: your edits and locks are dropped" : "Plan a set from the lineup"}
       onConfirm={() => void controller.plan("fresh")}>
       <Icon name="automix" size={16} /> {arrangement ? "Plan again" : "Plan the set"}
     </HoldButton>
   );
   const planButtons = (
     <div className="set-plan-actions">
-      <button type="button" className="studio-button" disabled={!arrangement || state.busy !== null} onClick={() => void controller.plan("take")}
+      <button type="button" className="studio-button" disabled={!arrangement || planning} onClick={() => void controller.plan("take")}
         data-hint="A different plan with a new seed; locked songs and changes stay">Another take</button>
-      <button type="button" className="studio-button" disabled={!arrangement || state.busy !== null} onClick={() => void controller.plan("replan")}
+      <button type="button" className="studio-button" disabled={!arrangement || planning} onClick={() => void controller.plan("replan")}
         data-hint="Plan again around your edits, keeping everything locked">Replan</button>
     </div>
   );
@@ -255,16 +297,24 @@ export function SetPanel() {
   let main;
   if (arrangement) {
     main = (
-      <>
+      <div className="set-work">
         <Timeline controller={controller} arrangement={arrangement} state={state} names={names} onDropTracks={dropTracks} fitKey={state.revisions[0]?.at ?? 0} />
         <div className="set-foot">
           <Inspector controller={controller} arrangement={arrangement} state={state} names={names} />
           <div className="set-notes">
-            <p className="section-label">Automix notes <span className="set-count">{arrangement.diagnostics.length}</span></p>
+            <p className="section-label">Automix notes
+              <span className="set-notes-actions">
+                {waiting > 0 && !state.splitting && arrangement.diagnostics.some((one) => one.code === "stems_missing") ? (
+                  <button type="button" className="studio-button studio-button-ghost" onClick={() => void controller.splitStems()}
+                    data-hint="Split them one at a time, then replan so they are placed"><Icon name="stems" size={14} /> Split {songs(waiting)}</button>
+                ) : null}
+                <span className="set-count">{arrangement.diagnostics.length}</span>
+              </span>
+            </p>
             <Diagnostics arrangement={arrangement} controller={controller} />
           </div>
         </div>
-      </>
+      </div>
     );
   } else if (state.busy) {
     main = (
@@ -281,18 +331,19 @@ export function SetPanel() {
     );
   } else if (state.lineup.length === 0) {
     main = (
-      <StateBlock kind="empty" title="Add songs to start" detail="Find songs on the left, add the ones selected in the library, or drag songs from a source here. Then plan the set." />
+      <StateBlock kind="empty" title="Add songs to start" detail="Find songs on the left, drag songs from a source here, or select songs in the Library tab and add them with + Selected. Then plan the set." />
     );
   } else if (usable.length === 0) {
     main = (
       <StateBlock kind="unavailable" title="No song in the lineup can be placed yet"
-        detail="Automix needs each song analysed (beat grid, energy) and split into stems. Analyse them, then split their stems from a deck or the library.">
-        {unanalysed.length > 0 ? <button type="button" className="studio-button" onClick={() => void controller.analyse()}>Analyse {unanalysed.length} {unanalysed.length === 1 ? "song" : "songs"}</button> : null}
+        detail="Automix needs each song analysed (beat grid, energy) and split into stems. Analyse them, then split their stems on the left.">
+        {unanalysed.length > 0 ? <button type="button" className="studio-button" onClick={() => void controller.analyse()}>Analyse {songs(unanalysed.length)}</button> : null}
       </StateBlock>
     );
   } else {
     main = (
-      <StateBlock kind="empty" title="Ready to plan" detail={`${usable.length} of ${state.lineup.length} songs can be placed. Choose a vibe on the left, then press Plan the set above.`} />
+      <StateBlock kind="empty" title="Ready to plan"
+        detail={`${usable.length} of ${songs(state.lineup.length)} can be placed.${waiting > 0 ? ` ${waiting} more can be placed once their stems are split (on the left).` : ""} Choose a vibe on the left, then press Plan the set above.`} />
     );
   }
 
@@ -339,9 +390,10 @@ export function SetPanel() {
             {state.adding > 0 ? <Skeleton lines={Math.min(3, state.adding)} label="Adding songs" /> : null}
             {unanalysed.length > 0 && usable.length > 0 ? (
               <button type="button" className="studio-button studio-button-ghost set-analyse" onClick={() => void controller.analyse()}>
-                <Icon name="wave" size={14} /> Analyse {unanalysed.length} {unanalysed.length === 1 ? "song" : "songs"}
+                <Icon name="wave" size={14} /> Analyse {songs(unanalysed.length)}
               </button>
             ) : null}
+            <SplitStems controller={controller} state={state} />
             <AddSongs controller={controller} lineup={state.lineup} />
           </div>
 

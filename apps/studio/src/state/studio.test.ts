@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { mockStemsWaveformV2 } from "../bridge/mockWaveform";
+import { parseWaveformV2 } from "../bridge/waveformV2";
 import { testServices } from "../testServices";
 import type { Studio, StudioState } from "./studio";
 
@@ -21,14 +23,16 @@ afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
 const fixtures = (options: { readonly splitMs?: number; readonly clock?: () => number } = { splitMs: 10 }) => {
   const services = testServices(options);
   disposers.push(services.dispose);
-  return { engine: services.mock.engine, host: services.mock.host, library: services.mock.library, studio: services.studio };
+  return { engine: services.mock.engine, host: services.mock.host, library: services.mock.library, analysis: services.mock.analysis, studio: services.studio };
 };
 
 describe("Studio", () => {
   it("connects, then loads a cached track into a ready deck", async () => {
     const { studio, host } = fixtures();
+    expect(studio.state.get().helloReceived).toBe(false);
     studio.start();
     await wait((state) => state.connection === "connected" && state.outputAvailable, studio);
+    expect(studio.state.get().helloReceived).toBe(true);
     const [track] = (await host.search("org.mint.source.local-files", "")).tracks;
     await studio.loadTrack(1, "org.mint.source.local-files", track!);
     const state = await wait((next) => next.decks[1].stage === "ready", studio);
@@ -41,7 +45,8 @@ describe("Studio", () => {
     studio.start();
     await wait((state) => state.connection === "connected", studio);
     const [track] = (await host.search("org.mint.source.local-files", "")).tracks;
-    engine.failNextLoad();
+    // The full mix is refused, then the stems the deck falls back to.
+    engine.failNextLoad(2);
     await studio.loadTrack(1, "org.mint.source.local-files", track!);
     const failed = await wait((state) => state.decks[1].stage === "failed", studio);
     expect(failed.decks[1].failure?.component).toBe("Engine");
@@ -73,15 +78,55 @@ describe("Studio", () => {
     await wait((state) => state.connection === "connected", studio);
   });
 
-  it("surfaces a stem split failure from the host on the deck", async () => {
+  it("keeps playing the full mix when the split fails, naming the splitter", async () => {
     const { studio, host } = fixtures();
     studio.start();
     await wait((state) => state.connection === "connected", studio);
     const uncached = (await host.search("org.mint.source.local-files", "")).tracks[100]!;
     host.failNextStemJob();
     await studio.loadTrack(2, "org.mint.source.local-files", uncached);
-    const state = await wait((next) => next.decks[2].stage === "failed", studio);
-    expect(state.decks[2].failure?.message).not.toBe("");
+    const state = await wait((next) => next.decks[2].splitFailure !== null, studio);
+    expect(state.decks[2].splitFailure?.component).toBe("Stem splitter");
+    const playing = await wait((next) => next.decks[2].stage === "ready", studio);
+    expect(playing.decks[2].transport.stems).toBeNull();
+    expect(playing.decks[2].transport.trackHash).not.toBeNull();
+  });
+
+  it("plays the full mix while the stems split, then switches to them at the same position on a paused deck", async () => {
+    const { studio, host, engine } = fixtures({ splitMs: 120 });
+    studio.start();
+    await wait((state) => state.connection === "connected", studio);
+    const uncached = (await host.search("org.mint.source.local-files", "")).tracks[100]!;
+    const loading = studio.loadTrack(1, "org.mint.source.local-files", uncached);
+    const mixed = await wait((state) => state.decks[1].stage === "ready" && state.decks[1].transport.trackHash !== null, studio);
+    expect(mixed.decks[1].transport.stems).toBeNull();
+    expect(mixed.decks[1].analysis).not.toBeNull();
+    await studio.command({ cmd: "deck.seek", deck: 1, to: { ms: 30_000 } });
+    const loads: unknown[] = [];
+    engine.subscribe((message) => { if (message.kind === "event" && message.event.event === "deck.loaded") loads.push(message.event); });
+    await loading;
+    const swapped = await wait((state) => state.decks[1].transport.stems !== null && state.decks[1].stage === "ready", studio);
+    expect(loads).toHaveLength(1);
+    expect(swapped.decks[1].stemsReady).toBeNull();
+    expect(swapped.decks[1].transport.positionFrame / swapped.decks[1].transport.sampleRate).toBeCloseTo(30, 0);
+  });
+
+  it("offers the switch to stems while the deck plays, and refuses it until paused", async () => {
+    const { studio, host } = fixtures({ splitMs: 120 });
+    studio.start();
+    await wait((state) => state.connection === "connected", studio);
+    const uncached = (await host.search("org.mint.source.local-files", "")).tracks[100]!;
+    const loading = studio.loadTrack(1, "org.mint.source.local-files", uncached);
+    await wait((state) => state.decks[1].stage === "ready" && state.decks[1].transport.trackHash !== null, studio);
+    await studio.command({ cmd: "deck.play", deck: 1 });
+    await loading;
+    const ready = await wait((state) => state.decks[1].stemsReady !== null, studio);
+    expect(ready.decks[1].transport.stems).toBeNull();
+    expect(await studio.swapToStems(1)).toBe(false);
+    expect(studio.state.get().notice?.message).toMatch(/Deck A is playing/);
+    await studio.command({ cmd: "deck.pause", deck: 1 });
+    expect(await studio.swapToStems(1)).toBe(true);
+    await wait((state) => state.decks[1].transport.stems !== null, studio);
   });
 
   it("reorders and removes queued songs", async () => {
@@ -116,11 +161,13 @@ describe("live clock and waveforms", () => {
     expect(studio.livePosition(1) - at).toBeCloseTo(0.375, 2);
   });
 
-  it("fetches the waveform of a loaded track once", async () => {
-    const { studio, host } = fixtures();
+  it("fetches the stems waveform of a deck that loaded stems, once", async () => {
+    const { studio, host, analysis } = fixtures();
     studio.start();
     await wait((state) => state.connection === "connected", studio);
     const { tracks } = await host.search("org.mint.source.local-files", "");
+    const { stems } = await host.prepareTrack("org.mint.source.local-files", tracks[0]!, "split-first");
+    analysis.putWaveform(stems.track_hash, parseWaveformV2(mockStemsWaveformV2({ hash: stems.track_hash, seconds: 240, bpm: 124, firstBeat: 0.2 })), stems.model_id);
     await studio.loadTrack(1, "org.mint.source.local-files", tracks[0]!);
     const hash = await wait((state) => state.decks[1].transport.stems !== null, studio).then((state) => state.decks[1].transport.stems!.track_hash);
     await new Promise((done) => setTimeout(done, 20));

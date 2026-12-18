@@ -4,7 +4,7 @@ import type { PadIndex } from "../../bridge/engine";
 import type { LibraryClip } from "../../bridge/library";
 import type { PadCell } from "../../state/pads";
 import { PadIcon, type PadIconName } from "./PadIcon";
-import { beatsText, clipName, clipStems, MODE_LABEL, nameLines, padLook, padName, type KeyCap } from "./padModel";
+import { beatsText, clipName, clipStems, MODE_LABEL, padLook, padName, padTitle, type KeyCap } from "./padModel";
 import type { Wave } from "./padView";
 
 export interface PadProps {
@@ -20,8 +20,8 @@ export interface PadProps {
   readonly keyLabel: KeyCap | null;
   /** A capture is writing into this pad. */
   readonly capturing: boolean;
-  /** Bars left before a waiting capture fires into this pad; null when none waits. */
-  readonly waitBars: number | null;
+  /** A capture waiting for its deck's next bars to fire into this pad: the bars played of those asked; null when none waits. */
+  readonly wait: WaitProgress | null;
   /** Capture is armed: the pad is a target. */
   readonly armed: boolean;
   /** This loaded pad waits for a hold before it is replaced. */
@@ -38,6 +38,11 @@ export interface PadProps {
   readonly onDrop: (row: PadIndex, column: PadIndex, event: DragEvent<HTMLDivElement>) => void;
   readonly onDragStart: (row: PadIndex, column: PadIndex, event: DragEvent<HTMLDivElement>) => void;
   readonly onSettings: ((row: PadIndex, column: PadIndex) => void) | null;
+}
+
+export interface WaitProgress {
+  readonly done: number;
+  readonly bars: number;
 }
 
 const MODE_ICON: Readonly<Record<string, PadIconName>> = { loop: "loop", retrigger: "retrigger", oneshot: "oneshot", gate: "gate" };
@@ -74,13 +79,6 @@ function stateIcon(look: ReturnType<typeof padLook>): PadIconName | null {
   }
 }
 
-/** The clip's name in at most two lines; a name with a separator keeps each side on its own line so near-twins stay apart. */
-function PadName({ name }: { readonly name: string }) {
-  const lines = nameLines(name);
-  if (!lines) return <span className="pad-name-wrap">{name}</span>;
-  return <><span className="pad-name-line">{lines[0]}</span><span className="pad-name-line">{lines[1]}</span></>;
-}
-
 /** The stems a partial capture holds, one dot each in its stem colour (the clip's name says them in words). */
 function StemGlyph({ clip }: { readonly clip: LibraryClip | null }) {
   const stems = clipStems(clip);
@@ -100,11 +98,11 @@ function LengthText({ beats }: { readonly beats: number }) {
  * blink are drawn by the grid's frame loop into `.pad-ring`, `.pad-status` and `.pad-count`, never by re-rendering.
  */
 export const Pad = memo(function Pad(props: PadProps) {
-  const { row, column, cell, clip, wave, naming, tabbable, keyLabel, capturing, waitBars, armed, staged, holding, draggable, cellRef } = props;
+  const { row, column, cell, clip, wave, naming, tabbable, keyLabel, capturing, wait, armed, staged, holding, draggable, cellRef } = props;
   const look = padLook(cell);
   const hold = useHold({ required: staged, onConfirm: props.onConfirm, onCancel: props.onCancel });
-  const waiting = waitBars !== null && look !== "pending";
-  const name = `${padName({ row, column, cell, clip, beat: null, countdown: null }, capturing)}${waiting ? `, capture in ${waitBars} ${waitBars === 1 ? "bar" : "bars"}` : ""}`;
+  const waiting = wait !== null && look !== "pending";
+  const name = `${padName({ row, column, cell, clip, beat: null, countdown: null }, capturing)}${waiting ? `, capturing ${wait.done} of ${wait.bars} ${wait.bars === 1 ? "bar" : "bars"}` : ""}`;
   const icon = stateIcon(look);
   const empty = cell.state === "empty" && look !== "pending";
   const handlers = staged ? hold.props : {
@@ -129,7 +127,7 @@ export const Pad = memo(function Pad(props: PadProps) {
       data-holding={hold.holding || holding || undefined}
       data-wait={waiting || undefined}
       data-hint={
-        waiting ? `Captures here when the deck has played ${waitBars} more ${waitBars === 1 ? "bar" : "bars"} · press to cancel`
+        waiting ? `Capturing the next ${wait.bars} ${wait.bars === 1 ? "bar" : "bars"} here as the deck plays them · press or Esc to go back`
           : look === "failed" && cell.failure ? `Failed: ${cell.failure}`
             : empty ? "Empty pad · drop a clip or capture from a deck"
               : staged ? "Hold to replace this pad"
@@ -150,7 +148,7 @@ export const Pad = memo(function Pad(props: PadProps) {
       {...handlers}
     >
       <svg className="pad-ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        <rect x="1.5" y="1.5" width="97" height="97" rx="8" pathLength="100" />
+        <rect x="1.5" y="1.5" width="97" height="97" rx="8" pathLength="100" style={waiting ? { strokeDashoffset: 100 - (wait.done / wait.bars) * 100 } : undefined} />
       </svg>
       {look === "pending" ? (
         <span className="pad-pending" aria-hidden="true">
@@ -161,17 +159,17 @@ export const Pad = memo(function Pad(props: PadProps) {
       ) : waiting ? (
         <span className="pad-pending pad-waiting" aria-hidden="true">
           <PadIcon name="capture" size={16} />
-          <span className="pad-pending-word">in {waitBars}<span className="pad-unit"> {waitBars === 1 ? "bar" : "bars"}</span></span>
+          <span className="pad-pending-word"><span className="pad-unit">Capturing </span>{wait.done}/{wait.bars}</span>
         </span>
       ) : empty ? (
         <span className="pad-empty" aria-hidden="true">
-          <PadIcon name={armed ? "capture" : look === "failed" ? "failed" : "plus"} size={armed ? 18 : 16} />
+          {armed || look === "failed" ? <PadIcon name={armed ? "capture" : "failed"} size={armed ? 18 : 16} /> : <PadIcon name="plus" size={16} className="pad-plus" />}
           {armed ? <span className="pad-empty-label">Capture</span> : look === "failed" ? <span className="pad-empty-label">Failed</span> : null}
         </span>
       ) : (
         <>
           <span className="pad-name" aria-hidden="true" title={clipName(cell, clip)}>
-            {naming && cell.clip ? <span className="studio-skeleton pad-name-skeleton" /> : <PadName name={clipName(cell, clip)} />}
+            {naming && cell.clip ? <span className="studio-skeleton pad-name-skeleton" /> : padTitle(cell, clip)}
           </span>
           <span className="pad-band" aria-hidden="true">
             <MiniWave wave={wave} beats={cell.beats} />

@@ -1,3 +1,4 @@
+import type { Section, SectionKind } from "../../bridge/analysis";
 import type { BeatGrid, EditRegion } from "../../bridge/engine";
 
 /** The engine's limit on an edit list (docs/engine-protocol.md, Edit list). */
@@ -166,7 +167,9 @@ export function remove(blocks: readonly Block[], span: Span): Outcome {
   if (span.from <= 0 && span.to >= totalBars(blocks)) return refuse("An edit keeps at least one bar: select less, or open Original.");
   const left = splitAt(blocks, span.from);
   const right = splitAt(left.blocks, span.to);
-  return done([...right.blocks.slice(0, left.index), ...right.blocks.slice(right.index)], span.from, null, `Removed ${spanLabel(blocks, span)}`);
+  const pieces = slice(blocks, span);
+  const source = pieces.length === 1 ? ` (source ${sourceLabel(pieces[0]!)})` : "";
+  return done([...right.blocks.slice(0, left.index), ...right.blocks.slice(right.index)], span.from, null, `Removed timeline ${spanText(span)}${source}`);
 }
 
 /** Inserts `times` copies of a span right after it and selects them. */
@@ -178,16 +181,19 @@ export function repeat(blocks: readonly Block[], span: Span, times: number, verb
   return done(insert(splitAt(blocks, span.from).blocks, span.to, copies), span.to, { from: span.to, to: span.to + added }, `${verb} ${spanLabel(blocks, span)}`);
 }
 
+/** An extension is not a selection the DJ made: it clears the selection, so the next Cut cannot take the added bars back by surprise. */
+const unselected = (outcome: Outcome): Outcome => (outcome.ok ? { ...outcome, selection: null } : outcome);
+
 export function extendIntro(blocks: readonly Block[], count: number): Outcome {
   const total = totalBars(blocks);
   if (count < 1 || count > total) return refuse(`The intro can be extended by 1 to ${total} bars.`);
-  return repeat(blocks, { from: 0, to: count }, 1, `Extended the intro by ${plural(count, "bar")} with`);
+  return unselected(repeat(blocks, { from: 0, to: count }, 1, `Extended the intro by ${plural(count, "bar")} with`));
 }
 
 export function extendOutro(blocks: readonly Block[], count: number): Outcome {
   const total = totalBars(blocks);
   if (count < 1 || count > total) return refuse(`The outro can be extended by 1 to ${total} bars.`);
-  return repeat(blocks, { from: total - count, to: total }, 1, `Extended the outro by ${plural(count, "bar")} with`);
+  return unselected(repeat(blocks, { from: total - count, to: total }, 1, `Extended the outro by ${plural(count, "bar")} with`));
 }
 
 /** Moves block `index` to position `to` in the list (drag to reorder). */
@@ -253,7 +259,8 @@ export function sourceSpans(blocks: readonly Block[], source: Span): readonly Sp
   return out;
 }
 
-const spanText = (span: Span): string => (span.to - span.from === 1 ? `bar ${span.from + 1}` : `bars ${span.from + 1} to ${span.to}`);
+/** "bar 5" or "bars 5 to 8", one-based, for spoken and written results. */
+export const spanText = (span: Span): string => (span.to - span.from === 1 ? `bar ${span.from + 1}` : `bars ${span.from + 1} to ${span.to}`);
 
 /** Removes source bars `source` from the timeline wherever they play (a source selection made on the ruler). */
 export function removeSource(blocks: readonly Block[], source: Span): Outcome {
@@ -279,4 +286,56 @@ export function unchanged(blocks: readonly Block[], bars: Bars): boolean {
     at += block.bars;
   }
   return at === bars.count;
+}
+
+/** A section (Intro, Break, …) on the bars of a lane: `from` and `to` in bars, fractional where a section starts off a downbeat. */
+export interface SectionSpan {
+  readonly kind: SectionKind;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The analysis sections in source bars. */
+export const sourceSections = (sections: readonly Section[], bars: Bars): readonly SectionSpan[] =>
+  sections.map((section) => ({
+    kind: section.kind,
+    from: Math.max(0, (section.start_beat - bars.first) / bars.perBar),
+    to: Math.min(bars.count, (section.start_beat + section.beats - bars.first) / bars.perBar),
+  })).filter((section) => section.to > section.from);
+
+/**
+ * The sections as the edit plays them: each region's part of every section, in timeline bars. A section a split cut in two (consecutive
+ * source bars on both sides) stays one.
+ */
+export function timelineSections(blocks: readonly Block[], sections: readonly SectionSpan[]): readonly SectionSpan[] {
+  const out: SectionSpan[] = [];
+  const ends: number[] = [];
+  let at = 0;
+  for (const block of blocks) {
+    for (const section of sections) {
+      const from = Math.max(block.start, section.from);
+      const to = Math.min(block.start + block.bars, section.to);
+      if (from >= to) continue;
+      const span = { kind: section.kind, from: at + from - block.start, to: at + to - block.start };
+      const last = out.length - 1;
+      if (last >= 0 && out[last]!.kind === span.kind && out[last]!.to === span.from && ends[last] === from) {
+        out[last] = { ...out[last]!, to: span.to };
+        ends[last] = to;
+      } else {
+        out.push(span);
+        ends.push(to);
+      }
+    }
+    at += block.bars;
+  }
+  return out;
+}
+
+/** The whole bars of the section holding bar `bar` (a double-click on it), or null where no section is. */
+export function sectionAt(sections: readonly SectionSpan[], bar: number, count: number): Span | null {
+  const section = sections.find((one) => one.from <= bar + 0.5 && bar + 0.5 < one.to);
+  if (!section) return null;
+  const from = Math.max(0, Math.floor(section.from));
+  const to = Math.min(count, Math.max(from + 1, Math.ceil(section.to)));
+  return { from, to };
 }

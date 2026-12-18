@@ -8,6 +8,7 @@ import { Icon } from "../../components/Icon";
 import { useServices } from "../../services";
 import type { RowJob } from "./jobs";
 import type { RailOptions } from "./model";
+import { Popover } from "./Popover";
 import type { LibraryActions } from "./useLibraryActions";
 
 /** The track suggestions are for, and what moves them. */
@@ -77,6 +78,7 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
   const [inside, setInside] = useState(false);
   const [previewing, setPreviewing] = useState<Uid | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [optionsAt, setOptionsAt] = useState<HTMLElement | null>(null);
   const lastRun = useRef<{ readonly at: number; readonly track: Uid | null }>({ at: 0, track: null });
   const insideRef = useRef(false);
   insideRef.current = inside;
@@ -202,7 +204,7 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
         }
         return (
           <ol className="lib-suggestions" aria-label={`Plays well after ${outgoing.title ?? "the outgoing track"}`}>
-            {state.rows.map((row) => <SuggestionRow key={row.suggestion.track_hash} row={row} variant={variant} audible={audible} actions={actions} loadable={loadable}
+            {state.rows.map((row) => <SuggestionRow key={row.suggestion.track_hash} row={row} variant={variant} audible={audible} actions={actions} loadable={loadable} outgoing={outgoing.deck}
               previewing={previewing === row.track?.uid} onPreview={() => void preview(row)} />)}
           </ol>
         );
@@ -210,6 +212,23 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
   };
 
   const size = variant === "booth" ? "booth" : "compact";
+  const controls = (
+    <>
+      <SegmentedControl label="Suggest from" size={size} block value={options.scope} onChange={(scope) => onOptions({ ...options, scope })}
+        options={[{ value: "view", label: "This view" }, { value: "library", label: "Whole library" }]} />
+      <div className="lib-rail-options-row">
+        <SegmentedControl label="Energy direction" size={size} block value={options.direction} onChange={(direction) => onOptions({ ...options, direction })}
+          options={DIRECTIONS.map((direction) => ({ value: direction.id, label: <span aria-hidden="true">{direction.mark}</span>, ariaLabel: direction.label, hint: `Energy: ${direction.label}` }))} />
+        <SegmentedControl label="How bold" size={size} block value={options.bold} onChange={(bold) => onOptions({ ...options, bold })}
+          options={BOLD.map((bold) => ({ value: bold.id, label: bold.label }))} />
+      </div>
+    </>
+  );
+  const from = outgoing
+    ? <><span className="deck-chip" data-deck={outgoing.deck}>{DECK_LETTER[outgoing.deck]}</span><span className="lib-rail-from-title">{outgoing.title}</span></>
+    : <span className="lib-dim">No outgoing track</span>;
+  // Booth's rail is short: the outgoing track and an Options button share one line, so the suggestions keep the height.
+  const optionWords = `${options.scope === "view" ? "This view" : "Whole library"}, ${DIRECTIONS.find((one) => one.id === options.direction)!.label.toLowerCase()}, ${BOLD.find((one) => one.id === options.bold)!.label.toLowerCase()}`;
   return (
     <aside
       className="lib-rail"
@@ -220,29 +239,32 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
       onFocus={() => setInside(true)}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setInside(false); }}
     >
-      <div className="lib-rail-head">
-        <h3 className="lib-rail-title">Plays well next</h3>
-        {variant === "studio" ? (
-          <button type="button" className="studio-button studio-button-ghost lib-rail-collapse" aria-expanded={true} aria-label="Hide suggestions" title="Hide suggestions" onClick={() => onOptions({ ...options, open: false })}>
-            <Icon name="right" size={14} />
+      {variant === "studio" ? (
+        <>
+          <div className="lib-rail-head">
+            <h3 className="lib-rail-title">Plays well next</h3>
+            <button type="button" className="studio-button studio-button-ghost lib-rail-collapse" aria-expanded={true} aria-label="Hide suggestions" title="Hide suggestions" onClick={() => onOptions({ ...options, open: false })}>
+              <Icon name="right" size={14} />
+            </button>
+          </div>
+          <p className="lib-rail-from" title={outgoing?.title ?? undefined}>{from}</p>
+          <div className="lib-rail-options">{controls}</div>
+        </>
+      ) : (
+        <div className="lib-rail-head">
+          <h3 className="visually-hidden">Plays well next</h3>
+          <p className="lib-rail-from" title={outgoing?.title ? `Plays well after ${outgoing.title}` : undefined}>{from}</p>
+          <button type="button" className="studio-button lib-rail-options-button" aria-haspopup="true" aria-expanded={optionsAt !== null}
+            aria-label={`Suggestion options: ${optionWords}`} title={optionWords} onClick={(event) => setOptionsAt(optionsAt ? null : event.currentTarget)}>
+            <Icon name="settings" size={16} /> Options
           </button>
-        ) : null}
-      </div>
-      <p className="lib-rail-from" title={outgoing?.title ?? undefined}>
-        {outgoing
-          ? <><span className="deck-chip" data-deck={outgoing.deck}>{DECK_LETTER[outgoing.deck]}</span><span className="lib-rail-from-title">{outgoing.title}</span></>
-          : <span className="lib-dim">No outgoing track</span>}
-      </p>
-      <div className="lib-rail-options">
-        <SegmentedControl label="Suggest from" size={size} block value={options.scope} onChange={(scope) => onOptions({ ...options, scope })}
-          options={[{ value: "view", label: "This view" }, { value: "library", label: "Whole library" }]} />
-        <div className="lib-rail-options-row">
-          <SegmentedControl label="Energy direction" size={size} block value={options.direction} onChange={(direction) => onOptions({ ...options, direction })}
-            options={DIRECTIONS.map((direction) => ({ value: direction.id, label: <span aria-hidden="true">{direction.mark}</span>, ariaLabel: direction.label, hint: `Energy: ${direction.label}` }))} />
-          <SegmentedControl label="How bold" size={size} block value={options.bold} onChange={(bold) => onOptions({ ...options, bold })}
-            options={BOLD.map((bold) => ({ value: bold.id, label: bold.label }))} />
+          {optionsAt ? (
+            <Popover anchor={optionsAt} label="Suggestion options" onClose={() => setOptionsAt(null)} className="lib-rail-options-popover">
+              <div className="lib-rail-options">{controls}</div>
+            </Popover>
+          ) : null}
         </div>
-      </div>
+      )}
       <div className="lib-rail-pill-line">
         {waiting ? (
           <button type="button" className="lib-pill" onClick={() => { setState(waiting); setWaiting(null); }}>New suggestions</button>
@@ -253,22 +275,31 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
   );
 }
 
-function SuggestionRow({ row, variant, audible, actions, loadable, previewing, onPreview }: {
-  row: Row; variant: "studio" | "booth"; audible: ReadonlySet<DeckId>; actions: LibraryActions; loadable: (track: LibraryTrack) => string | null; previewing: boolean; onPreview: () => void;
+/**
+ * The deck a suggestion loads onto: a free one, else the other deck of the shown pair from the outgoing (master) one, which is the deck
+ * the next track goes on in a mix. It may be playing: then the load is a hold, never refused.
+ */
+export function suggestionDeck(free: DeckId | null, pair: readonly [DeckId, DeckId], outgoing: DeckId): DeckId {
+  return free ?? (pair[0] === outgoing ? pair[1] : pair[0]);
+}
+
+function SuggestionRow({ row, variant, audible, actions, loadable, outgoing, previewing, onPreview }: {
+  row: Row; variant: "studio" | "booth"; audible: ReadonlySet<DeckId>; actions: LibraryActions; loadable: (track: LibraryTrack) => string | null; outgoing: DeckId;
+  previewing: boolean; onPreview: () => void;
 }) {
   const { suggestion, track } = row;
   const score = Math.round(suggestion.score * 100);
-  const deck = actions.freeDeck();
+  const deck = suggestionDeck(actions.freeDeck(), actions.pair(), outgoing);
   const blocker = track ? loadable(track) : "This track is not in the library.";
   const key = suggestion.key.relation === "unknown" ? "Key ?" : `${suggestion.key.from_camelot} → ${suggestion.key.to_camelot}`;
   const delta = suggestion.energy.delta;
   const energy = delta > 0.05 ? "↑" : delta < -0.05 ? "↓" : "→";
   const title = track?.meta.title ?? suggestion.track.track_id;
   return (
-    <li className="lib-suggestion">
+    <li className="lib-suggestion" title={variant === "booth" ? suggestion.transition.reason : undefined}>
       <span className="lib-suggestion-rank" aria-hidden="true">{suggestion.rank}</span>
       <span className="lib-suggestion-names">
-        <span className="lib-title" title={title}>{title}</span>
+        <span className="lib-title" title={track?.meta.artist ? `${title} – ${track.meta.artist}` : title}>{title}</span>
         <span className="lib-subtitle" title={track?.meta.artist}>{track?.meta.artist ?? ""}</span>
       </span>
       <span className="lib-suggestion-actions">
@@ -280,15 +311,15 @@ function SuggestionRow({ row, variant, audible, actions, loadable, previewing, o
         ) : null}
         {track ? (
           <HoldButton
-            required={deck !== null && audible.has(deck)}
+            required={audible.has(deck)}
             className="studio-button lib-suggestion-load"
-            disabled={deck === null || blocker !== null}
-            title={blocker ?? (deck === null ? "Every deck is playing" : audible.has(deck) ? `Deck ${DECK_LETTER[deck]} is playing: hold to replace` : `Load to deck ${DECK_LETTER[deck]}`)}
-            aria-label={deck === null ? `Load ${title}: every deck is playing` : `Load ${title} to deck ${DECK_LETTER[deck]}`}
-            onConfirm={() => { if (deck !== null) void actions.load(deck, track); }}
-            onCancel={() => deck !== null && actions.say(`Hold to load onto deck ${DECK_LETTER[deck]}`)}
+            disabled={blocker !== null}
+            title={blocker ?? (audible.has(deck) ? `Deck ${DECK_LETTER[deck]} is playing: hold to replace` : `Load to deck ${DECK_LETTER[deck]}`)}
+            aria-label={`Load ${title} to deck ${DECK_LETTER[deck]}`}
+            onConfirm={() => void actions.load(deck, track)}
+            onCancel={() => actions.say(`Hold to load onto deck ${DECK_LETTER[deck]}`)}
           >
-            {deck === null ? "Load" : `Load ${DECK_LETTER[deck]}`}
+            {`Load ${DECK_LETTER[deck]}`}
           </HoldButton>
         ) : null}
       </span>

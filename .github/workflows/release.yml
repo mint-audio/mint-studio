@@ -200,9 +200,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" installers/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Mint Studio $TAG" \
-            --draft \
-            --generate-notes
+          # The artifacts keep their bundle folders, and some bundlers leave
+          # unpacked trees beside the installer, so pick installers by type.
+          mapfile -t files < <(find installers -type f \( \
+            -name '*.msi' -o -name '*.exe' -o -name '*.dmg' -o \
+            -name '*.AppImage' -o -name '*.deb' -o -name '*.tar.gz' -o \
+            -name '*.sig' \) | sort)
+          test "${#files[@]}" -gt 0
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Mint Studio $TAG" \
+              --draft \
+              --generate-notes
+          fi

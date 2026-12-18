@@ -54,6 +54,29 @@ describe("deck panel", () => {
     expect(within(roll).getByRole("button", { name: /Censor, deck A/ })).toBeInTheDocument();
   });
 
+  it("shows a refusal in words, with the engine's code only in the tooltip", async () => {
+    const { services } = await loaded();
+    expect(await services.studio.command({ cmd: "deck.loop.set", deck: 1, beats: 0 })).toBe(false);
+    const status = await screen.findByRole("alert");
+    expect(within(status).getByText("Refused")).toBeInTheDocument();
+    expect(status.textContent).not.toMatch(/invalid_value/);
+    expect(status.getAttribute("title")).toMatch(/\(invalid_value\)$/);
+  });
+
+  it("moves focus to the deck's panel when Eject takes the focused button away", async () => {
+    await loaded();
+    const user = userEvent.setup();
+    screen.getByRole("button", { name: "Eject deck A" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Deck A is empty" })).toBeDisabled());
+    expect(screen.getByRole("region", { name: "Deck A" })).toHaveFocus();
+  });
+
+  it("names key lock in words, not with the layout lock's padlock", async () => {
+    await loaded();
+    expect(screen.getByRole("button", { name: /^Key lock, deck A/ })).toHaveTextContent("Key");
+  });
+
   it("Studio picks the mode and the hot cue page from one select", async () => {
     await loaded();
     const user = userEvent.setup();

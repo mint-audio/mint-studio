@@ -9,7 +9,7 @@ Contract owner: `analysis`. Status: **Contract v1 (reviewed: no)**. Plan: [ADR 0
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | `1`. Another value is not read; the track is re-analysed. |
-| `analysis_version` | Integer, the crate's `ANALYSIS_VERSION` when written (`4` today). Bumped whenever any output for the same PCM and models changes. |
+| `analysis_version` | Integer, the crate's `ANALYSIS_VERSION` when written (`5` today). Bumped whenever any output for the same PCM and models changes. |
 | `track_hash` | The stems cache hash: SHA-256 of the decoded interleaved f32 PCM, exactly `DecodedTrack.track_hash` from `audio::decode_track`. |
 | `decode_sample_rate`, `duration_seconds` | Of the decoded PCM. |
 | `analysed_at` | RFC 3339 UTC. |
@@ -41,7 +41,7 @@ The DSP grid takes `mix::analysis`'s metre as it is: 3 or 4 beats per bar and it
 
 ### No grid is not a failure
 
-A track gets `grid: null`, `bpm: null`, `sections: []` when it is shorter than 8 s, when no onsets are found, or when the tracker yields fewer than two beats. `key` is `null` under 8 s or when no key stands out. Loudness, energy and the mix waveform are always produced. Consumers:
+A track gets `grid: null`, `bpm: null`, `sections: []` when it is shorter than 8 s, when no onsets are found, or when the tracker yields fewer than two beats. `key` is `null` under 8 s, when fewer than three pitch classes sound, when exactly three sound that are not a root-position major or minor triad (its root the loudest class), or when no key stands out. A lone root-position triad is that triad's key at confidence 0.08, the lowest a key is given. Loudness, energy and the mix waveform are always produced. Consumers:
 
 | Consumer | With `grid: null` |
 | --- | --- |
@@ -109,7 +109,7 @@ Total size `32 + lanes × (detail_bins + overview_bins)`; a file of another size
 ## Rust API
 
 ```rust
-pub const ANALYSIS_VERSION: u32;                  // 4
+pub const ANALYSIS_VERSION: u32;                  // 5
 pub enum Input { Path { path: PathBuf, track_hash: Option<String> }, Decoded(Arc<DecodedTrack /* stems: { pcm: PcmBuffer, track_hash } */>) }
 pub struct Options { target_lufs: f64 /* -10 */, voice: Option<StemsRef /* {model_id} */>, force: bool }
 pub struct Control { progress: Box<dyn Fn(Stage, f32) + Send + Sync>, waveform_ready: Box<dyn Fn(&str) + Send + Sync>, cancel: CancelToken }

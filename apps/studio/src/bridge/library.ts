@@ -310,7 +310,7 @@ export interface LibrarySet {
 export type LibraryErrorCode =
   | "not_found" | "invalid_argument" | "invalid_rule" | "invalid_query" | "invalid_cursor" | "duplicate_name" | "cycle" | "not_a_folder" | "grid_locked"
   | "busy" | "read_only" | "schema_too_new" | "corrupt" | "io_failed" | "source_unavailable" | "not_resolvable" | "xml_invalid" | "no_space"
-  | "target_invalid" | "cancelled";
+  | "target_invalid" | "cancelled" | "not_open";
 export type LibraryArea = "crates" | "tags" | "cues" | "grids" | "edits" | "clips" | "pad_presets" | "sets" | "history";
 export type LibraryJobKind = "scan" | "hash" | "rekordbox_import" | "rekordbox_export" | "club_export" | "clip_import";
 export interface JobCounts {
@@ -455,8 +455,11 @@ export interface LibraryBridge {
   gridPut(grid: GridInput): Promise<LibraryGrid>;
   gridLock(change: { readonly track: Uid; readonly locked: boolean; readonly beat_grid?: ChangedBeatGrid }): Promise<LibraryGrid>;
   gridClear(track: Uid): Promise<void>;
-  /** Stores a deck's `deck.beatgrid.changed` grid verbatim (beats form, origin user); `grid_locked` when locked. */
-  gridSaveDeck(input: { readonly track: Uid; readonly beat_grid: ChangedBeatGrid }): Promise<LibraryGrid>;
+  /**
+   * Stores a deck's `deck.beatgrid.changed` grid verbatim (beats form, origin user); `grid_locked` when locked. A null grid (the deck was
+   * reset to the gridless state it loaded in) removes the override and answers null.
+   */
+  gridSaveDeck(input: { readonly track: Uid; readonly beat_grid: ChangedBeatGrid | null }): Promise<LibraryGrid | null>;
 
   editsList(track: Uid): Promise<{ readonly edit_lists: readonly EditList[] }>;
   editsPut(edit: EditList): Promise<EditList>;
@@ -481,7 +484,8 @@ export interface LibraryBridge {
   setsPut(set: LibrarySet): Promise<LibrarySet>;
   setsDelete(uid: Uid): Promise<{ readonly deleted: number }>;
 
-  historySessions(page: { readonly limit: number; readonly before?: IsoDateTime }): Promise<{ readonly sessions: readonly HistorySessionSummary[] }>;
+  /** Newest first; `before` is a session uid: the sessions that started before it. */
+  historySessions(page: { readonly limit: number; readonly before?: Uid }): Promise<{ readonly sessions: readonly HistorySessionSummary[] }>;
   historyGet(uid: Uid): Promise<HistorySession>;
   historyRecordPlay(play: {
     readonly track: Uid; readonly deck: 1 | 2 | 3 | 4; readonly started_at: IsoDateTime; readonly played_ms: number; readonly ended: boolean; readonly edit_list?: Uid;

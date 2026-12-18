@@ -1,6 +1,7 @@
 import type { CommandShortcut, CommandSpec, Workspace } from "../bridge/control";
 import type { DeckId } from "../bridge/engine";
 import { allowedIn, REGISTRY } from "../commands/registry";
+import { KEY_BINDINGS, type KeyBinding } from "../commands/keymap";
 import type { DocumentStore } from "../storage/documentStore";
 import controlCommand from "../../../../schemas/control-command.schema.json";
 import engineCommand from "../../../../schemas/engine-command.schema.json";
@@ -175,9 +176,9 @@ export function paletteEntries(workspace: Workspace, decks: readonly DeckId[]): 
     : [{ key: spec.id, spec, deck: null, label: spec.label }]);
 }
 
-/** The default key of a row: for a deck's row, the key bound to that deck (none when only another deck has one). */
-export function entryShortcut(entry: PaletteEntry): CommandShortcut | null {
-  const shortcuts = entry.spec.shortcuts ?? [];
+/** The key of a row among the keys in use: for a deck's row, the key bound to that deck (none when only another deck has one). */
+export function entryShortcut(entry: PaletteEntry, bindings: readonly KeyBinding[] = KEY_BINDINGS): CommandShortcut | null {
+  const shortcuts = bindings.filter((binding) => binding.spec.id === entry.spec.id).map((binding) => binding.shortcut);
   if (entry.deck === null) return shortcuts[0] ?? null;
   return shortcuts.find((shortcut) => shortcut.params?.deck === entry.deck) ?? shortcuts.find((shortcut) => shortcut.params?.deck === undefined) ?? null;
 }
@@ -191,29 +192,76 @@ export const commandGroup = (spec: CommandSpec): string => GROUP_TITLES[spec.id.
 
 export const SCOPE_TITLES: Readonly<Record<CommandSpec["scope"], string>> = { engine: "Engine", library: "Library", app: "App" };
 
+/** Scores at or above this are word matches: every typed letter falls in a run that starts a word. Below it are scattered letters. */
+export const WORD_MATCH = 50;
+
+const WORD_BREAK = /[\s./_·:()-]+/;
+
 /**
- * A fuzzy match score of `query` in `text` (higher is better), or null when the letters do not appear in order. Word starts and runs of
- * consecutive letters score more, so "pp" finds "Play / pause" before "Stop all clips".
+ * The fewest runs `q` splits into where each run starts a word of `words`, in order (words may be skipped), and whether the first run
+ * starts the first word; null when no such split exists. "sync b" → "sync" + "b" in "Sync · Deck B"; "rate" never matches "crate".
+ */
+function wordRuns(q: string, words: readonly string[]): { readonly runs: number; readonly first: boolean } | null {
+  const memo = new Map<string, number>();
+  const fewest = (from: number, word: number): number => {
+    if (from === q.length) return 0;
+    const key = `${from}:${word}`;
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    let best = Number.POSITIVE_INFINITY;
+    for (let at = word; at < words.length; at += 1) {
+      const text = words[at]!;
+      for (let take = Math.min(text.length, q.length - from); take > 0; take -= 1) {
+        if (text.startsWith(q.slice(from, from + take))) best = Math.min(best, 1 + fewest(from + take, at + 1));
+      }
+    }
+    memo.set(key, best);
+    return best;
+  };
+  const runs = fewest(0, 0);
+  if (!Number.isFinite(runs)) return null;
+  // Whether a split with that few runs can begin in the first word.
+  let fromFirst = Number.POSITIVE_INFINITY;
+  const head = words[0] ?? "";
+  for (let take = Math.min(head.length, q.length); take > 0; take -= 1) {
+    if (head.startsWith(q.slice(0, take))) fromFirst = Math.min(fromFirst, 1 + fewest(take, 1));
+  }
+  return { runs, first: fromFirst === runs };
+}
+
+/**
+ * How well `query` matches `text` (higher is better), or null when its letters do not appear in order. A word match (every run of typed
+ * letters starts a word: "pp" → "Play / pause", "crossfader center") scores at least `WORD_MATCH`, more for fewer runs, a match from the
+ * first word and a prefix of the whole text. Letters scattered inside words ("xfadr" in "mixer.crossfader") score below it.
  */
 export function fuzzyScore(query: string, text: string): number | null {
   const q = query.toLowerCase().replace(/\s+/g, "");
   if (q.length === 0) return 0;
   const t = text.toLowerCase();
+  const words = t.split(WORD_BREAK).filter(Boolean);
+  const length = t.length * 0.01;
+  const matched = wordRuns(q, words);
+  if (matched) {
+    const prefix = t.replace(/\s+/g, "").startsWith(q) ? 20 : 0;
+    return WORD_MATCH + 30 - Math.min(25, (matched.runs - 1) * 5) + (matched.first ? 5 : 0) + prefix - length;
+  }
   let score = 0;
   let from = 0;
   let previous = -2;
   for (const char of q) {
     const at = t.indexOf(char, from);
     if (at < 0) return null;
-    const wordStart = at === 0 || /[\s./_-]/.test(t[at - 1]!);
-    score += 1 + (wordStart ? 3 : 0) + (at === previous + 1 ? 2 : 0);
+    score += 1 + (at === previous + 1 ? 2 : 0);
     previous = at;
     from = at + 1;
   }
-  return score - t.length * 0.01;
+  return Math.min(WORD_MATCH - 1, score) - length;
 }
 
-/** The rows matching a query, best first; recently used ones first among equals, and first of all with no query. */
+/**
+ * The rows matching a query, best first; recently used ones first among equals, and first of all with no query. When any row matches
+ * by words, rows whose letters only appear scattered are left out ("rate" lists Rate, not Reorder crate).
+ */
 export function searchCommands(entries: readonly PaletteEntry[], query: string, recent: readonly string[]): readonly PaletteEntry[] {
   const rank = (key: string) => {
     const at = recent.indexOf(key);
@@ -223,14 +271,18 @@ export function searchCommands(entries: readonly PaletteEntry[], query: string, 
     const recents = recent.map((key) => entries.find((entry) => entry.key === key)).filter((entry): entry is PaletteEntry => entry !== undefined);
     return [...recents, ...entries.filter((entry) => !recent.includes(entry.key))];
   }
-  return entries
+  const scored = entries
     .map((entry) => {
       const label = fuzzyScore(query, entry.label);
-      const id = fuzzyScore(query, entry.spec.id);
-      const best = label === null ? id : id === null ? label : Math.max(label, id * 0.9);
-      return { entry, score: best === null ? null : best + rank(entry.key) * 0.5 };
+      const id = fuzzyScore(query, entry.spec.id.replace(/_/g, " "));
+      const best = label === null ? id : id === null ? label : Math.max(label, id - 1);
+      return { entry, best };
     })
-    .filter((one): one is { entry: PaletteEntry; score: number } => one.score !== null)
+    .filter((one): one is { entry: PaletteEntry; best: number } => one.best !== null);
+  const words = scored.some((one) => one.best >= WORD_MATCH);
+  return scored
+    .filter((one) => !words || one.best >= WORD_MATCH)
+    .map((one) => ({ entry: one.entry, score: one.best + rank(one.entry.key) * 0.5 }))
     .sort((a, b) => b.score - a.score)
     .map((one) => one.entry);
 }

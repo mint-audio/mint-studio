@@ -1,8 +1,8 @@
 /*
  * Mixer. Tokens only. Every target takes its size from --mx-cell: 32 px on the desktop, the Booth target (44 px) in Booth.
- * A strip is laid out like a hardware channel turned on its side: the head and the page's rows on the left, and the channel fader
- * with its meter on the right, filling the strip's full height (the tallest thing on the strip) over the headphone cue. Only the
- * bottom row (page switch and crossfader) spans the panel, so vertical space goes to the faders.
+ * A strip is laid out like a hardware channel: the page's rows on the left; on the right the headphone cue over the channel fader
+ * with its meter and dB scale, filling the strip's height; the crossfader assign across its bottom. Only the bottom row (page
+ * switch, crossfader and bus meters) spans the panel, so vertical space goes to the faders.
  */
 .panel-body.mixer { padding: 2px; background: var(--studio-surface); }
 .panel-body .mx section + section { margin-top: 0; }
@@ -18,6 +18,16 @@
   height: 100%; min-height: 0;
 }
 .mx:not([data-state="ready"]) { display: block; }
+/* No output device: a notice above the strips, which stay usable. */
+.mx[data-output="none"] { grid-template-rows: auto minmax(0, 1fr) auto; }
+.mx-notice {
+  display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; padding: 2px 2px 2px var(--studio-space-2);
+  font-size: var(--studio-text-sm); color: var(--studio-text);
+  background: color-mix(in srgb, var(--studio-danger) 12%, var(--studio-surface)); border: 1px solid color-mix(in srgb, var(--studio-danger) 60%, transparent); border-radius: var(--studio-radius-control);
+}
+.mx-notice > .icon { flex: none; color: var(--studio-text); }
+.mx-notice-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-notice-button { flex: none; min-height: var(--mx-cell); }
 /* Booth: 44 px targets at least 4 px apart (DESIGN.md, Booth rules). */
 .mx[data-workspace="booth"] { --mx-cell: var(--studio-target-booth); --mx-gap: 4px; --mx-meter: 0.75rem; }
 
@@ -41,36 +51,26 @@
 .mx-kill[aria-pressed="true"], .mx-mute[aria-pressed="true"], .mx-kill[aria-pressed="true"]:hover:not(:disabled), .mx-mute[aria-pressed="true"]:hover:not(:disabled) { color: var(--studio-ink); background: var(--studio-danger); border-color: var(--studio-danger); }
 .mx-kill[aria-pressed="true"] .mx-key-label, .mx-mute[aria-pressed="true"] { text-decoration: line-through; text-decoration-thickness: 2px; }
 
-/* Desk: the strips, then the bus meters' column. */
-/* A strip never gets narrower than a knob beside its fader: below that (a layout narrower than its defaults) the desk scrolls
-   sideways rather than clip a control. */
+/* Desk: the strips. A strip never gets narrower than a knob beside its fader: below that (a layout narrower than its defaults) the
+   desk scrolls sideways rather than clip a control. */
 .mx-desk {
   --mx-strip-min: calc(2 * var(--mx-cell) + 3 * var(--mx-gap));
-  display: grid; grid-template-columns: repeat(var(--mx-strips, 2), minmax(var(--mx-strip-min), 1fr)) auto; gap: var(--mx-gap); min-height: 0;
+  display: grid; grid-template-columns: repeat(var(--mx-strips, 2), minmax(var(--mx-strip-min), 1fr)); gap: var(--mx-gap); min-height: 0;
   overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--studio-line) transparent;
 }
 .mx-desk[data-strips="4"] { --mx-strips: 4; }
 .mx-desk-page { container: mx-deskpage / inline-size; display: block; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--studio-line) transparent; }
 
-/* Strip: head and page on the left, the channel fader with its meter on the right at the strip's full height, with the cue key
-   ending the head row. Booth's 44 px rows need the strip's full height for the page, so there the cue key (carrying the deck letter
-   in place of the head) tops the fader column and the fader takes the rest of it. */
+/* Strip: the page on the left; the cue key (carrying the deck letter) over the fader on the right; the assign keys across the bottom. */
 .mx-strip {
   container: mx-strip / inline-size;
   display: flex; min-width: 0; min-height: 0; padding: 2px;
   background: var(--mx-strip-bg); border-radius: var(--studio-radius-control); box-shadow: inset 0 0 0 1px var(--panel-edge);
 }
 .mx-strip-body {
-  display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "head pfl fader" "page page fader";
+  display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "page pfl" "page fader" "assign assign";
   gap: 2px var(--mx-gap); min-width: 0; min-height: 0;
 }
-.mx[data-workspace="booth"] .mx-strip-body { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "page pfl" "page fader"; }
-.mx[data-workspace="booth"] .mx-head { display: none; }
-.mx-head { grid-area: head; display: flex; align-items: center; gap: var(--studio-space-1); min-width: 0; height: 1.25rem; }
-.mx-head .deck-chip { width: auto; min-width: 1.5rem; height: 100%; padding: 0 var(--studio-space-1); font-size: var(--studio-text-xs); }
-.mx-strip[data-off] .mx-head .deck-chip { color: var(--studio-text); background: var(--studio-elevated); box-shadow: inset 0 0 0 1px var(--studio-line); }
-.mx-side { min-width: 0; overflow: hidden; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
-.mx-side:not([data-side="center"]) { color: var(--studio-text); }
 .mx-page {
   display: flex; flex-direction: column; justify-content: space-evenly; gap: 0; min-width: 0; min-height: 0;
   overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y proximity; scrollbar-width: none;
@@ -86,10 +86,12 @@
 .mx-row > .studio-knob { flex: none; }
 .mx-row-sends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mx-row-sends .mx-key, .mx-mfx .mx-key { flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
-.mx-xfade .mx-key { min-width: 0; padding: 0; }
 .mx-caption { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; flex: 1 1 0; min-width: 0; min-height: var(--mx-cell); }
 /* Keys beside a knob sit at the row's end, so the kills of a strip line up in one column. */
-.mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 0 0 auto; min-width: max(var(--mx-cell), 2.75rem); margin-left: auto; }
+.mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 0 0 auto; min-width: var(--mx-cell); margin-left: auto; }
+/* The kill and auto keys are small toggles beside the knob, which is the band's control and carries its name and value. */
+.mx-kill, .mx-auto { padding: 0 var(--studio-space-1); letter-spacing: 0; text-transform: none; }
+.mx-kill-band { display: none; }
 .mx-caption { padding: 0 2px; overflow: hidden; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
 .mx-caption .mx-key-value { color: var(--studio-text); }
 .mx-stem-dot { display: block; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--stem-color); }
@@ -102,23 +104,53 @@
 /* Knobs one cell across. */
 .mx .studio-knob-sm .studio-knob-dial { width: var(--mx-cell); height: var(--mx-cell); }
 
-/* Channel: the meter beside the fader, and the headphone cue; the strip's grid places them. */
+/* Channel: the meter, the dB scale (where the strip has room) and the fader; the headphone cue above them. The strip's grid places them. */
 .mx-channel { display: contents; }
-.mx-fader-body { grid-area: fader; display: grid; grid-template-columns: var(--mx-meter) var(--mx-cell); gap: 2px; min-height: 0; }
+.mx-fader-body { grid-area: fader; position: relative; display: grid; grid-template-columns: var(--mx-meter) var(--mx-cell); gap: 2px; min-height: 0; }
 .mx-fader-body > .mx-meter { padding: 0 0 0.5625rem; }
 .mx-fader-body > .mx-meter .mx-clip { height: 0.5625rem; margin-bottom: 0; font-size: 0; }
 .mx-fader-body > .mx-meter .mx-meter-bars { gap: 2px; }
-/* The whole cell is the fader's target; the slot is drawn down its middle and the cap is a little narrower than the cell. */
-.mx-fader-body .studio-slider-fader.studio-slider-vertical {
-  align-self: stretch; width: auto; height: auto; min-height: 0; margin: 0.5625rem 0; border: 0; box-shadow: none;
-  background: linear-gradient(90deg, transparent calc(50% - 3px), var(--mx-slot) calc(50% - 3px), var(--mx-slot) calc(50% + 3px), transparent calc(50% + 3px));
+.mx-fader-scale { display: none; position: relative; margin: 0.5625rem 0; }
+.mx-fader-mark {
+  position: absolute; right: 0; transform: translateY(50%);
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted); opacity: var(--studio-dim, 1); white-space: nowrap;
 }
-.mx-fader-body .studio-slider-vertical .studio-slider-cap { width: calc(100% - 0.25rem); height: 1.25rem; }
-.mx-pfl { grid-area: pfl; width: 100%; min-width: var(--mx-cell); padding: 0; }
-.mx-pfl-chip { display: none; }
-.mx[data-workspace="booth"] .mx-pfl { gap: 2px; }
-.mx[data-workspace="booth"] .mx-pfl-chip { display: inline-grid; width: 1.125rem; height: 1.125rem; font-size: var(--studio-text-xs); }
+.mx-fader-mark[data-zero] { color: var(--studio-text); }
+/* The whole cell is the fader's target. Drawn on it: a recessed slot down the middle with a light edge, and tick marks across the
+   cell at 0, −6, −12 and −20 dB and the bottom (the 0 dB mark brighter), behind a large cap with the deck's colour line. */
+.mx-fader-body .studio-slider-fader.studio-slider-vertical {
+  --mx-tick: color-mix(in srgb, var(--studio-muted) 55%, transparent);
+  --mx-slot-edge: color-mix(in srgb, var(--studio-line) 45%, var(--studio-muted));
+  align-self: stretch; width: auto; height: auto; min-height: 0; margin: 0.5625rem 0; border: 0; border-radius: 0; box-shadow: none;
+  background:
+    linear-gradient(90deg, transparent calc(50% - 5px), var(--mx-slot-edge) calc(50% - 5px), var(--mx-slot-edge) calc(50% - 4px), var(--studio-bg) calc(50% - 4px), var(--studio-bg) calc(50% + 4px), var(--mx-slot-edge) calc(50% + 4px), var(--mx-slot-edge) calc(50% + 5px), transparent calc(50% + 5px)),
+    linear-gradient(0deg, transparent calc(100% - 2px), var(--studio-text) calc(100% - 2px)),
+    linear-gradient(0deg, transparent calc(50.12% - 1px), var(--mx-tick) calc(50.12% - 1px), var(--mx-tick) 50.12%, transparent 50.12%),
+    linear-gradient(0deg, transparent calc(25.12% - 1px), var(--mx-tick) calc(25.12% - 1px), var(--mx-tick) 25.12%, transparent 25.12%),
+    linear-gradient(0deg, transparent calc(10% - 1px), var(--mx-tick) calc(10% - 1px), var(--mx-tick) 10%, transparent 10%),
+    linear-gradient(0deg, var(--mx-tick) 1px, transparent 1px);
+}
+.mx-fader-body .studio-slider-vertical .studio-slider-cap {
+  width: calc(100% - 2px); height: 1.5rem; border-color: color-mix(in srgb, var(--studio-text) 45%, var(--studio-line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--studio-text) 34%, var(--studio-elevated)), var(--studio-elevated) 48%, color-mix(in srgb, var(--studio-bg) 50%, var(--studio-elevated)));
+}
+.mx-fader-body .studio-slider-vertical .studio-slider-cap::after { left: 10%; right: 10%; top: calc(50% - 1.5px); height: 3px; }
+.mx[data-workspace="booth"] .mx-fader-body .studio-slider-vertical .studio-slider-cap { height: 1.75rem; }
+.mx-fader-body .studio-slider-fader.studio-slider-vertical:focus-visible { outline-offset: 2px; }
+/* A strip with room for it shows the scale's numbers between the meter and the fader, once its rows keep their captions. Studio
+   4 + 108 + 3 + 10 + 2 + 22 + 2 + 32; Booth 2 + 144 + 4 + 12 + 2 + 22 + 2 + 44. */
+@container mx-strip (min-width: 183px) {
+  .mx-fader-body { grid-template-columns: var(--mx-meter) 1.375rem var(--mx-cell); }
+  .mx-fader-scale { display: block; }
+}
+.mx-pfl { grid-area: pfl; gap: 2px; width: 100%; min-width: var(--mx-cell); padding: 0; }
+.mx-pfl-chip { display: inline-grid; width: 1.125rem; height: 1.125rem; font-size: var(--studio-text-xs); }
 .mx-strip[data-off] .mx-pfl-chip { color: var(--studio-text); background: var(--studio-elevated); box-shadow: inset 0 0 0 1px var(--studio-line); }
+
+/* Crossfader assign: A, Thru and B across the strip's foot. */
+.mx-assign { grid-area: assign; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mx-gap); }
+.mx-assign .mx-key { min-width: 0; padding: 0; }
+.mx-assign .mx-key[data-side="center"] { letter-spacing: 0; text-transform: none; }
 
 /* Meters (aria-hidden data): segmented bars, a peak-hold line, a 0 dBFS tick and a clip lamp carrying "!". */
 .mx-meter { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-height: 0; }
@@ -161,25 +193,23 @@
 .mx-xfader .studio-slider-horizontal .studio-slider-cap { width: 1.5rem; height: calc(100% - 0.5rem); }
 .mx-xfader-side { font: 800 var(--studio-text-sm)/1 var(--studio-font-heading); color: var(--studio-muted); opacity: var(--studio-dim, 1); }
 
-/* Bus meters: a full-height column per bus, the clip lamp on top and the bus name along the bars. */
-.mx-bus { display: flex; gap: 3px; min-height: 0; padding: 3px 4px; background: var(--mx-strip-bg); border-radius: var(--studio-radius-control); box-shadow: inset 0 0 0 1px var(--panel-edge); }
-.mx-bus-meter { display: flex; align-items: stretch; gap: 2px; min-height: 0; }
-.mx-bus-meter > .mx-meter { width: var(--mx-meter); }
-.mx-bus-meter > .mx-meter-pads { width: calc(var(--mx-meter) / 2 + 1px); }
-.mx-bus-meter > .mx-meter .mx-meter-bars { gap: 2px; }
-.mx-bus-meter > .mx-meter-master .mx-clip { height: 1rem; font-size: var(--studio-text-xs); }
-.mx-bus-meter > .mx-meter-pads { padding-top: calc(1rem + 2px); }
-/* The row form (a desk too narrow for the column): the master's name over its bars, the clip lamp at their end. */
-.mx-bottom > .mx-bus { display: none; }
-.mx-bus[data-layout="row"] { flex: none; flex-direction: column; justify-content: center; width: 4.5rem; padding: 2px var(--studio-space-1); }
-.mx-bus[data-layout="row"] .mx-bus-meter { position: relative; flex-direction: column-reverse; gap: 3px; }
-.mx-bus[data-layout="row"] .mx-meter-master { position: static; width: auto; height: 0.6875rem; }
-.mx-bus[data-layout="row"] .mx-meter-master .mx-meter-bars { gap: 1px; }
-.mx-bus[data-layout="row"] .mx-meter-master .mx-clip { position: absolute; top: 0; right: 0; width: 1rem; height: 0.75rem; font-size: var(--studio-text-xs); }
-.mx-bus[data-layout="row"] .mx-bus-label { writing-mode: horizontal-tb; transform: none; align-self: flex-start; letter-spacing: 0.02em; }
+/* Bus meters: at the bottom row's end, a line per bus: its name, then its bars growing to the right with the clip lamp at their end. */
+.mx-bus {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 3px var(--studio-space-1); flex: none; width: 8.5rem;
+  padding: 2px var(--studio-space-2); background: var(--mx-strip-bg); border-radius: var(--studio-radius-control); box-shadow: inset 0 0 0 1px var(--panel-edge);
+}
+.mx[data-workspace="booth"] .mx-bus { width: 11rem; }
+.mx-bus-meter { display: contents; }
+.mx-bus .mx-meter { height: 0.625rem; }
+.mx-bus .mx-meter-pads { height: 0.375rem; }
+.mx[data-workspace="booth"] .mx-bus .mx-meter-master { height: 0.875rem; }
+.mx[data-workspace="booth"] .mx-bus .mx-meter-pads { height: 0.5rem; }
+.mx-bus .mx-meter-bars { gap: 1px; }
+.mx-bus .mx-clip { width: 1rem; font-size: 0; }
+.mx-bus .mx-meter-master .mx-clip { font-size: var(--studio-text-xs); }
 .mx-bus-label {
-  writing-mode: vertical-rl; transform: rotate(180deg); align-self: flex-end;
-  font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1);
+  align-self: center; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--studio-muted); opacity: var(--studio-dim, 1);
 }
 
 /* Pads page: eight rows, each a line of id and meter, level, filter, mute and cue. */
@@ -212,42 +242,43 @@
 .mx-rec[data-state="recording"] .mx-rec-status { color: var(--studio-text); }
 .mx-rec[data-state="failed"] .mx-rec-status { padding: 0 var(--studio-space-1); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
 
-/* Compact strip (a knob and its key would not fit beside a separate meter column): the meter is drawn at the fader cell's edges.
-   Full: padding, knob, key, the meter, the fader. Studio 4 + 32 + 2 + 32 + 3 + 10 + 2 + 32 = 117; Booth 2 + 44 + 4 + 44 + 4 + 12 + 2 + 44 = 156. */
+/* Compact strip (a knob and its key would not fit beside a separate meter column): the meter is drawn at the fader cell's edges,
+   and the cue key keeps its icon. Full: padding, knob, key, the meter, the fader. Studio 4 + 32 + 2 + 32 + 3 + 10 + 2 + 32 = 117;
+   Booth 2 + 44 + 4 + 44 + 4 + 12 + 2 + 44 = 156. */
 @container mx-strip (max-width: 116.98px) {
-  .mx-fader-body { position: relative; grid-template-columns: var(--mx-cell); }
+  .mx-fader-body { grid-template-columns: var(--mx-cell); }
   .mx-fader-body > .mx-meter { position: absolute; inset: 0; z-index: 0; padding: 0.5625rem 0; pointer-events: none; }
   .mx-fader-body > .mx-meter .mx-clip { position: absolute; top: 0; left: 0; right: 0; }
   .mx-fader-body > .mx-meter .mx-meter-bars { justify-content: space-between; }
   .mx-fader-body > .mx-meter .mx-meter-channel { flex: none; width: 4px; }
-  .mx-side { display: none; }
+  .mx-pfl-chip { display: none; }
+}
+/* Too narrow for three assign keys: A and B (pressing the lit one puts the deck back through). Studio 4 + 3 × 32 + 2 × 3. */
+@container mx-strip (max-width: 105.98px) {
+  .mx-assign { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mx-assign .mx-key[data-side="center"] { display: none; }
 }
 .mx[data-workspace="booth"] .mx-strip { container-name: mx-strip-booth; padding: 1px; }
 .mx[data-workspace="booth"] .mx-row { gap: var(--mx-gap); }
 @container mx-strip-booth (max-width: 155.98px) {
-  .mx-fader-body { position: relative; grid-template-columns: var(--mx-cell); }
+  .mx-fader-body { grid-template-columns: var(--mx-cell); }
   .mx-fader-body > .mx-meter { position: absolute; inset: 0; z-index: 0; padding: 0.5625rem 0; pointer-events: none; }
   .mx-fader-body > .mx-meter .mx-clip { position: absolute; top: 0; left: 0; right: 0; }
   .mx-fader-body > .mx-meter .mx-meter-bars { justify-content: space-between; }
   .mx-fader-body > .mx-meter .mx-meter-channel { flex: none; width: 5px; }
-  .mx-side { display: none; }
+  .mx-pfl-chip { display: none; }
 }
-/* A desk too narrow for its strips and the bus column: the bus meters move to the bottom row as the master's meter (each pad row's
-   is on the Pads page). Studio 4 × 117 + 4 × 3 + 56; Booth 2 × 156 + 2 × 4 + 64. */
-@container mx (max-width: 536px) {
-  .mx[data-workspace="studio"] .mx-desk[data-strips="4"] { grid-template-columns: repeat(4, minmax(var(--mx-strip-min), 1fr)); }
-  .mx[data-workspace="studio"] .mx-desk[data-strips="4"] > .mx-bus { display: none; }
-  .mx[data-workspace="studio"][data-decks="4"] .mx-bottom > .mx-bus { display: flex; }
+@container mx-strip-booth (min-width: 232px) {
+  .mx-fader-body { grid-template-columns: var(--mx-meter) 1.375rem var(--mx-cell); }
+  .mx-fader-scale { display: block; }
 }
-@container mx (max-width: 384px) {
-  .mx[data-workspace="booth"] .mx-desk[data-strips="2"] { grid-template-columns: repeat(2, minmax(var(--mx-strip-min), 1fr)); }
-  .mx[data-workspace="booth"] .mx-desk[data-strips="2"] > .mx-bus { display: none; }
-  .mx[data-workspace="booth"][data-decks="2"] .mx-bottom > .mx-bus { display: flex; }
+/* Booth: 2 + 3 × 44 + 2 × 4; below two keys' width (2 + 2 × 44 + 4) they stack. */
+@container mx-strip-booth (max-width: 141.98px) {
+  .mx-assign { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mx-assign .mx-key[data-side="center"] { display: none; }
 }
-@container mx (max-width: 704px) {
-  .mx[data-workspace="booth"] .mx-desk[data-strips="4"] { grid-template-columns: repeat(4, minmax(var(--mx-strip-min), 1fr)); }
-  .mx[data-workspace="booth"] .mx-desk[data-strips="4"] > .mx-bus { display: none; }
-  .mx[data-workspace="booth"][data-decks="4"] .mx-bottom > .mx-bus { display: flex; }
+@container mx-strip-booth (max-width: 93.98px) {
+  .mx-assign { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* A Booth strip too narrow for its page beside its fader (Booth 4 in the 272 px column of its default layout): one column like a
@@ -255,9 +286,9 @@
    and at the bottom the fader with its own meter, so every channel fader stays on screen. 44 + 4 + 44 + 4 + 2: a knob, its key,
    the fader and the meter. */
 @container mx-strip-booth (max-width: 97.98px) {
-  .mx[data-workspace="booth"] .mx-strip-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(2 * var(--mx-cell) + var(--mx-gap)) minmax(8.5rem, 1fr); grid-template-areas: "pfl" "page" "fader"; }
+  .mx[data-workspace="booth"] .mx-strip-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(2 * var(--mx-cell) + var(--mx-gap)) minmax(8.5rem, 1fr) auto; grid-template-areas: "pfl" "page" "fader" "assign"; }
   .mx-page { justify-content: flex-start; scroll-snap-type: y mandatory; }
-  .mx-fader-body { position: static; grid-template-columns: var(--mx-meter) var(--mx-cell); justify-content: center; }
+  .mx-fader-body { grid-template-columns: var(--mx-meter) var(--mx-cell); justify-content: center; }
   .mx-fader-body > .mx-meter { position: static; padding: 0 0 0.5625rem; }
   .mx-fader-body > .mx-meter .mx-clip { position: static; }
   .mx-fader-body > .mx-meter .mx-meter-channel { flex: 1; width: auto; }
@@ -265,20 +296,25 @@
 /* Booth strips may get that narrow rather than scroll the desk sideways: a channel fader is never out of sight. */
 .mx[data-workspace="booth"] .mx-desk { --mx-strip-min: calc(var(--mx-cell) + var(--mx-meter) + 6px); }
 
-/* No room for a value beside a knob and its key: the value gives way (it is still the knob's spoken value and tooltip). */
-@container mx-cell (max-width: calc(2 * 2rem + 2.75rem + 2 * 2px)) {
+/* No room for a caption beside a knob and its key: the caption gives way (the value is still the knob's spoken value and tooltip)
+   and the kill key carries the band's name instead. */
+@container mx-cell (max-width: calc(2 * 2rem + 2.5rem + 2 * 2px)) {
   .mx-row:has(> .mx-key) > .mx-caption { display: none; }
+  .mx-kill-word { display: none; }
+  .mx-kill-band { display: inline; }
 }
 @container mx-cell (max-width: 6.5rem) {
   .mx-caption { letter-spacing: 0; text-transform: none; }
-  .mx-row-sends .mx-key-value, .mx-kill .icon, .mx-stem-dot { display: none; }
+  .mx-row-sends .mx-key-value, .mx-stem-dot { display: none; }
   .mx-key { padding: 0; letter-spacing: 0; }
   .mx-stem-kill { justify-content: center; padding-left: 0; }
   .mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 1 1 0; min-width: var(--mx-cell); }
 }
 /* A strip too narrow for a knob and its key side by side (only below the default layouts' widths): rows stack and the page
-   scrolls, with its edges marked; the fader keeps the strip's full height. */
+   scrolls, with its edges marked; the fader keeps the strip's full height. The EQ page leaves its trim to the Gain page there, so
+   the three bands come first. */
 @container mx-cell (max-width: calc(2 * 2rem + 2px - 0.02px)) {
+  .mx-page[data-page="eq"] > .mx-row-trim { display: none; }
   .mx-row { flex-direction: column; align-items: stretch; gap: 0; scroll-snap-align: none; }
   .mx-row > * { scroll-snap-align: start; }
   .mx-row > .studio-knob { align-self: center; }
@@ -293,16 +329,19 @@
 .mx[data-workspace="booth"] .mx-key { font-size: var(--studio-text-sm); }
 .mx[data-workspace="booth"] .mx-page { gap: var(--mx-gap); }
 .mx[data-workspace="booth"] .mx-page-cell { container-name: mx-cell-booth; }
-@container mx-cell-booth (max-width: calc(2 * 44px + 3.5rem + 2 * 4px)) {
+@container mx-cell-booth (max-width: calc(2 * 44px + 3rem + 2 * 4px)) {
   .mx-row:has(> .mx-key) > .mx-caption { display: none; }
+  .mx-kill-word { display: none; }
+  .mx-kill-band { display: inline; }
 }
 @container mx-cell-booth (max-width: calc(2 * 44px + 4px + 2.5rem)) {
-  .mx-row-sends .mx-key-value, .mx-kill .icon, .mx-stem-dot { display: none; }
+  .mx-row-sends .mx-key-value, .mx-stem-dot { display: none; }
   .mx-key { padding: 0; letter-spacing: 0; }
   .mx-stem-kill { justify-content: center; padding-left: 0; }
   .mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 1 1 0; min-width: var(--mx-cell); }
 }
 @container mx-cell-booth (max-width: calc(2 * 44px + 4px - 0.02px)) {
+  .mx-page[data-page="eq"] > .mx-row-trim { display: none; }
   .mx-row { flex-direction: column; align-items: stretch; scroll-snap-align: none; }
   .mx-row > * { scroll-snap-align: start; }
   .mx-row > .studio-knob { align-self: center; }
@@ -323,4 +362,6 @@
   .mx-key, .mx-strip, .mx-padrow { border: 1px solid CanvasText; }
   .mx-key[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; }
   .mx-meter-bar, .mx-clip[data-on="true"] { forced-color-adjust: none; background: Highlight; }
+  .mx-fader-body .studio-slider-fader.studio-slider-vertical { background: linear-gradient(90deg, transparent calc(50% - 1px), CanvasText calc(50% - 1px), CanvasText calc(50% + 1px), transparent calc(50% + 1px)); }
+  .mx-notice { border-color: CanvasText; }
 }

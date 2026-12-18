@@ -72,9 +72,18 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty())
 }
 
+/// The app data dir: `MINT_STUDIO_DATA_DIR` if set, else Tauri's (`docs/control.md`, `--data-dir`), so the app and the
+/// CLI agree on one dir.
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    match env_path("MINT_STUDIO_DATA_DIR") {
+        Some(dir) => Ok(dir),
+        None => app.path().app_data_dir().map_err(|e| e.to_string()),
+    }
+}
+
 impl Paths {
     fn resolve(app: &AppHandle) -> Result<Paths, String> {
-        let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let data = data_dir(app)?;
         let resources = app.path().resource_dir().ok();
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let bundled = |name: &str| resources.as_ref().map(|r| r.join(name)).filter(|p| p.is_dir());
@@ -238,30 +247,6 @@ fn track_cancel(state: State<AppState>, job_id: String) {
     if let Some(cancel) = cancel {
         cancel.cancel();
     }
-}
-
-/// The stems waveform in the layout the first deck bridge reads (u32 version 1, u32 bins, f32 bins per second, then the
-/// eight lanes): the header of waveform v2's detail section, which holds the same lanes.
-fn stems_waveform_v1(v2: &[u8]) -> Result<Vec<u8>, AnalysisFailure> {
-    let malformed = || AnalysisFailure { code: "cache_io_failed", message: "the stems waveform is malformed".into() };
-    let bins = u32::from_le_bytes(v2.get(8..12).ok_or_else(malformed)?.try_into().map_err(|_| malformed())?);
-    let detail = v2.get(32..32 + 8 * bins as usize).ok_or_else(malformed)?;
-    let mut out = Vec::with_capacity(12 + detail.len());
-    out.extend(1u32.to_le_bytes());
-    out.extend(bins.to_le_bytes());
-    out.extend(v2.get(12..16).ok_or_else(malformed)?);
-    out.extend(detail);
-    Ok(out)
-}
-
-/// Per-stem levels of a split track for the deck view, from the analysis cache's stems waveform.
-#[tauri::command]
-async fn track_waveform(state: State<'_, AppState>, track_hash: String, model_id: String) -> Result<tauri::ipc::Response, AnalysisFailure> {
-    let analysis = state.analysis.clone();
-    tauri::async_runtime::spawn_blocking(move || analysis.analyzer().cache().waveform_stems(&track_hash, &model_id).map_err(AnalysisFailure::from).and_then(|v2| stems_waveform_v1(&v2)))
-        .await
-        .map_err(|e| AnalysisFailure { code: "cache_io_failed", message: e.to_string() })?
-        .map(tauri::ipc::Response::new)
 }
 
 #[derive(serde::Deserialize)]
@@ -622,7 +607,6 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
             suggester: suggester.clone(),
             live: live.clone(),
             cache_dir: paths.cache.clone(),
-            sample_rate: sample_rate.clone(),
         },
         Arc::new(move |request| {
             let _ = requests.emit("control://request", request);
@@ -686,7 +670,7 @@ pub fn run() {
         })
         .setup(|app| {
             let handle = app.handle().clone();
-            app.manage(AppDocuments(Store::new(handle.path().app_data_dir()?)));
+            app.manage(AppDocuments(Store::new(data_dir(&handle)?)));
             let state = build_state(&handle)?;
             let (plugins, dirs) = (state.plugins.clone(), state.paths.plugins.clone());
             let mut changes = plugins.registry().subscribe();
@@ -711,7 +695,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             document_list, document_read, document_write, document_remove,
-            engine_send, engine_status, engine_reconnect, track_prepare, track_cancel, track_waveform,
+            engine_send, engine_status, engine_reconnect, track_prepare, track_cancel,
             analysis_result, analysis_submit, analysis_batch, analysis_set_priority, analysis_cancel, analysis_waveform_mix, analysis_waveform_stems,
             plugins_list, plugins_set_enabled, plugins_configure, plugins_grant_folder, plugins_revoke_folder,
             plugins_auth_state, plugins_sign_in, plugins_sign_out, source_list, source_search,
@@ -748,8 +732,15 @@ pub fn run() {
             library_commands::system_pick_file, library_commands::system_pick_folder, library_commands::system_pick_save_file,
             library_commands::system_reveal
         ])
-        .run(tauri::generate_context!())
-        .expect("the Mint Studio window failed to start");
+        .build(tauri::generate_context!())
+        .expect("the Mint Studio window failed to start")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.control.stop();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -763,26 +754,5 @@ mod tests {
         let export = json!({"cmd": "export.start", "script": [{"cmd": "deck.load", "mix": {"path": "/music/b.flac"}}, {"cmd": "deck.play"}]});
         assert_eq!(mix_paths(&export), ["/music/b.flac"]);
         assert!(mix_paths(&json!({"cmd": "deck.load", "stems": {"track_hash": "h", "model_id": "m"}})).is_empty());
-    }
-
-    #[test]
-    fn the_first_deck_bridge_reads_the_detail_lanes_of_waveform_v2() {
-        let bins = 3u32;
-        let mut v2 = b"MSWF".to_vec();
-        v2.extend(2u16.to_le_bytes());
-        v2.extend([1u8, 8]);
-        v2.extend(bins.to_le_bytes());
-        v2.extend(100f32.to_le_bytes());
-        v2.extend(bins.to_le_bytes());
-        v2.extend(44_100u32.to_le_bytes());
-        v2.extend(1323u64.to_le_bytes());
-        v2.extend((0..8 * bins as u8).collect::<Vec<u8>>());
-        v2.extend([255u8; 8 * 3]);
-        let v1 = stems_waveform_v1(&v2).unwrap();
-        assert_eq!(&v1[..4], &1u32.to_le_bytes());
-        assert_eq!(&v1[4..8], &bins.to_le_bytes());
-        assert_eq!(&v1[8..12], &100f32.to_le_bytes());
-        assert_eq!(&v1[12..], (0..24u8).collect::<Vec<u8>>().as_slice());
-        assert_eq!(stems_waveform_v1(&v2[..40]).unwrap_err().code, "cache_io_failed");
     }
 }

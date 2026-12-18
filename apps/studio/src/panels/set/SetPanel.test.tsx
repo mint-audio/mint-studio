@@ -42,6 +42,14 @@ async function demoTracks(services: Services, analysed: boolean, count: number):
   return page.tracks.map((track) => track.uid);
 }
 
+/** Analysed songs whose stems are not split yet. */
+async function stemlessTracks(services: Services, count: number): Promise<Uid[]> {
+  const page = await services.library.tracksQuery({
+    limit: count, filter: { match: "all", rules: [{ field: "has_stems", op: "is", value: false }, { field: "analyzed", op: "is", value: true }, { field: "missing", op: "is", value: false }] },
+  });
+  return page.tracks.map((track) => track.uid);
+}
+
 const show = (services: Services) => render(<ServicesProvider services={services}><SetPanel /><SetChip /></ServicesProvider>);
 
 describe("Set panel", () => {
@@ -180,6 +188,48 @@ describe("Set panel", () => {
     expect(screen.getByRole("button", { name: "Play set" })).toBeEnabled();
     expect(within(timeline).getByRole("button", { name: /^Song 3, / })).not.toHaveAccessibleName(/automix note/);
   });
+  it("splits the stems of songs the plan left out, counting them, then replans so they are placed", async () => {
+    const services = demoServices();
+    const split = vi.spyOn(services.commands, "run");
+    show(services);
+    const ready = await demoTracks(services, true, 2);
+    const stemless = await stemlessTracks(services, 2);
+    expect(stemless).toHaveLength(2);
+    await act(() => setControllerFor(services).addTracks([...ready, ...stemless]));
+    expect(screen.getByText(/2 more can be placed once their stems are split/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Plan the set/ }));
+    await screen.findByRole("group", { name: /Set timeline, 2 songs/ });
+    const notes = screen.getByRole("list", { name: "Automix notes" });
+    expect(within(notes).getAllByText(/has no stems yet/)).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Split stems of 2 songs" }));
+    expect(await screen.findByRole("progressbar", { name: "Splitting stems" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: /Set timeline, 4 songs/ }, { timeout: 4000 })).toBeInTheDocument();
+    expect(split.mock.calls.filter(([name]) => name === "stems.split").map(([, params]) => params)).toEqual(stemless.map((uid) => ({ tracks: [uid] })));
+    expect(screen.queryByRole("progressbar", { name: "Splitting stems" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Split stems of/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Revisions" })).getByRole("button", { current: true })).toHaveTextContent("Replanned");
+  });
+
+  it("names a failed split beside its action with a retry, and leaves the plan as it was", async () => {
+    const services = demoServices();
+    const run = services.commands.run.bind(services.commands);
+    vi.spyOn(services.commands, "run").mockImplementation((name, params) =>
+      name === "stems.split" ? Promise.resolve({ ok: false, error: { code: "failed", message: "The GPU ran out of memory." } } as Awaited<ReturnType<typeof run>>) : run(name, params));
+    show(services);
+    const lineup = [...(await demoTracks(services, true, 1)), ...(await stemlessTracks(services, 1))];
+    await act(() => setControllerFor(services).addTracks(lineup));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Split stems of 1 song" }));
+    const failed = await screen.findByRole("alert");
+    expect(failed).toHaveTextContent("1 song could not be split");
+    expect(failed).toHaveTextContent("The GPU ran out of memory.");
+    expect(within(failed).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    await user.click(within(failed).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Ready to plan")).toBeInTheDocument();
+  });
+
   it("sets a change's length and start bar from the inspector as locked edits, and names songs by title in the scenes row", async () => {
     const services = demoServices();
     show(services);

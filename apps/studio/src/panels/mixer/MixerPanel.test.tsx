@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockEngine } from "../../bridge/mockEngine";
 import { MockHost } from "../../bridge/mockHost";
 import { createMockBridges } from "../../bridge";
@@ -80,10 +80,18 @@ describe("mixer panel", () => {
     const theme = new ThemeController(documents, document.documentElement, { matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
     const services = createServices({ bridges, documents, theme, profiles: new ProfileController(documents) });
     disposers.push(() => { services.commands.stop(); services.studio.stop(); engine.dispose(); });
+    const settings = vi.fn();
+    disposers.push(services.commands.provide("settings", settings));
     services.studio.start();
     show(services);
-    expect(await screen.findByText("No output device")).toBeInTheDocument();
-    expect(screen.getByText(/Choose an output in Setup/)).toBeInTheDocument();
+    const notice = (await screen.findByText("No output device.")).closest<HTMLElement>("[role=status]")!;
+    expect(notice).toHaveTextContent("No output device. Nothing is heard; the mixer still sets every level.");
+    // The strips stay usable: every level still goes to the engine.
+    const fader = screen.getByRole("slider", { name: "Channel fader, deck A" });
+    expect(fader).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Crossfader" })).toBeInTheDocument();
+    await userEvent.click(within(notice).getByRole("button", { name: "Open audio settings" }));
+    expect(settings).toHaveBeenCalledOnce();
   });
 
   it("shows two strips A B, or four in the order C A B D; strips of empty decks are visible but disabled", async () => {
@@ -117,13 +125,16 @@ describe("mixer panel", () => {
     const services = await connected();
     await loadDeck(services, 1);
     const strip = screen.getByRole("region", { name: "Channel A" });
-    for (const name of ["EQ high, deck A", "EQ mid, deck A", "EQ low, deck A", "Filter, deck A", "Channel fader, deck A"]) {
+    for (const name of ["Trim, deck A", "EQ high, deck A", "EQ mid, deck A", "EQ low, deck A", "Filter, deck A", "Channel fader, deck A"]) {
       expect(within(strip).getByRole("slider", { name })).toBeInTheDocument();
     }
     for (const name of ["Kill high, deck A", "Kill mid, deck A", "Kill low, deck A", "Headphone cue, deck A"]) {
       expect(within(strip).getByRole("button", { name })).toBeInTheDocument();
     }
-    expect(within(strip).getByText("Thru")).toBeInTheDocument();
+    // Each knob is named beside it; the crossfader assign sits under the fader with the deck through.
+    expect(within(strip).getByText("Hi", { selector: ".mx-caption > *" })).toBeInTheDocument();
+    const assign = within(strip).getByRole("group", { name: "Crossfader assign, deck A" });
+    expect(within(assign).getByRole("button", { name: "Through, not on the crossfader, deck A" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("kills a band with a labelled toggle and marks the knob killed", async () => {
@@ -139,10 +150,10 @@ describe("mixer panel", () => {
   it("pages swap what the strips show from the page menu, and the page survives a remount", async () => {
     const services = await connected();
     await loadDeck(services, 1);
-    const menuButton = screen.getByRole("button", { name: "Mixer page: EQ, kills and filter" });
+    const menuButton = screen.getByRole("button", { name: "Mixer page: Trim, EQ, kills and filter" });
     await userEvent.click(menuButton);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("menuitemcheckbox", { name: "EQ, kills and filter" })).toHaveAttribute("aria-checked", "true");
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Trim, EQ, kills and filter" })).toHaveAttribute("aria-checked", "true");
     await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Trim and gain" }));
     expect(screen.getByRole("slider", { name: "Gain, deck A" })).toBeInTheDocument();
     expect(screen.queryByRole("slider", { name: "EQ high, deck A" })).toBeNull();
@@ -150,7 +161,7 @@ describe("mixer panel", () => {
     // The keyboard opens the menu on its first item and Enter chooses.
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
-    expect(screen.getByRole("group", { name: "Crossfader assign, deck A" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Effect sends, deck A" })).toBeInTheDocument();
     // The channel fader and cue stay on every strip page.
     expect(screen.getByRole("slider", { name: "Channel fader, deck A" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Headphone cue, deck A" })).toBeInTheDocument();
@@ -165,10 +176,10 @@ describe("mixer panel", () => {
   it("trim shows the auto-gain from loudness analysis and returns to it", async () => {
     const services = await connected();
     await loadDeck(services, 1);
-    // Analyse the song, then load it again: the load applies the library's auto-gain from the loudness analysis.
+    // Analyse the song, then load it again: the load applies the auto-gain to the profile's target (−10 LUFS) from the loudness analysis.
     const hash = services.studio.state.get().decks[1].transport.stems!.track_hash;
     const analysed = analysisResultOf(demoCatalog()[0]!, "2026-01-02T00:00:00Z");
-    services.mock.analysis.putResult({ ...analysed, track_hash: hash, loudness: { ...analysed.loudness, gain_db: -3.2 } });
+    services.mock.analysis.putResult({ ...analysed, track_hash: hash, loudness: { ...analysed.loudness, integrated_lufs: -6.8, true_peak_db: -1, gain_db: -3.2 } });
     await loadDeck(services, 1);
     expect(services.studio.state.get().decks[1].analysis?.loudness.gain_db).toBe(-3.2);
     await choosePage("Trim and gain");
@@ -184,26 +195,30 @@ describe("mixer panel", () => {
     expect(trim).toHaveAttribute("aria-valuetext", "Trim, −3.2 dB, auto-gain");
   });
 
-  it("assigns a deck to a crossfader side; pressing the lit side puts it back through", async () => {
+  it("assigns a deck to a crossfader side from A, Thru and B under its fader; pressing the lit side puts it back through", async () => {
     const services = await connected();
     await loadDeck(services, 2);
-    await choosePage("Effect sends and crossfader assign");
     const group = screen.getByRole("group", { name: "Crossfader assign, deck B" });
     const sideB = within(group).getByRole("button", { name: "Crossfader side B, deck B" });
+    const through = within(group).getByRole("button", { name: "Through, not on the crossfader, deck B" });
     await userEvent.click(sideB);
     await waitFor(() => expect(sideB).toHaveAttribute("aria-pressed", "true"));
-    expect(within(screen.getByRole("region", { name: "Channel B" })).getAllByText("XF B")).toHaveLength(2);
+    expect(through).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(within(group).getByRole("button", { name: "Crossfader side A, deck B" }));
     await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("left"));
     expect(sideB).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(within(group).getByRole("button", { name: "Crossfader side A, deck B" }));
     await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("center"));
+    await userEvent.click(sideB);
+    await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("right"));
+    await userEvent.click(through);
+    await waitFor(() => expect(through).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("an empty effect slot says where to choose a unit; a filled one sends the deck through it", async () => {
     const services = await connected();
     await loadDeck(services, 1);
-    await choosePage("Effect sends and crossfader assign");
+    await choosePage("Effect sends");
     expect(screen.getByRole("button", { name: "Effect 1, empty, deck A" })).toBeDisabled();
     await act(async () => { await services.studio.command({ cmd: "fx.catalog.query" }); });
     const unit = services.studio.state.get().fx.catalog![0]!;
@@ -264,12 +279,12 @@ describe("mixer panel", () => {
     const services = await connected();
     await choosePage("Pad grid rows");
     await act(async () => { await services.profiles.update({ workspace: "booth" }); });
-    expect(screen.getByRole("button", { name: "Mixer page: EQ, kills and filter" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mixer page: Trim, EQ, kills and filter" })).toBeInTheDocument();
     await act(async () => { await services.profiles.update({ workspace: "studio" }); });
     expect(screen.getByRole("button", { name: "Mixer page: Pad grid rows" })).toBeInTheDocument();
   });
 
-  it("in Booth with four decks every strip keeps all three EQ bands with their kills, the filter, its cue and its fader", async () => {
+  it("in Booth with four decks every strip keeps its trim, all three EQ bands with their kills, the filter, its cue, its fader and its crossfader assign", async () => {
     const services = await connected();
     await act(async () => { await services.profiles.update({ workspace: "booth", decks: 4 }); });
     const strips = await screen.findAllByRole("region", { name: /^Channel [A-D]/ });
@@ -284,6 +299,8 @@ describe("mixer panel", () => {
       expect(inStrip.getByRole("slider", { name: `Filter, deck ${letter}` })).toBeInTheDocument();
       expect(inStrip.getByRole("button", { name: `Headphone cue, deck ${letter}` })).toBeInTheDocument();
       expect(inStrip.getByRole("slider", { name: `Channel fader, deck ${letter}` })).toBeInTheDocument();
+      expect(inStrip.getByRole("slider", { name: `Trim, deck ${letter}` })).toBeInTheDocument();
+      expect(inStrip.getByRole("group", { name: `Crossfader assign, deck ${letter}` })).toBeInTheDocument();
     }
   });
 });

@@ -137,7 +137,7 @@ export function useDeckAnalysis(deck: DeckId): DeckAnalysis {
   const loaded = useStudio((state) => state.decks[deck].analysis);
   const ready = useStudio((state) => state.decks[deck].stage === "ready");
   const uid = useStudio((state) => state.decks[deck].trackUid);
-  const hash = useStudio((state) => state.decks[deck].transport.stems?.track_hash ?? null);
+  const hash = useStudio((state) => state.decks[deck].transport.trackHash);
   const [own, setOwn] = useState<{ readonly key: string; readonly value: DeckAnalysis } | null>(null);
   const key = `${uid ?? ""}:${hash ?? ""}`;
   const needed = ready && !loaded && uid !== null && hash !== null;

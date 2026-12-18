@@ -86,7 +86,7 @@ export function DeckOverview({ deck, slot, analysis, stored, workspace }: {
   const stripWidth = useWidth(strip);
   const letter = DECK_LETTER[deck];
   const duration = slot.transport.durationFrames / slot.transport.sampleRate;
-  const hash = slot.transport.stems?.track_hash ?? null;
+  const hash = slot.transport.trackHash;
   const modelId = slot.transport.stems?.model_id ?? null;
   const { mix, stems } = useLaneWaveforms(hash, modelId, slot.trackUid, slot.analysis);
   const mode = stems?.state === "ready" ? "stems" : "three-band";
@@ -113,7 +113,7 @@ export function DeckOverview({ deck, slot, analysis, stored, workspace }: {
     if (current.stage !== "ready" || length <= 0) return;
     const view: SecondsView = { from: 0, to: length, width, height };
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const key = `${current.transport.stems?.track_hash}|${mode}|${width}|${height}|${dpr}|${mix?.state}|${stems?.state}`;
+    const key = `${current.transport.trackHash}|${mode}|${width}|${height}|${dpr}|${mix?.state}|${stems?.state}`;
     if (image.current?.key !== key) {
       const surface = typeof OffscreenCanvas === "undefined" ? document.createElement("canvas") : new OffscreenCanvas(1, 1);
       surface.width = Math.max(1, Math.round(width * dpr));

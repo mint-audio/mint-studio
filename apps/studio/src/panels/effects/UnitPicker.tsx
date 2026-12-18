@@ -35,7 +35,7 @@ export function UnitPicker({ slot, catalog, unitId, unit, onChoose, booth = fals
   const id = useId();
   const choices: readonly Choice[] = [{ id: null, name: "No effect", release: false }, ...catalog.map((one) => ({ id: one.id, name: one.name, release: one.release }))];
   const current = Math.max(0, choices.findIndex((choice) => choice.id === unitId));
-  const shown = unitId === null ? (booth ? "Add effect" : "Choose effect") : unit ? unit.name : `Unknown: ${unitId}`;
+  const shown = unitId === null ? "Choose effect" : unit ? unit.name : `Unknown: ${unitId}`;
 
   const close = (refocus: boolean) => {
     setOpen(false);

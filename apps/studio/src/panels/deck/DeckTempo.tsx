@@ -1,5 +1,5 @@
 import { Slider } from "@mint-studio/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import type { DeckId } from "../../bridge/engine";
 import { DECK_LETTER, formatSigned, formatTempo } from "../../components/format";
 import { Icon } from "../../components/Icon";
@@ -18,14 +18,23 @@ function useRange(deck: DeckId, slot: DeckSlot) {
   return { range, widened: range !== view.tempoRange, next, step: () => setView({ tempoRange: next }) };
 }
 
-/** The tempo fader. Its track stays thin but its hit area is a full target tall (wide, when vertical). */
+/** Where the fader's scale marks sit along its travel: the ends, the quarters and the centre detent (0 %). */
+const SCALE = [0, 0.25, 0.5, 0.75, 1] as const;
+
+/**
+ * The tempo fader: a visible rail with a centre detent at 0 % and marks at the quarters and ends of its range. Its track stays thin but
+ * its hit area is a full target tall (wide, when vertical); Shift while dragging (or Alt with the arrows) moves it finely.
+ */
 export function TempoFader({ deck, slot, orientation }: { deck: DeckId; slot: DeckSlot; orientation: "horizontal" | "vertical" }) {
   const run = useDeckRun(deck);
   const { range } = useRange(deck, slot);
   const { transport } = slot;
   const letter = DECK_LETTER[deck];
   return (
-    <div className="deck-fader" data-orientation={orientation}>
+    <div className="deck-fader" data-orientation={orientation} data-hint={`Tempo, deck ${letter}: Shift+drag for fine moves, double-click for 0 %`}>
+      <span className="deck-fader-scale" aria-hidden="true">
+        {SCALE.map((at) => <span key={at} className="deck-fader-mark" data-centre={at === 0.5 || undefined} style={{ "--at": at } as CSSProperties} />)}
+      </span>
       <Slider
         label={`Tempo, deck ${letter}`}
         value={Math.max(1 - range, Math.min(1 + range, transport.tempoRatio))}
@@ -66,9 +75,8 @@ export function TempoButton({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
   );
 }
 
-/** How far each bend tick moves the playhead (protocol: 1 ms per tick, applied as a bend of at most ±10 %) and how often it repeats. */
-const BEND_TICKS = 2;
-const BEND_EVERY_MS = 40;
+/** How often a held bend sends one tick (`deck.bend` `delta` ±1: 1 ms of track time per tick), so a hold bends the deck by 5 %. */
+const BEND_EVERY_MS = 20;
 
 /** Hold to bend: slows or speeds the deck while held (`deck.bend`), to nudge it into phase by hand. */
 export function BendButton({ deck, direction }: { deck: DeckId; direction: -1 | 1 }) {
@@ -84,7 +92,7 @@ export function BendButton({ deck, direction }: { deck: DeckId; direction: -1 | 
   const press = usePress(
     () => {
       stop();
-      const tick = () => void run("deck.bend", { deck, delta: direction * BEND_TICKS });
+      const tick = () => void run("deck.bend", { deck, delta: direction });
       tick();
       timer.current = setInterval(tick, BEND_EVERY_MS);
     },
@@ -105,7 +113,10 @@ export function BendButton({ deck, direction }: { deck: DeckId; direction: -1 | 
   );
 }
 
-/** Key lock: tempo changes keep the key. */
+/**
+ * Key lock: tempo changes keep the key. A quiet toggle named in words ("Key"), never the padlock the layout lock uses: on, its outline and
+ * text take the accent; it is not filled like Play.
+ */
 export function KeylockButton({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
   const run = useDeckRun(deck);
   const on = slot.transport.keylock;
@@ -117,7 +128,7 @@ export function KeylockButton({ deck, slot }: { deck: DeckId; slot: DeckSlot }) 
       pressed={on}
       onClick={() => void run("deck.keylock", { deck, on: !on })}
     >
-      <Icon name="keylock" size={16} />
+      Key
     </DeckButton>
   );
 }

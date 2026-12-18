@@ -19,9 +19,9 @@ pub use backend::{Backend, BackendError, BackendResult, Call};
 pub use client::{Client, ClientKind, PathAccess};
 pub use events::{ChannelEvent, EventKind, Subscription};
 pub use executor::{Executor, Mode, Refusal};
-pub use jobs::{JobHandle, JobInfo, JobState};
+pub use jobs::{library_job_counts, JobHandle, JobInfo, JobState};
 pub use protocol::{is_command_id, Domain, ErrorBody, ErrorCode, Ran, Request, RequestId, Response, Workspace};
-pub use registry::{Access, CommandSpec, Effect, Filter, Modifier, ParamsSchema, PathParam, Registry, RegistryError, Scope, Shortcut};
+pub use registry::{Access, CommandSpec, Effect, Filter, Modifier, PadKey, PadKeymaps, ParamsSchema, PathParam, Registry, RegistryError, Scope, Shortcut, PAD_KEY_COMMAND};
 pub use schemas::{bundle, compile, contract_schema, contract_schemas};
 
 /// Control channel protocol version `(major, minor)`.

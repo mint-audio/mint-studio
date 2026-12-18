@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptySlot, IDLE_TRANSPORT, type DeckSlot } from "../../state/decks";
-import { analysisKeyName, beatsLabel, cueColourName, cueColourPaint, deckTimes, effectiveRange, endLevel, heardKey, keyMatchShift } from "./deckModel";
+import { analysisKeyName, beatsLabel, cueColourName, cueColourPaint, deckTimes, effectiveRange, endLevel, heardKey, keyMatchShift, loopBeats, refusalLabel } from "./deckModel";
 
 const playing = (change: Partial<DeckSlot["transport"]> = {}, slot: Partial<DeckSlot> = {}): DeckSlot => ({
   ...emptySlot(), stage: "ready", ...slot,
@@ -78,5 +78,24 @@ describe("tempo range", () => {
     expect(effectiveRange(0.08, 1 - 0.157)).toBe(0.16);
     expect(effectiveRange(0.08, 1.3)).toBe(0.5);
     expect(effectiveRange(0.16, 1.02)).toBe(0.16);
+  });
+});
+
+describe("loop length", () => {
+  it("names a measured span by the loop size it is within 5 % of, else to at most two decimals", () => {
+    expect(loopBeats(10, 17.804166666666666)).toBe(8);
+    expect(loopBeats(2, 2.5)).toBe(0.5);
+    expect(beatsLabel(loopBeats(0, 3.240246406570842))).toBe("3.24");
+    expect(beatsLabel(0.125)).toBe("1/8");
+    expect(beatsLabel(16)).toBe("16");
+    expect(beatsLabel(0.3)).toBe("0.3");
+  });
+});
+
+describe("refusal label", () => {
+  it("says a refusal in plain words, never the engine's code", () => {
+    expect(refusalLabel("deck_empty")).toBe("Not loaded");
+    expect(refusalLabel("invalid_value")).toBe("Refused");
+    expect(refusalLabel("internal")).toBe("Engine");
   });
 });

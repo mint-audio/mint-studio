@@ -1,17 +1,36 @@
 import { StateBlock } from "@mint-studio/ui";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ExportReport, ExportReportItem, ExportSkipReason, ExportWarningCode, RekordboxReport, RekordboxWarningCode } from "../../bridge/library";
 import { Icon } from "../../components/Icon";
 import type { ReportLoad } from "./jobs";
 import { EXPORT_WARNING, formatBytes, REKORDBOX_LOST, REKORDBOX_WARNING, SKIP_REASON } from "./labels";
+import { RelinkMissing } from "./Relink";
+import type { ScopeStats } from "./scopeStats";
 
-export function Tiles({ tiles, label }: { tiles: readonly (readonly [string, string | number, ("warn" | "bad" | undefined)?])[]; label: string }) {
+/** A tile that opens a view below the tiles; the whole tile is its button. */
+export interface TileAction {
+  readonly expanded: boolean;
+  readonly controls: string;
+  readonly hint: string;
+  readonly onToggle: () => void;
+}
+
+type Tile = readonly [string, string | number, ("warn" | "bad" | undefined)?, (TileAction | undefined)?];
+
+export function Tiles({ tiles, label }: { tiles: readonly Tile[]; label: string }) {
   return (
     <dl className="export-tiles" aria-label={label}>
-      {tiles.map(([name, value, tone]) => (
-        <div key={name} className="export-tile" data-tone={tone}>
-          <dt>{name}</dt>
+      {tiles.map(([name, value, tone, action]) => (
+        <div key={name} className="export-tile" data-tone={tone} data-action={action ? true : undefined} data-expanded={action?.expanded || undefined}>
+          <dt>
+            {action ? (
+              <button type="button" className="export-tile-button" aria-expanded={action.expanded} aria-controls={action.controls} onClick={action.onToggle}>
+                {name}<span className="visually-hidden">: {value}. {action.hint}</span>
+              </button>
+            ) : name}
+          </dt>
           <dd>{value}</dd>
+          {action ? <span className="export-tile-hint" aria-hidden="true">{action.hint}<Icon name="right" size={12} /></span> : null}
         </div>
       ))}
     </dl>
@@ -40,8 +59,11 @@ export function warningText(title: string, message: string): { readonly title: s
 
 const itemName = (item: ExportReportItem) => `${item.artist ? `${item.artist} – ` : ""}${item.title}`;
 
-/** Club export report: totals, then items grouped by code, warnings first then skips, each opening to its tracks (DESIGN.md, Export). */
-export function ClubReport({ report, cancelled, onReveal }: { report: ExportReport; cancelled: boolean; onReveal: () => void }) {
+/**
+ * Club export report: totals, then items grouped by code, warnings first then skips, each opening to its tracks (DESIGN.md, Export).
+ * `startedWith` is the scope's counts at the start, so crate entries that repeat a track are accounted for beside the totals.
+ */
+export function ClubReport({ report, cancelled, startedWith, onReveal }: { report: ExportReport; cancelled: boolean; startedWith: ScopeStats | null; onReveal: () => void }) {
   const warnings = new Map<ExportWarningCode, ExportReportItem[]>();
   const skips = new Map<ExportSkipReason, ExportReportItem[]>();
   for (const item of report.items) {
@@ -50,13 +72,15 @@ export function ClubReport({ report, cancelled, onReveal }: { report: ExportRepo
   }
   const global = report.warnings.filter((warning) => !warnings.has(warning.code));
   const { totals } = report;
+  const repeats = startedWith ? startedWith.entries - startedWith.tracks : 0;
   return (
     <section className="export-report" aria-label="Export report">
       <header className="export-report-head">
         <span className={`export-report-mark${cancelled ? " export-report-mark-warn" : ""}`}><Icon name={cancelled ? "warning" : "check"} size={18} /></span>
         <div>
-          <h4>{cancelled ? "Export cancelled" : "Export finished"}</h4>
-          <p>{cancelled ? "The XML and the report cover what was copied before the cancel." : `Import MintStudio/rekordbox.xml into rekordbox, then export to the stick from there.`}</p>
+          <h4>{cancelled ? "Cancelled" : "Ready for rekordbox"}</h4>
+          <p>{cancelled ? "The XML and the report cover what was copied before the cancel."
+            : "Open MintStudio/rekordbox.xml in rekordbox's “rekordbox xml” view and export its playlists to the stick. Mint Studio cannot write a stick CDJs read directly yet."}</p>
         </div>
         <button type="button" className="studio-button studio-button-primary" onClick={onReveal}><Icon name="folder" size={16} />Open folder</button>
       </header>
@@ -64,6 +88,12 @@ export function ClubReport({ report, cancelled, onReveal }: { report: ExportRepo
         ["Copied", totals.copied], ["Rendered edits", totals.rendered], ["Up to date", totals.up_to_date],
         ["Skipped", totals.skipped, totals.skipped > 0 ? "bad" : undefined], ["Playlists", totals.playlists], ["Written", formatBytes(totals.bytes_copied)],
       ]} />
+      {startedWith && repeats > 0 ? (
+        <p className="export-note">
+          {startedWith.entries} crate entries hold {startedWith.tracks} different tracks: {repeats} {repeats === 1 ? "entry repeats a track" : "entries repeat tracks"} already in
+          another chosen crate, so {repeats === 1 ? "it is" : "they are"} counted and copied once.
+        </p>
+      ) : null}
       {warnings.size + skips.size + global.length === 0 ? <p className="export-clean"><Icon name="check" size={16} />Every track copied with no warnings.</p> : (
         <div className="export-groups">
           {global.map((warning) => {
@@ -96,6 +126,12 @@ export function RekordboxReportView({ report, onReveal, revealLabel }: { report:
   const byCode = new Map<RekordboxWarningCode, RekordboxReport["warnings"][number][]>();
   for (const warning of report.warnings) byCode.set(warning.code, [...(byCode.get(warning.code) ?? []), warning]);
   const importing = report.direction === "import";
+  const missing = useMemo(() => report.warnings.flatMap((warning) => (warning.code === "file_missing" && warning.track ? [warning.track] : [])), [report]);
+  const missingCount = Math.max(counts.tracks_file_missing, missing.length);
+  const [relinking, setRelinking] = useState(false);
+  const relinkId = useId();
+  const relink: TileAction | undefined = importing && missing.length > 0
+    ? { expanded: relinking, controls: relinkId, hint: relinking ? "Hide" : "Relink", onToggle: () => setRelinking((open) => !open) } : undefined;
   return (
     <section className="export-report" aria-label={importing ? "Import report" : "Export report"}>
       <header className="export-report-head">
@@ -107,11 +143,12 @@ export function RekordboxReportView({ report, onReveal, revealLabel }: { report:
         <button type="button" className="studio-button" onClick={onReveal}><Icon name="folder" size={16} />{revealLabel}</button>
       </header>
       <Tiles label="Counts" tiles={importing ? [
-        ["Added", counts.tracks_created], ["Updated", counts.tracks_matched], ["Files missing", counts.tracks_file_missing, counts.tracks_file_missing > 0 ? "warn" : undefined],
+        ["Added", counts.tracks_created], ["Updated", counts.tracks_matched], ["Files missing", missingCount, missingCount > 0 ? "warn" : undefined, relink],
         ["Playlists", counts.playlists], ["Hot cues", counts.hot_cues], ["Grids", counts.grids],
       ] : [
         ["Tracks", counts.tracks], ["Playlists", counts.playlists], ["Folders", counts.folders], ["Hot cues", counts.hot_cues], ["Loops", counts.loops], ["Grids", counts.grids],
       ]} />
+      {relink && relinking ? <RelinkMissing id={relinkId} tracks={missing} /> : null}
       <p className="export-note">
         {counts.memory_cues} memory cues{importing ? `, ${counts.memory_cues_deduplicated} repeats of hot cues dropped` : ""}, {counts.loops} loops, {counts.playlist_entries} playlist entries in {counts.folders} {counts.folders === 1 ? "folder" : "folders"}.
       </p>

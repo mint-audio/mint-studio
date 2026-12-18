@@ -42,6 +42,13 @@ describe("Setup", () => {
     expect(screen.getByRole("tab", { name: /Music/ })).toHaveFocus();
   });
 
+  it("applies the chosen output from step 1 without a refusal", async () => {
+    const { user } = renderSetup();
+    await user.click(await screen.findByRole("button", { name: "Use this output" }));
+    expect(await screen.findByRole("button", { name: "Use this output" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("skips a step with a reason in its label, marks it Skipped and moves on", async () => {
     const { user } = renderSetup();
     await user.click(screen.getByRole("tab", { name: /Music/ }));
@@ -75,6 +82,23 @@ describe("Setup", () => {
     await user.click(accept);
     expect(await within(assets).findAllByText("Installed", {}, { timeout: 4000 })).toHaveLength(4);
     expect(screen.getByText("Everything is installed.")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Stems/ })).toHaveTextContent("Done");
+  });
+
+  it("shows one download total, names the licence-gated model apart, and keeps Stems open until it is decided", async () => {
+    const { user, services } = renderSetup((all) => all.mock.setup.setDemoState("not_installed"));
+    await setupFlowFor(services).refreshProvision();
+    await user.click(screen.getByRole("tab", { name: /Stems/ }));
+    const total = await screen.findByText(/left to download/);
+    expect(total).toHaveTextContent(/^\d+ MB left to download, apart from .+ \(\d+ MB\), which waits for your consent above\. Downloads resume where they stopped\.$/);
+    expect(screen.getByRole("button", { name: "Download all" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    const assets = screen.getByRole("list", { name: "What Setup installs" });
+    expect(await within(assets).findAllByText("Installed", {}, { timeout: 4000 })).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /Download/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/^.+ \(\d+ MB\) waits for your consent above\.$/)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Stems/ })).toHaveTextContent("Needs consent");
+    await user.click(screen.getByRole("button", { name: "Decline" }));
     expect(screen.getByRole("tab", { name: /Stems/ })).toHaveTextContent("Done");
   });
 

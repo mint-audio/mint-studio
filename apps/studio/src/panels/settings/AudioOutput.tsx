@@ -93,7 +93,7 @@ export function OutputDevices({ onApplied }: { readonly onApplied?: () => void }
     setApplying(true);
     setRefusal(null);
     const response = await commands.run("app.output.configure", {
-      host: chosen.host as AudioHost, mode: shownMode, buffer_frames: shownFrames, allow_fallback: true,
+      host: chosen.host as AudioHost, mode: shownMode, buffer_frames: shownFrames,
       master: { device_id: chosen.device_id }, cue: cue ? { device_id: cue } : null,
     });
     setApplying(false);
@@ -133,8 +133,9 @@ export function OutputDevices({ onApplied }: { readonly onApplied?: () => void }
         </label>
       </div>
       <p className="settings-line" role={refusal ? "alert" : undefined}>
-        {refusal ? <span className="settings-error">Audio engine refused: {refusal.code}: {refusal.message}</span> : null}
+        {refusal ? <span className="settings-error">The audio engine could not use this output. {refusal.message}</span> : null}
       </p>
+      {refusal ? <ErrorCode code={refusal.code} /> : null}
       <div className="settings-actions">
         <button type="submit" className="studio-button studio-button-primary" disabled={applying}>{applying ? "Applying…" : "Use this output"}</button>
       </div>
@@ -167,9 +168,10 @@ export function MeasureLatency() {
         {state.kind === "idle" ? <span className="settings-dim">Connect an output to an input with a cable first.</span> : null}
         {state.kind === "pending" ? "Listening for the click…" : null}
         {state.kind === "done" ? <span className="settings-num">Round trip {state.ms.toFixed(1)} ms</span> : null}
-        {state.kind === "unavailable" ? <span className="settings-dim">This engine cannot measure latency ({state.code}).</span> : null}
-        {state.kind === "failed" ? <span className="settings-error">Audio engine: {state.code}: {state.message}</span> : null}
+        {state.kind === "unavailable" ? <span className="settings-dim">This engine cannot measure latency.</span> : null}
+        {state.kind === "failed" ? <span className="settings-error">The latency could not be measured. {state.message}</span> : null}
       </span>
+      {state.kind === "failed" ? <ErrorCode code={state.code} /> : null}
     </div>
   );
 }

@@ -42,7 +42,8 @@ fn a_folder_is_imported_analysed_organised_exported_and_suggested_from() {
 
     let xml = dir.path().join("out").join("rekordbox.xml");
     std::fs::create_dir_all(xml.parent().unwrap()).unwrap();
-    mint_json(&data, &["library", "export-rekordbox", text(&xml), "--crate", "Gigs/Friday"]).result();
+    let exported = mint_json(&data, &["library", "export-rekordbox", text(&xml), "--crate", "Gigs/Friday"]).result();
+    assert_eq!((exported["counts"]["tracks"].as_u64(), exported["counts"]["playlists"].as_u64()), (Some(2), Some(1)), "the report's counts: {exported}");
     let written = std::fs::read_to_string(&xml).unwrap();
     assert!(written.contains("DJ_PLAYLISTS") && written.contains("Friday") && written.contains("alpha"), "{written}");
 
@@ -140,4 +141,26 @@ fn stems_setup_without_consent_prints_only_the_plan_with_json() {
     assert_eq!(plan["command"], json!("stems.setup.plan"), "no consent response is invented: {plan}");
     assert!(plan["result"]["steps"].as_array().unwrap().iter().any(|s| s["state"] == json!("needs_consent") && s["license"]["spdx"].is_string()));
     assert!(setup.stderr.is_empty(), "--json keeps stderr silent: {}", setup.stderr);
+}
+
+#[test]
+fn track_edit_saves_regions_given_in_bars_from_the_first_downbeat() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let files = music(dir.path());
+    mint_json(&data, &["analyze", text(&files[0])]).result();
+    let shown = mint_json(&data, &["library", "show", text(&files[0])]).result();
+    let analysis = &shown["tracks"][0]["analysis"];
+    let (bpb, downbeat) = (analysis["beats_per_bar"].as_u64().unwrap(), analysis["downbeat_index"].as_u64().unwrap());
+
+    let saved = mint_json(&data, &["track", "edit", text(&files[0]), "--name", "Loop intro", "--bars", "2:1", "--bars", "1:2"]).result();
+    assert_eq!(saved["name"], json!("Loop intro"));
+    assert_eq!(saved["regions"], json!([{"source_beat": downbeat + bpb, "beats": bpb}, {"source_beat": downbeat, "beats": 2 * bpb}]), "{saved}");
+    let uid = saved["uid"].as_str().unwrap();
+
+    let replaced = mint_json(&data, &["track", "edit", text(&files[0]), "--name", "Short", "--bars", "1:1", "--uid", uid]).result();
+    assert_eq!((replaced["uid"].as_str(), replaced["name"].as_str()), (Some(uid), Some("Short")));
+
+    let bad = mint_json(&data, &["track", "edit", text(&files[0]), "--name", "Bad", "--bars", "0:4"]);
+    assert_eq!((bad.code, bad.json()["error"]["param"].as_str()), (2, Some("/edit/regions/0")));
 }

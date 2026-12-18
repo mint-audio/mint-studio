@@ -30,7 +30,7 @@
 - **Read before editing:** [docs/stems.md](../../docs/stems.md), [docs/architecture.md](../../docs/architecture.md)
 - **Contracts owned:** Stem cache layout and splitter interface ([docs/stems.md](../../docs/stems.md))
 
-### Owned files (134)
+### Owned files (135)
 
 - `crates/stems/` `Cargo.toml`
 - `crates/stems/models/` `htdemucs.json`, `roformer+htdemucs.json`, `roformer.json`
@@ -67,7 +67,7 @@
 - `schemas/fixtures/stem-provision-status/valid/` `windows-first-run.json`
 - `schemas/fixtures/stem-runtime-pack/invalid/` `missing-ort-version.json`, `path-traversal-name.json`
 - `schemas/fixtures/stem-runtime-pack/valid/` `directml-windows.json`
-- `schemas/fixtures/stem-setup-plan/invalid/` `blocked-without-code.json`, `consent-without-license.json`, `ready-with-blocked-code.json`
+- `schemas/fixtures/stem-setup-plan/invalid/` `blocked-without-code.json`, `blocked-without-reason.json`, `consent-without-license.json`, `ready-with-blocked-code.json`
 - `schemas/fixtures/stem-setup-plan/valid/` `linux-cpu-ready.json`, `windows-nvidia.json`
 - `schemas/fixtures/stem-sources/invalid/` `pack-without-sha256.json`, `unknown-pack-id.json`
 - `schemas/fixtures/stem-sources/valid/` `empty.json`, `mirror-and-packs.json`

@@ -57,6 +57,51 @@ describe("MenuButton", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("focuses its first item once the menu is placed, as a browser ignores focus on a layer still hidden", async () => {
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (this.closest<HTMLElement>(".studio-popover")?.style.visibility === "hidden") return;
+      focus.call(this, options);
+    });
+    try {
+      const user = userEvent.setup();
+      render(<MenuButton label="Mixer page" placement="top-start" items={items([])}>EQ</MenuButton>);
+      screen.getByRole("button", { name: "Mixer page" }).focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("menuitem", { name: /Play/ })).toHaveFocus();
+      await user.keyboard("{End}");
+      expect(screen.getByRole("menuitem", { name: /Eject/ })).toHaveFocus();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("reports exclusive choices as radio items and toggles as checkbox items", async () => {
+    const user = userEvent.setup();
+    const pages: MenuEntry[] = [
+      { id: "eq", label: "EQ", radio: true, checked: true },
+      { id: "trim", label: "Trim", radio: true, checked: false },
+      { kind: "separator", id: "s" },
+      { id: "meters", label: "Meters", checked: false },
+    ];
+    render(<MenuButton label="Mixer page" items={pages}>EQ</MenuButton>);
+    await user.click(screen.getByRole("button", { name: "Mixer page" }));
+    expect(screen.getByRole("menuitemradio", { name: "EQ" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitemradio", { name: "Trim" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Meters" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("closes on Tab and moves on to what follows its button", async () => {
+    const user = userEvent.setup();
+    render(<><MenuButton label="Deck A actions" items={items([])}>Deck A</MenuButton><button type="button">Crossfader</button></>);
+    screen.getByRole("button", { name: "Deck A actions" }).focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: /Play/ })).toHaveFocus();
+    await user.tab();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("button", { name: "Crossfader" })).toHaveFocus();
+  });
+
   it("runs a hold item only after the hold", () => {
     vi.useFakeTimers();
     try {
@@ -120,6 +165,33 @@ describe("Popover", () => {
     await user.click(screen.getByRole("button", { name: "Colour" }));
     await user.click(screen.getByRole("button", { name: "Elsewhere" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes when Tab leaves either end: forward to what follows the anchor, back to the anchor", async () => {
+    const user = userEvent.setup();
+    render(<Picker />);
+    await user.click(screen.getByRole("button", { name: "Colour" }));
+    expect(screen.getByRole("button", { name: "Red" })).toHaveFocus();
+    await user.tab();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Elsewhere" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Colour" }));
+    await user.tab({ shift: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Colour" })).toHaveFocus();
+  });
+
+  it("closes when focus moves elsewhere without a press, or is lost to the page", async () => {
+    const user = userEvent.setup();
+    render(<Picker />);
+    await user.click(screen.getByRole("button", { name: "Colour" }));
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Colour" }));
+    act(() => screen.getByRole("button", { name: "Red" }).blur());
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Colour" })).toHaveFocus();
   });
 });
 

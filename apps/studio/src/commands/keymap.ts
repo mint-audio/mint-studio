@@ -12,7 +12,7 @@ export interface KeyBinding {
 export const KEY_BINDINGS: readonly KeyBinding[] = REGISTRY.commands.flatMap((spec) => (spec.shortcuts ?? []).map((shortcut) => ({ spec, shortcut })));
 
 /** Keys that keep firing while held (auto-repeat); every other key fires once per press. */
-const REPEATS = new Set(["deck.beat_jump", "mixer.crossfader.nudge", "clock.nudge", "view.browse.up", "view.browse.down", "view.waveform.zoom"]);
+const REPEATS = new Set(["deck.beat_jump", "deck.bend", "mixer.crossfader.nudge", "clock.nudge", "view.browse.up", "view.browse.down", "view.waveform.zoom"]);
 
 /** Keys a focused control uses itself (a button's Enter and Space, a slider's arrows): never taken from it. */
 const CONTROL_KEYS = new Set(["Enter", "NumpadEnter", "Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
@@ -40,19 +40,24 @@ function onControl(target: EventTarget | null): boolean {
   return target.matches("button, a[href], summary, [role=button], [role=slider], [role=option], [role=tab], [role=menuitem], [role=radio], [role=checkbox], [role=switch], [role=gridcell], [role=row], [role=treeitem], [tabindex]:not([data-panel-body])");
 }
 
-/** The binding a key event fires in a workspace, if any. Text fields keep their keys (only primary-modifier and F keys reach the app). */
-export function bindingFor(event: KeyboardEvent, workspace: Workspace, mac = isMac()): KeyBinding | null {
+/**
+ * The binding a key event fires in a workspace, if any, among `bindings` (the profile's keys; the registry's defaults when absent). Text
+ * fields keep their keys (only primary-modifier and F keys reach the app).
+ */
+export function bindingFor(event: KeyboardEvent, workspace: Workspace, mac = isMac(), bindings: readonly KeyBinding[] = KEY_BINDINGS): KeyBinding | null {
   if (event.defaultPrevented) return null;
   const mods = pressed(event, mac);
   if (typingIn(event.target) && !mods.has("primary") && !/^F\d+$/.test(event.code)) return null;
   if (CONTROL_KEYS.has(event.code) && onControl(event.target)) return null;
-  return KEY_BINDINGS.find(({ spec, shortcut }) => shortcut.code === event.code && sameMods(mods, shortcut.mods) && allowedIn(spec, workspace)) ?? null;
+  return bindings.find(({ spec, shortcut }) => shortcut.code === event.code && sameMods(mods, shortcut.mods) && allowedIn(spec, workspace)) ?? null;
 }
 
 export interface KeymapOptions {
   readonly commands: Commands;
   readonly studio: Studio;
   readonly workspace: () => Workspace;
+  /** The keys in use (the profile's, from Settings: Keyboard); the registry's defaults when absent. */
+  readonly bindings?: readonly KeyBinding[];
   readonly target?: Window;
 }
 
@@ -60,14 +65,14 @@ export interface KeymapOptions {
  * Wires the registry's default keys to `window` (DESIGN.md, Keyboard): physical keys, momentary commands pressed and released with the
  * key, engine keys idle while the engine is away. A refusal shows in the notice line naming who refused. Returns the cleanup.
  */
-export function bindKeymap({ commands, studio, workspace, target = window }: KeymapOptions): () => void {
+export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDINGS, target = window }: KeymapOptions): () => void {
   const held = new Map<string, { binding: KeyBinding; params: Readonly<Record<string, unknown>> }>();
   const report = (spec: CommandSpec, response: ControlResponse) => {
     if (response.ok || response.error.domain === "engine") return;
     studio.fail(spec.label, response.error.message);
   };
   const onDown = (event: KeyboardEvent) => {
-    const binding = bindingFor(event, workspace());
+    const binding = bindingFor(event, workspace(), isMac(), bindings);
     if (!binding) return;
     const { spec, shortcut } = binding;
     if (!commands.available(spec) || (spec.scope === "engine" && studio.state.get().connection !== "connected")) return;
@@ -113,7 +118,8 @@ export function bindingLabel({ spec, shortcut }: KeyBinding): string {
   const params = shortcut.params ?? {};
   if (typeof params.deck === "number") parts.push(`Deck ${DECK_LETTERS[params.deck - 1] ?? params.deck}`);
   if (typeof params.index === "number") parts.push(`${params.index}`);
-  if (typeof params.beats === "number") parts.push(`${params.beats > 0 && spec.id === "deck.beat_jump" ? "+" : ""}${String(params.beats).replace("-", "−")} beats`);
+  if (typeof params.beats === "number") parts.push(`${params.beats > 0 && (spec.id === "deck.beat_jump" || spec.id === "clock.nudge") ? "+" : ""}${String(params.beats).replace("-", "−")} beats`);
+  if (typeof params.delta === "number") parts.push(params.delta < 0 ? "slower" : "faster");
   if (typeof params.by === "number") parts.push(params.by < 0 ? "toward A" : "toward B");
   if (typeof params.rating === "number") parts.push(params.rating === 0 ? "clear" : `${params.rating} ★`);
   return parts.join(" · ");

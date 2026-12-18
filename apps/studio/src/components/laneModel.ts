@@ -26,8 +26,8 @@ export const COLOUR_SHORT: Readonly<Record<ColourMode, string>> = { stems: "Stem
 
 export type LaneLayout = "stacked" | "parallel";
 
-/** The height of a lane shown as a strip: an empty deck's one line, or an unfocused lane while Studio focuses one. */
-export const STRIP_PX = 28;
+/** The height of a lane shown as a strip (Studio's 32 px target): an empty deck's drop row, or an unfocused lane while Studio focuses one. */
+export const STRIP_PX = 32;
 
 /** How a lane is sized: a strip, or a share (`weight`, in `fr`) of the height the strips and overviews leave. */
 export interface LaneSize {
@@ -46,11 +46,10 @@ export interface LaneRows {
 
 /**
  * The lanes' grid: stacked keeps a lane's detail and overview together; parallel puts every detail view together and the overviews below.
- * Strips take 28 px, unless no lane has a song, when they share the height.
+ * Strips take `STRIP_PX` whether or not another lane has a song.
  */
 export function laneGrid(layout: LaneLayout, sizes: readonly LaneSize[]): { readonly template: string; readonly rows: readonly LaneRows[] } {
-  const strip = sizes.some((size) => !size.strip) ? `${STRIP_PX}px` : `minmax(${STRIP_PX}px, 1fr)`;
-  const track = (size: LaneSize) => (size.strip ? strip : `minmax(0, ${size.weight}fr)`);
+  const track = (size: LaneSize) => (size.strip ? `${STRIP_PX}px` : `minmax(0, ${size.weight}fr)`);
   if (layout === "parallel") {
     let next = sizes.length + 1;
     const overviews: string[] = [];

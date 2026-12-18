@@ -162,7 +162,7 @@ pub(super) fn export_track(backend: &HeadlessBackend, ops: &dyn Ops, p: &Value, 
     let analysis = facts::analysis_of(backend, ops, &track)?;
     let grid = analysis.as_ref().and_then(mint_studio_analysis::beat_grid);
     let sample_rate = p["sample_rate"].as_u64().map_or_else(|| default_rate(stems.sample_rate), |r| r as u32);
-    let bit_depth = p["bit_depth"].as_u64().unwrap_or(16) as u8;
+    let bit_depth = p["bit_depth"].as_u64().unwrap_or(24) as u8;
     let (regions, seconds) = match p["edit"].as_str() {
         Some(edit) => {
             let lists = ops.call("edits_list", json!({"track": track.uid}))?;
@@ -191,7 +191,7 @@ pub(super) fn export_set(backend: &HeadlessBackend, ops: &dyn Ops, p: &Value, jo
     let arrangement: Arrangement = input(Domain::Automix, set["arrangement"].clone())?;
     let tracks = facts::arrangement_tracks(backend, ops, &arrangement)?;
     let sample_rate = p["sample_rate"].as_u64().unwrap_or(48_000) as u32;
-    let bit_depth = p["bit_depth"].as_u64().unwrap_or(16) as u8;
+    let bit_depth = p["bit_depth"].as_u64().unwrap_or(24) as u8;
     let commands = compile(&arrangement, &tracks, &CompileOptions::new(sample_rate, Playback::Export))
         .map_err(|e| BackendError::owner(Domain::Automix, "unplayable", e.to_string()))?;
     let script = commands.iter().enumerate().map(|(i, c)| output(c.wire(i as u64))).collect::<BackendResult<Vec<_>>>()?;

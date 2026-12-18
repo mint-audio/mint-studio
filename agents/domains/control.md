@@ -33,7 +33,7 @@
 - **Read before editing:** [docs/control.md](../../docs/control.md)
 - **Contracts owned:** Command registry, CLI and MCP tools ([docs/control.md](../../docs/control.md))
 
-### Owned files (113)
+### Owned files (114)
 
 - `apps/cli/` `Cargo.toml`
 - `apps/cli/src/` `cli.rs`, `human.rs`, `main.rs`, `resolve.rs`, `session.rs`, `subcommands.rs`
@@ -55,7 +55,7 @@
 - `schemas/fixtures/control-inspect/valid/` `attached.json`, `headless.json`
 - `schemas/fixtures/control-port-file/invalid/` `host-field.json`, `privileged-port.json`, `short-token.json`
 - `schemas/fixtures/control-port-file/valid/` `port.json`
-- `schemas/fixtures/control-registry/invalid/` `empty.json`, `no-revision.json`
+- `schemas/fixtures/control-registry/invalid/` `empty.json`, `no-revision.json`, `pad-key-outside-block.json`
 - `schemas/fixtures/control-registry/valid/` `minimal.json`, `registry.json`
 - `schemas/fixtures/control-request/invalid/` `bad-id.json`, `extra-field.json`, `no-command.json`, `v2.json`
 - `schemas/fixtures/control-request/valid/` `channel-dry-run.json`, `detached-job.json`, `no-params.json`, `run-c.json`

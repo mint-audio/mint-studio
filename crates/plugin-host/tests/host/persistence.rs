@@ -134,6 +134,31 @@ async fn granted_roots_are_read_from_the_app_data_folder_without_a_runtime() {
     assert_eq!(listing(scratch.path()), before, "nothing is written");
 }
 
+/// A scripted grant names a path instead of picking one: only an existing folder given absolutely is granted.
+#[tokio::test]
+async fn a_named_grant_must_be_an_absolute_existing_folder() {
+    let scratch = scratch_dir();
+    let dir = plugin_dir(scratch.path(), "saved", manifest());
+    let music = scratch.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let file = music.join("kick.wav");
+    std::fs::write(&file, b"RIFF").unwrap();
+    let registry = open(scratch.path());
+    registry.install(&dir, Default::default()).unwrap();
+
+    for refused in [file.clone(), scratch.path().join("missing"), "music".into()] {
+        let err = registry.grant_folder(ID, &refused).await.unwrap_err();
+        assert!(matches!(err, HostError::Denied(_)), "{} gave {err:?}", refused.display());
+    }
+    assert!(registry.granted_folders(ID).unwrap().is_empty());
+    assert!(registry.saved(ID).folders.is_empty(), "a refused grant is not saved");
+
+    registry.grant_folder(ID, &music).await.unwrap();
+    assert_eq!(registry.granted_folders(ID).unwrap().len(), 1);
+    registry.revoke_folder(ID, &music).await.unwrap();
+    assert!(registry.saved(ID).folders.is_empty());
+}
+
 #[test]
 fn granted_roots_of_a_missing_state_file_are_empty_and_nothing_is_created() {
     let scratch = scratch_dir();

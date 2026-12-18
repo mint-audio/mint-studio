@@ -1,16 +1,8 @@
 /* Workspace chrome: top bar, menus, sheets, the hint bar, and the dock mapped onto Studio tokens. */
-/* Booth sizes (DESIGN.md, Tokens: constants, not theme fields), for every Booth variant and Booth-capable panel. */
-:root {
-  --studio-target-booth: 44px;
-  --studio-target-transport: 64px;
-  --studio-target-pad: 56px;
-  --studio-text-readout: max(28px, var(--studio-text-deck));
-}
-
 /*
  * Top bar: 48 px. Start (brand, workspace switch, hidden decks) · the clock · tools. Groups never shrink into each other: narrower
- * windows (or zoom) first drop secondary text (clock source, key hints, the brand name, "Audio OK"), and below 1100 CSS px the bar
- * wraps the clock onto a second row.
+ * windows (or zoom) first drop secondary text (key hints below 1600; clock source, "Audio OK" and the brand name below 1366), Booth
+ * puts its deck count and dimmer under one button below 1680, and below 1100 CSS px the bar wraps the clock onto a second row.
  */
 .topbar {
   display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--studio-space-3);
@@ -178,12 +170,30 @@
 }
 .topbar-field { display: inline-flex; align-items: center; gap: var(--studio-space-1); }
 .topbar-label { font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+/* Booth's deck count and dimmer: in the bar from 1680 px, under one button below it. */
+.booth-view-inline { display: contents; }
+.booth-view-menu { display: none; }
+.booth-view-trigger { gap: var(--studio-space-2); font-variant-numeric: tabular-nums; }
+.booth-view-trigger strong { color: var(--studio-text); }
+.booth-view-trigger .topbar-label + strong + .topbar-label { margin-left: var(--studio-space-2); }
+.booth-view-popover { gap: var(--studio-space-3); justify-items: end; padding: var(--studio-space-3); }
+@media (max-width: 1679px) {
+  .booth-view-inline { display: none; }
+  .booth-view-menu { display: block; }
+}
+.topbar .icon-button[aria-disabled="true"] { color: var(--studio-muted); cursor: not-allowed; opacity: 0.5; }
 .topbar .lock-button[aria-pressed] { color: var(--studio-muted); background: transparent; }
 .topbar .lock-button[aria-pressed="true"] { color: var(--studio-accent); }
 
-/* Booth layout lock: no tab bars, no sashes, nothing to drag (DESIGN.md, Layouts). */
-.is-locked .dv-tabs-and-actions-container { display: none; }
+/*
+ * Booth layout lock (DESIGN.md, Layouts): no sashes, nothing to drag or close. A tab bar shows only on a group that holds more than one
+ * panel, to switch between them; its tabs are Booth targets.
+ */
+.is-locked .dv-groupview:not(:has(.dv-tab + .dv-tab)) .dv-tabs-and-actions-container { display: none; }
+.is-locked .dv-tab .dv-default-tab .dv-default-tab-action { display: none; }
 .is-locked .dv-sash { pointer-events: none; }
+.workspace[data-workspace="booth"] .studio-dock { --dv-tabs-and-actions-container-height: var(--studio-target-booth); }
+.workspace[data-workspace="booth"] .studio-dock .dv-tab { min-width: var(--studio-target-booth); padding-inline: var(--studio-space-4); }
 
 /* Hint bar: 28 px, sm text. Left: the hint or the idle clock · centre: the latest notification · right: output, jobs, warnings. */
 .hintbar {
@@ -245,13 +255,18 @@
 .workspace[data-workspace="booth"] .studio-dock .dv-tab { opacity: var(--studio-dim, 1); }
 .workspace-switch .studio-segment { min-width: 4.25rem; }
 
+/* Booth's chip for a playing set sits after the workspace switch: its list of songs up next opens under it, toward the clock. */
+.topbar .set-chip-pop { right: auto; left: 0; }
+
 /* Narrower windows and zoom (DESIGN.md, Accessibility: reflow): secondary text goes first, nothing overlaps. */
 @media (max-width: 1599px) {
-  .clock-source, .topbar-kbd { display: none; }
-  .health[data-state="ok"] .health-label { display: none; }
+  .topbar-kbd { display: none; }
+  .topbar .set-chip-button { max-width: 14rem; }
   .topbar-end { gap: var(--studio-space-1); }
 }
 @media (max-width: 1365px) {
+  .clock-source { display: none; }
+  .health[data-state="ok"] .health-label { display: none; }
   .brand-name, .topbar-divider { display: none; }
   .topbar, .topbar-start { gap: var(--studio-space-2); }
 }

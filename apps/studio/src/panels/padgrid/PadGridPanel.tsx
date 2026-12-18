@@ -170,7 +170,9 @@ export function PadGridPanel() {
   const capturing = useStore(view, (state) => state.capturing);
   const drawer = useStore(view, (state) => state.drawer) && isStudio;
   const settings = useStore(view, (state) => state.settings);
-  const allEmpty = useStudio((state) => Object.values(state.pads).every((cell) => cell.state === "empty" && !cell.pending));
+  const waiting = useStore(view, (state) => state.wait !== null);
+  // The grid's empty state: no clip on any pad, none on its way, and no capture armed or waiting for its bars.
+  const empty = useStudio((state) => Object.values(state.pads).every((cell) => cell.state === "empty" && !cell.pending)) && !capturing && !waiting;
   const container = useRef<HTMLDivElement>(null);
   const [popoverAt, setPopoverAt] = useState<CSSProperties>({});
   const folded = useNarrower(container, FOLD_BELOW_REM, drawer);
@@ -200,15 +202,15 @@ export function PadGridPanel() {
           <StateBlock kind="unavailable" title="This engine does not support the pad grid" detail="The pad grid needs engine protocol 1.2 with the pad_grid feature. Update the engine to play clips." />
         ) : (
           <div ref={container} className="pad-layout" data-drawer={drawer || undefined}>
-            <div className="pad-main" data-variant={workspace} data-folded={folded || undefined} data-capturing={capturing || undefined}>
+            <div className="pad-main" data-variant={workspace} data-folded={folded || undefined} data-capturing={capturing || undefined} data-empty={empty || undefined}>
               <Header studio={isStudio} captureAvailable={captureAvailable} onSettings={(pad) => openSettings(pad, false)} />
               <PadGrid studio={isStudio} onSettings={openSettings} onEmptyPad={onEmptyPad} captureAvailable={captureAvailable} folded={folded} />
               {capturing ? <CaptureStrip /> : null}
-              {allEmpty && !capturing ? (
+              {empty ? (
                 <p className="pad-empty-note" role="status">
                   <span className="visually-hidden">All 64 pads are empty. Drop a clip or capture from a deck.</span>
-                  <strong aria-hidden="true">All pads empty</strong>
-                  <span aria-hidden="true">Drop a clip or capture</span>
+                  <strong aria-hidden="true">Capture or drop a clip</strong>
+                  <span aria-hidden="true">Press Capture, then a pad</span>
                 </p>
               ) : null}
             </div>

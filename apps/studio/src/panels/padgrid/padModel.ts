@@ -1,6 +1,8 @@
 import { PAD_INDICES, STEM_NAMES, type LaunchMode, type PadIndex, type Quantize, type StemName } from "../../bridge/engine";
 import type { LibraryClip } from "../../bridge/library";
+import type { PadKey } from "../../bridge/control";
 import type { PadCell } from "../../state/pads";
+import { REGISTRY } from "../../commands/registry";
 
 /** What a pad shows (DESIGN.md, Pad grid: pad states), the engine's `clip.state` plus what this UI waits for or was refused. */
 export type PadLook = "empty" | "loaded" | "queued" | "playing" | "stopping" | "pending" | "failed";
@@ -36,9 +38,6 @@ export function barsPlayed(input: { readonly beat: number | null; readonly timel
   return Math.max(0, Math.floor(end / beatsPerBar + 1e-9));
 }
 
-/** The longest capture choice that fits in `played` bars, or null when not even one bar has played. */
-export const fitBars = (played: number): CaptureBars | null => [...CAPTURE_BARS].reverse().find((bars) => bars <= played) ?? null;
-
 const STEM_TAG: Readonly<Record<StemName, string>> = { voice: "Vox", drums: "Drums", bass: "Bass", rest: "Music" };
 
 /**
@@ -59,19 +58,6 @@ export function clipStems(clip: LibraryClip | null): readonly StemName[] | null 
   const stems = clip?.source?.stems;
   if (!stems || stems === "mix" || stems.length === 0 || stems.length >= STEM_NAMES.length) return null;
   return STEM_NAMES.filter((one) => stems.includes(one));
-}
-
-const SEPARATOR = / (?:·|–|—|-) /;
-
-/**
- * A pad's name in two lines that keep the part that tells pads apart: split at its first separator ("Vocal chop – hey" → "Vocal chop",
- * "hey"; "Vox · Slow Night Bus" → "Vox", "Slow Night Bus"), each line cut on its own. Null for a name without one (it wraps instead).
- */
-export function nameLines(name: string): readonly [head: string, tail: string] | null {
-  const match = SEPARATOR.exec(name);
-  if (!match || match.index === 0) return null;
-  const tail = name.slice(match.index + match[0].length).trim();
-  return tail ? [name.slice(0, match.index), tail] : null;
 }
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
@@ -137,7 +123,20 @@ export function clipName(cell: PadCell, clip: LibraryClip | null): string {
   return cell.beats ? `Clip, ${beatsText(cell.beats)}` : "Clip";
 }
 
-const STATE_WORD: Readonly<Record<PadLook, string>> = {
+/**
+ * The words a pad shows, in one line: a capture named by `captureName` drops its stem tag ("Vox · Slow Night Bus" → "Slow Night Bus"),
+ * since the pad's stem dots say which stems a partial capture holds (no dots: all of them). Any other name as it is. The full name stays
+ * in the accessible name, the tooltip and the hint bar.
+ */
+export function padTitle(cell: PadCell, clip: LibraryClip | null): string {
+  const name = clipName(cell, clip);
+  const stems = clip?.source?.stems;
+  if (!stems) return name;
+  const prefix = `${stemTag(stems)} · `;
+  return name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : name;
+}
+
+const STATE_WORD:Readonly<Record<PadLook, string>> = {
   empty: "empty", loaded: "loaded", queued: "queued", playing: "playing", stopping: "stopping", pending: "loading", failed: "failed",
 };
 
@@ -161,14 +160,6 @@ export type KeyMapMode = "off" | "4x4" | "8x8";
 export const KEY_MAP_MODES: readonly KeyMapMode[] = ["off", "4x4", "8x8"];
 export const KEY_MAP_LABEL: Readonly<Record<KeyMapMode, string>> = { off: "Off", "4x4": "4×4", "8x8": "8×8" };
 
-/** The four letter rows of a US keyboard, eight keys each, as `KeyboardEvent.code` and as printed. */
-const KEY_ROWS: readonly (readonly (readonly [code: string, label: string])[])[] = [
-  [["Digit1", "1"], ["Digit2", "2"], ["Digit3", "3"], ["Digit4", "4"], ["Digit5", "5"], ["Digit6", "6"], ["Digit7", "7"], ["Digit8", "8"]],
-  [["KeyQ", "Q"], ["KeyW", "W"], ["KeyE", "E"], ["KeyR", "R"], ["KeyT", "T"], ["KeyY", "Y"], ["KeyU", "U"], ["KeyI", "I"]],
-  [["KeyA", "A"], ["KeyS", "S"], ["KeyD", "D"], ["KeyF", "F"], ["KeyG", "G"], ["KeyH", "H"], ["KeyJ", "J"], ["KeyK", "K"]],
-  [["KeyZ", "Z"], ["KeyX", "X"], ["KeyC", "C"], ["KeyV", "V"], ["KeyB", "B"], ["KeyN", "N"], ["KeyM", "M"], ["Comma", ","]],
-];
-
 export interface KeyCap {
   readonly code: string;
   readonly shift: boolean;
@@ -183,37 +174,27 @@ export interface PadAt {
 /** The 4 × 4 block (top-left, top-right, bottom-left, bottom-right) that holds a pad. */
 const blockOf = ({ row, column }: PadAt) => ({ top: row <= 4 ? 0 : 4, left: column <= 4 ? 0 : 4 });
 
+const shifted = (key: PadKey) => key.mods?.includes("shift") === true;
+
 /**
- * The key of a pad in a map, if it has one. 4 × 4: keys `1–4`, `Q–R`, `A–F`, `Z–V` play the block that holds the focused pad. 8 × 8:
- * the four key rows play rows 1–4 and, with Shift, rows 5–8.
+ * The key of a pad in a map, if it has one (the registry's `pad_keymaps`). 4 × 4: keys `1–4`, `Q–R`, `A–F`, `Z–V` play the block that
+ * holds the focused pad. 8 × 8: the four key rows play rows 1–4 and, with Shift, rows 5–8.
  */
 export function keyForPad(mode: KeyMapMode, pad: PadAt, focus: PadAt): KeyCap | null {
   if (mode === "off") return null;
-  if (mode === "4x4") {
-    const block = blockOf(focus);
-    const r = pad.row - 1 - block.top;
-    const c = pad.column - 1 - block.left;
-    if (r < 0 || r > 3 || c < 0 || c > 3) return null;
-    const [code, label] = KEY_ROWS[r]![c]!;
-    return { code, shift: false, label };
-  }
-  const shift = pad.row > 4;
-  const [code, label] = KEY_ROWS[(pad.row - 1) % 4]![pad.column - 1]!;
-  return { code, shift, label: shift ? `⇧${label}` : label };
+  const block = mode === "4x4" ? blockOf(focus) : { top: 0, left: 0 };
+  const key = REGISTRY.pad_keymaps[mode].find((one) => one.row + block.top === pad.row && one.column + block.left === pad.column);
+  if (!key) return null;
+  return { code: key.code, shift: shifted(key), label: key.key.replace(/^Shift /, "⇧") };
 }
 
 /** The pad a key press plays in a map, if any (modifiers other than Shift never map). */
 export function padForKey(mode: KeyMapMode, code: string, shift: boolean, focus: PadAt): PadAt | null {
   if (mode === "off") return null;
-  const r = KEY_ROWS.findIndex((keys) => keys.some(([one]) => one === code));
-  if (r < 0) return null;
-  const c = KEY_ROWS[r]!.findIndex(([one]) => one === code);
-  if (mode === "4x4") {
-    if (shift || c > 3) return null;
-    const block = blockOf(focus);
-    return { row: (block.top + r + 1) as PadIndex, column: (block.left + c + 1) as PadIndex };
-  }
-  return { row: (r + 1 + (shift ? 4 : 0)) as PadIndex, column: (c + 1) as PadIndex };
+  const key = REGISTRY.pad_keymaps[mode].find((one) => one.code === code && shifted(one) === shift);
+  if (!key) return null;
+  const block = mode === "4x4" ? blockOf(focus) : { top: 0, left: 0 };
+  return { row: (block.top + key.row) as PadIndex, column: (block.left + key.column) as PadIndex };
 }
 
 /**

@@ -153,7 +153,6 @@ pub struct ShellBackend {
     pub(crate) suggester: Arc<Suggester>,
     pub(crate) live: Live,
     pub(crate) cache_dir: PathBuf,
-    pub(crate) sample_rate: Arc<Mutex<u32>>,
     forwarder: Arc<Forwarder>,
     workspace: Mutex<Workspace>,
 }
@@ -168,13 +167,12 @@ pub struct Services {
     pub suggester: Arc<Suggester>,
     pub live: Live,
     pub cache_dir: PathBuf,
-    pub sample_rate: Arc<Mutex<u32>>,
 }
 
 impl ShellBackend {
     pub fn new(services: Services, forwarder: Arc<Forwarder>) -> Self {
-        let Services { library, analysis, plugins, splitter, setup, suggester, live, cache_dir, sample_rate } = services;
-        ShellBackend { library, analysis, plugins, splitter, setup, suggester, live, cache_dir, sample_rate, forwarder, workspace: Mutex::new(Workspace::Studio) }
+        let Services { library, analysis, plugins, splitter, setup, suggester, live, cache_dir } = services;
+        ShellBackend { library, analysis, plugins, splitter, setup, suggester, live, cache_dir, forwarder, workspace: Mutex::new(Workspace::Studio) }
     }
 
     pub(crate) fn handle(&self) -> BackendResult<&Library> {
@@ -406,6 +404,12 @@ impl ControlService {
     /// The channel's authenticated connections, in the order they connected; none while no channel runs.
     pub fn clients(&self) -> Vec<ConnectedClient> {
         self.channel.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(ChannelHandle::clients).unwrap_or_default()
+    }
+
+    /// Closes the channel: clients are told the app is quitting and the port file is removed (`docs/control.md`). Tauri
+    /// exits the process without dropping managed state, so the app calls this on its way out.
+    pub fn stop(&self) {
+        drop(self.channel.lock().unwrap_or_else(|p| p.into_inner()).take());
     }
 
     pub fn set_workspace(&self, workspace: Workspace) {

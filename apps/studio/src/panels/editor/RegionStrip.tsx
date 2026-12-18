@@ -1,28 +1,34 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { formatTime } from "../../components/format";
 import { usePalette } from "../../components/palette";
 import { useFrame } from "../../components/useFrame";
 import { beatAt } from "../../components/waveDraw";
 import { useServices } from "../../services";
-import { drawBarLines, drawWave, type Box } from "./draw";
-import { barTime, blockAt, blockSpan, starts, totalBars, type Block, type Span } from "./model";
+import { drawBarLines, drawSectionSpans, drawWave, type Box } from "./draw";
+import { barTime, blockAt, blockSpan, sectionAt, starts, totalBars, type Block, type SectionSpan, type Span } from "./model";
 import { stepSelection } from "./selection";
 import { useCanvasPaint, useWidth } from "./useCanvas";
 import type { EditorTrack, Wave } from "./useEditorData";
 
 const RULER = 18;
+/** Each region's top row, under its label: the grip that drags the region to a new place. Below it a drag selects bars. */
+const GRIP = 21;
+const BAND = 14;
 
 export interface RegionStripProps {
   readonly track: EditorTrack;
   readonly blocks: readonly Block[];
   readonly wave: Wave;
+  /** The source's sections as the edit plays them (`timelineSections`). */
+  readonly sections: readonly SectionSpan[];
   readonly cursor: number;
   readonly selection: Span | null;
   /** Where the bars selected on the source ruler play on the timeline (only while that is the active selection). */
   readonly echoes: readonly Span[];
   /** The deck plays exactly these regions, so the timeline playhead is meaningful. */
   readonly live: boolean;
-  readonly onChange: (cursor: number, selection: Span | null) => void;
+  /** `announce` is false while a drag is still moving: the editor says where the cursor and selection are once it settles. */
+  readonly onChange: (cursor: number, selection: Span | null, announce: boolean) => void;
   readonly onMove: (index: number, to: number) => void;
 }
 
@@ -30,7 +36,7 @@ const regionName = (block: Block, index: number, count: number, seconds: number)
   `Region ${index + 1} of ${count}, ${block.bars === 1 ? `bar ${block.start + 1}` : `bars ${block.start + 1} to ${block.start + block.bars}`}, ${block.bars} ${block.bars === 1 ? "bar" : "bars"}, ${formatTime(seconds)}`;
 
 /** The edit list as region blocks in timeline order: a horizontal listbox with a cursor between bars and a bar selection. */
-export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, live, onChange, onMove }: RegionStripProps) {
+export function RegionStrip({ track, blocks, wave, sections, cursor, selection, echoes, live, onChange, onMove }: RegionStripProps) {
   const { studio } = useServices();
   const palette = usePalette();
   const { bars } = track;
@@ -42,13 +48,15 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
   const canvas = useCanvasPaint((ctx, width, height) => {
     const body: Box = { x: 0, y: RULER, w: width, h: height - RULER };
     const xOf = (bar: number) => (bar / total) * width;
+    const waveTop = body.y + GRIP + BAND + 2;
     blocks.forEach((block, index) => {
       const a = xOf(begins[index]!);
       const b = xOf(begins[index]! + block.bars);
-      drawWave(ctx, wave, palette, { x: a + 1, y: body.y + 22, w: b - a - 2, h: body.h - 26 }, barTime(bars, block.start), barTime(bars, block.start + block.bars), true);
+      drawWave(ctx, wave, palette, { x: a + 1, y: waveTop, w: b - a - 2, h: height - waveTop - 4 }, barTime(bars, block.start), barTime(bars, block.start + block.bars), true);
     });
+    drawSectionSpans(ctx, sections, palette, { x: 0, y: body.y + GRIP, w: width, h: BAND }, xOf);
     drawBarLines(ctx, total, palette, { x: 0, y: 0, w: width, h: RULER }, { x: 0, y: 0, w: width, h: RULER }, xOf);
-  }, [blocks, wave, palette, total, bars]);
+  }, [blocks, wave, sections, palette, total, bars]);
 
   const surface = useRef<HTMLDivElement | null>(null);
   const listbox = useRef<HTMLDivElement | null>(null);
@@ -75,11 +83,18 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
   }, surface);
 
   const [drop, setDrop] = useState<{ readonly index: number; readonly to: number } | null>(null);
-  const press = useRef<{ readonly index: number; readonly x: number; dragging: boolean } | null>(null);
+  /** A press on a region: on its grip it moves the region, below it a drag selects whole bars from `anchor`. */
+  const press = useRef<{ readonly mode: "move" | "select"; readonly index: number; readonly x: number; readonly anchor: number; dragging: boolean } | null>(null);
+
+  const barAt = (clientX: number): number => {
+    const box = surface.current!.getBoundingClientRect();
+    return ((clientX - box.left) / Math.max(1, box.width)) * total;
+  };
+  /** The whole bar under the pointer, 0 to total − 1. */
+  const wholeBarAt = (clientX: number): number => Math.max(0, Math.min(total - 1, Math.floor(barAt(clientX))));
 
   const targetAt = (clientX: number): number => {
-    const box = surface.current!.getBoundingClientRect();
-    const bar = ((clientX - box.left) / Math.max(1, box.width)) * total;
+    const bar = barAt(clientX);
     let best = 0;
     blocks.forEach((block, index) => {
       const centre = begins[index]! + block.bars / 2;
@@ -93,14 +108,21 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
     if (event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    press.current = { index, x: event.clientX, dragging: false };
+    const onGrip = (event.target as HTMLElement).closest(".editor-region-grip") !== null;
+    press.current = { mode: onGrip ? "move" : "select", index, x: event.clientX, anchor: wholeBarAt(event.clientX), dragging: false };
   };
   const onBlockMove = (event: PointerEvent<HTMLDivElement>) => {
     const held = press.current;
     if (!held) return;
     if (!held.dragging && Math.abs(event.clientX - held.x) < 5) return;
     held.dragging = true;
-    setDrop({ index: held.index, to: targetAt(event.clientX) });
+    if (held.mode === "move") {
+      setDrop({ index: held.index, to: targetAt(event.clientX) });
+      return;
+    }
+    const bar = wholeBarAt(event.clientX);
+    const span = { from: Math.min(held.anchor, bar), to: Math.max(held.anchor, bar) + 1 };
+    onChange(bar >= held.anchor ? span.to : span.from, span, false);
   };
   const onBlockUp = (event: PointerEvent<HTMLDivElement>, index: number) => {
     const held = press.current;
@@ -109,20 +131,26 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
     listbox.current?.focus();
     if (!held) return;
     if (held.dragging) {
+      if (held.mode === "select") return onChange(cursor, selection, true);
       const to = targetAt(event.clientX);
       if (to !== held.index) onMove(held.index, to);
       return;
     }
     const span = blockSpan(blocks, index);
-    if (event.shiftKey) onChange(span.to, stepSelection(cursor, selection, span.to));
-    else onChange(span.from, span);
+    if (event.shiftKey) onChange(span.to, stepSelection(cursor, selection, span.to), true);
+    else onChange(span.from, span, true);
+  };
+  /** A double-click selects the section under the pointer (whole bars), as the edit plays it. */
+  const onBlockDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const span = sectionAt(sections, wholeBarAt(event.clientX), total);
+    if (span) onChange(span.from, span, true);
   };
   const onRulerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const box = event.currentTarget.getBoundingClientRect();
     const bar = Math.max(0, Math.min(total, Math.round(((event.clientX - box.left) / Math.max(1, box.width)) * total)));
     listbox.current?.focus();
-    onChange(bar, event.shiftKey ? stepSelection(cursor, selection, bar) : null);
+    onChange(bar, event.shiftKey ? stepSelection(cursor, selection, bar) : null, true);
   };
 
   /** Moves the cursor and selection; every other key (the operations) bubbles to the editor. */
@@ -130,7 +158,7 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
     const primary = event.ctrlKey || event.metaKey;
     const go = (next: number) => {
       const clamped = Math.max(0, Math.min(total, next));
-      onChange(clamped, event.shiftKey ? stepSelection(cursor, selection, clamped) : null);
+      onChange(clamped, event.shiftKey ? stepSelection(cursor, selection, clamped) : null, true);
       event.preventDefault();
     };
     if (!event.altKey) {
@@ -142,7 +170,7 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
         case "Escape":
           if (!selection) break;
           event.preventDefault();
-          return onChange(cursor, null);
+          return onChange(cursor, null, true);
         default:
           break;
       }
@@ -172,13 +200,16 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
         onPointerMove={onBlockMove}
         onPointerUp={(event) => onBlockUp(event, index)}
         onPointerCancel={() => { press.current = null; setDrop(null); }}
+        onDoubleClick={onBlockDoubleClick}
       >
-        {px < 34 ? null : (
-          <span className="editor-region-label" aria-hidden="true">
-            <b>{block.bars === 1 || px < 52 ? block.start + 1 : `${block.start + 1}–${block.start + block.bars}`}</b>
-            {px < 96 ? null : <span>{block.bars} {block.bars === 1 ? "bar" : "bars"}</span>}
-          </span>
-        )}
+        <span className="editor-region-grip" aria-hidden="true" title="Drag to move this region">
+          {px < 34 ? null : (
+            <span className="editor-region-label">
+              <b>{block.bars === 1 || px < 52 ? block.start + 1 : `${block.start + 1}–${block.start + block.bars}`}</b>
+              {px < 96 ? null : <span>{block.bars} {block.bars === 1 ? "bar" : "bars"}</span>}
+            </span>
+          )}
+        </span>
       </div>
     );
   });
@@ -194,9 +225,9 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, li
         role="listbox"
         aria-orientation="horizontal"
         aria-multiselectable="true"
-        aria-label={`Edit regions in timeline order, cursor at timeline bar ${Math.min(cursor, total - 1) + 1} of ${total}`}
+        aria-label="Edit regions in timeline order"
         aria-activedescendant={`editor-region-${active}`}
-        aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Alt+ArrowLeft Alt+ArrowRight Control+X Control+D Control+E Delete"
+        aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Alt+ArrowLeft Alt+ArrowRight Control+X Control+K Control+D Control+E Delete"
         tabIndex={0}
         onKeyDown={onKeyDown}
       >

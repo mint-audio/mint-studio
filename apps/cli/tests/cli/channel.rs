@@ -102,6 +102,9 @@ fn relative_path_arguments_reach_the_app_absolute() {
     let (app, _handle) = serve(dir.path(), FakeApp::default());
     let work = dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
+    // The child reports its working folder resolved, which on macOS is not the temporary folder's own spelling.
+    #[cfg(unix)]
+    let work = work.canonicalize().unwrap();
     for args in [vec!["library", "export-rekordbox", "out.xml"], vec!["render", TRACK, "-o", "mix.wav"]] {
         let run = command(dir.path()).current_dir(&work).arg("--json").args(&args).output().unwrap();
         assert!(run.status.success(), "{args:?}: {}", String::from_utf8_lossy(&run.stdout));
@@ -134,4 +137,18 @@ fn headless_beside_an_app_that_refuses_the_hello_keeps_booth_rules() {
     let analysed = mint_json(dir.path(), &["--headless", "analyze", text(&file)]);
     assert_eq!(analysed.json()["error"]["code"], json!("refused_live"), "an app that refused us may be performing: {}", analysed.stdout);
     drop(held);
+}
+
+#[test]
+fn engine_commands_print_no_acknowledgement_and_one_of_errors_name_the_forms() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_app, _handle) = serve(dir.path(), FakeApp::default());
+    let set = mint(dir.path(), &["run", "-c", r#"deck.hotcue.set {"deck":1,"index":1}"#]);
+    assert_eq!((set.code, set.stdout.as_str()), (0, ""), "{}", set.stderr);
+    let json = mint_json(dir.path(), &["run", "-c", r#"deck.hotcue.set {"deck":1,"index":1}"#]);
+    assert_eq!(json.result(), json!({"applied_frame": 512}));
+
+    let wrong = mint(dir.path(), &["run", "-c", r#"deck.hotcue.set {"deck":1,"index":1,"position":10.0}"#]);
+    assert_eq!(wrong.code, 2, "{}", wrong.stderr);
+    assert!(wrong.stderr.contains("/position") && wrong.stderr.contains("{frame: integer}, {beat: number}, {ms: number}"), "{}", wrong.stderr);
 }

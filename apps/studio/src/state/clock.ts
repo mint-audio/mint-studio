@@ -6,7 +6,7 @@ export interface ClockInfo {
   /** Beats since the clock started, fractional. */
   readonly beat: number;
   readonly bar: number;
-  /** 1-based beat within the bar. */
+  /** Beats into the bar, from 0 and below `beatsPerBar` (`bar_beat`). */
   readonly barBeat: number;
   readonly beatsPerBar: number;
   readonly source: "deck" | "internal";

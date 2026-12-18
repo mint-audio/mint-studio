@@ -49,10 +49,21 @@ export interface CommandSpec {
   readonly since: number;
 }
 
+/** A key of a pad grid keyboard map: it runs `clip.launch` on the pad at `row`, `column` (docs/control.md, Pad keys). */
+export interface PadKey {
+  readonly code: string;
+  readonly key: string;
+  readonly mods?: readonly ShortcutMod[];
+  readonly row: number;
+  readonly column: number;
+}
+
 /** `control-registry`. */
 export interface Registry {
   readonly schema_version: 1;
   readonly revision: number;
+  /** The pad grid's keyboard maps. `4x4`: row and column inside the 4 × 4 block that holds the focused pad; `8x8`: the pad itself. */
+  readonly pad_keymaps: { readonly "4x4": readonly PadKey[]; readonly "8x8": readonly PadKey[] };
   readonly commands: readonly CommandSpec[];
 }
 
@@ -92,6 +103,8 @@ export interface RemoteClient {
   readonly name: string;
   readonly allow_write: boolean;
   readonly allow_live: boolean;
+  /** RFC 3339 UTC with milliseconds: when the channel welcomed it. */
+  readonly connected_at: string;
 }
 
 /** Runs a request in the UI: the app-scope commands the executor needs the window for (workspace, panels, browse, live inspect parts). */

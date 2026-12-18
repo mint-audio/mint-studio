@@ -14,9 +14,16 @@ const clockParts = (seconds: number): readonly [string, string] => {
   return [formatTime(tenths / 10), `.${tenths % 10}`];
 };
 
+/** Sets an element's text only when it changed, so a clock that shows the same figure does not touch the DOM every frame. */
+const put = (element: HTMLElement | null, text: string) => {
+  if (element && element.textContent !== text) element.textContent = text;
+};
+
 /**
- * Remaining (large) and elapsed time, written every frame from `Studio.livePosition`, and the end warning: the level goes on the deck's
- * root as `data-end` (30 or 15) so the box, label and overview hatch follow it, and a screen reader hears each threshold once.
+ * One time readout: the remaining time, large, under its "REMAIN" label, and the elapsed time beside it in its own small labelled cell,
+ * both always with tenths. Written from `Studio.livePosition` on the frame loop, but only when a figure changes (an empty or paused deck
+ * costs nothing). The end warning goes on the deck's root as `data-end` (30 or 15) so the box, label and overview hatch follow it, and a
+ * screen reader hears each threshold once.
  */
 function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement | null> }) {
   const { studio } = useServices();
@@ -30,44 +37,48 @@ function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement |
 
   useFrame(() => {
     const slot = studio.state.get().decks[deck];
-    if (!remaining.current || !tenths.current || !elapsed.current || !label.current) return;
     if (slot.stage !== "ready") {
-      remaining.current.textContent = "−0:00";
-      tenths.current.textContent = ".0";
-      elapsed.current.textContent = "0:00.0";
-      label.current.textContent = "";
-      if (root.current) delete root.current.dataset.end;
+      put(remaining.current, "−0:00");
+      put(tenths.current, ".0");
+      put(elapsed.current, "0:00.0");
+      put(label.current, "");
+      if (root.current?.dataset.end !== undefined) delete root.current.dataset.end;
       said.current = 0;
       return;
     }
     const times = deckTimes(slot, studio.livePosition(deck));
     const level = endLevel(slot, times.remaining);
     const [whole, tenth] = clockParts(times.remaining);
-    remaining.current.textContent = `−${whole}`;
-    tenths.current.textContent = tenth;
-    elapsed.current.textContent = clockParts(times.elapsed).join("");
-    label.current.textContent = level ? `END ${level}` : "";
+    put(remaining.current, `−${whole}`);
+    put(tenths.current, tenth);
+    put(elapsed.current, clockParts(times.elapsed).join(""));
+    put(label.current, level ? `END ${level}` : "");
     if (root.current) {
-      if (level) root.current.dataset.end = String(level);
-      else delete root.current.dataset.end;
+      if (level && root.current.dataset.end !== String(level)) root.current.dataset.end = String(level);
+      else if (!level && root.current.dataset.end !== undefined) delete root.current.dataset.end;
     }
     if (level === 0 && times.remaining > 30) said.current = 0;
     if (level !== 0 && level !== said.current && (said.current === 0 || level < said.current)) {
       said.current = level;
-      if (live.current) live.current.textContent = `Deck ${letter}, ${level} seconds left`;
+      put(live.current, `Deck ${letter}, ${level} seconds left`);
     }
   });
 
   return (
     <div className="deck-box deck-time" data-hint={`Remaining and elapsed time, deck ${letter}`}>
-      <span className="deck-box-head">
-        <span className="deck-label deck-remain-label">Remain</span>
-        <span ref={label} className="deck-end-label" />
+      <span className="deck-time-remain">
+        <span className="deck-box-head">
+          <span className="deck-label deck-remain-label">Remain</span>
+          <span ref={label} className="deck-end-label" />
+        </span>
+        <span className="deck-remain-box">
+          <Icon name="warning" size={16} className="deck-end-icon" />
+          <span className="deck-readout deck-remaining"><span ref={remaining}>−0:00</span><span ref={tenths} className="deck-tenths">.0</span></span>
+        </span>
       </span>
-      <span className="deck-sub deck-elapsed-line"><span className="deck-label">Elapsed</span> <span ref={elapsed} className="deck-elapsed">0:00.0</span></span>
-      <span className="deck-remain-box">
-        <Icon name="warning" size={16} className="deck-end-icon" />
-        <span className="deck-readout deck-remaining"><span ref={remaining}>−0:00</span><span ref={tenths} className="deck-tenths">.0</span></span>
+      <span className="deck-time-elapsed">
+        <span className="deck-label">Elapsed</span>
+        <span ref={elapsed} className="deck-elapsed deck-num">0:00.0</span>
       </span>
       <span ref={live} className="visually-hidden" aria-live="assertive" />
     </div>
@@ -156,12 +167,18 @@ export function DeckReadouts({ deck, slot, analysis, root, edited, tempo, percen
           {edited ? <span className="deck-edited" title="This track's grid was edited and saved in the library">edited</span> : null}
           {percentInBox ? <span className="deck-num">{ready ? formatTempo(transport.tempoRatio) : "\u00a0"}</span> : null}
         </span>
-        <span className="deck-readout">{ready && transport.bpm !== null ? transport.bpm.toFixed(1) : "—"}</span>
+        <span className="deck-readout">{ready && transport.bpm !== null ? <BpmFigure bpm={transport.bpm} /> : "—"}</span>
       </div>
       {tempo}
       <DeckClock deck={deck} root={root} />
     </div>
   );
+}
+
+/** The BPM to a tenth, the tenth smaller as on the time readout, so the figure keeps its size in a narrow deck and a wide face. */
+function BpmFigure({ bpm }: { bpm: number }) {
+  const [whole, tenth] = bpm.toFixed(1).split(".");
+  return <>{whole}<span className="deck-tenths">.{tenth}</span></>;
 }
 
 /** The key heard on the deck (after pitch and, without key lock, tempo), and how it sits against the master deck's. */

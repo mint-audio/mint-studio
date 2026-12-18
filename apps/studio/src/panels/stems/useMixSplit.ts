@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeckId } from "../../bridge/engine";
+import type { DeckId, StemCacheRef } from "../../bridge/engine";
 import { DECK_LETTER } from "../../components/format";
 import { useServices, useStudio } from "../../services";
 import { stageLabel, type SplitProgress } from "./rackModel";
@@ -13,7 +13,7 @@ export interface MixSplit {
   /** Why the split failed, naming the component; null otherwise. */
   readonly error: string | null;
   start(): void;
-  /** Loads the deck again from the cached stems. The engine never swaps material under a playing deck, so this is for a paused deck. */
+  /** Loads the deck again from its stems at the same position (`Studio.swapToStems`). The engine never swaps under a playing deck. */
   switchToStems(): void;
 }
 
@@ -24,8 +24,11 @@ export function useMixSplit(deck: DeckId): MixSplit {
   const track = useStudio((state) => state.decks[deck].track);
   const pluginId = useStudio((state) => state.decks[deck].pluginId);
   const epoch = useStudio((state) => state.decks[deck].transport.epoch);
+  // The deck's own load job splits too: its finished stems and its failure count as this rack's.
+  const stemsReady = useStudio((state) => state.decks[deck].stemsReady);
+  const splitFailure = useStudio((state) => state.decks[deck].splitFailure);
   const [progress, setProgress] = useState<SplitProgress | null>(null);
-  const [done, setDone] = useState(false);
+  const [split, setSplit] = useState<StemCacheRef | null>(null);
   const [error, setError] = useState<string | null>(null);
   const job = useRef<string | null>(null);
 
@@ -33,7 +36,7 @@ export function useMixSplit(deck: DeckId): MixSplit {
   useEffect(() => {
     job.current = null;
     setProgress(null);
-    setDone(false);
+    setSplit(null);
     setError(null);
   }, [epoch, track]);
 
@@ -51,7 +54,7 @@ export function useMixSplit(deck: DeckId): MixSplit {
         return;
       case "stems.done":
         setProgress(null);
-        setDone(true);
+        setSplit({ track_hash: event.track_hash, model_id: event.model_id });
         studio.announce(`Deck ${DECK_LETTER[deck]}: stems are ready.`);
         return;
       case "stems.failed":
@@ -71,13 +74,13 @@ export function useMixSplit(deck: DeckId): MixSplit {
     const id = `rack-${deck}-${Date.now().toString(36)}`;
     job.current = id;
     setError(null);
-    setDone(false);
+    setSplit(null);
     setProgress({ stage: stageLabel(null), fraction: 0, etaSeconds: null, run: null });
     host.prepareTrack(pluginId, track, id).then(
-      () => {
+      (prepared) => {
         if (job.current !== id) return;
         setProgress(null);
-        setDone(true);
+        setSplit(prepared.stems);
       },
       (cause: unknown) => {
         if (job.current !== id) return;
@@ -88,9 +91,11 @@ export function useMixSplit(deck: DeckId): MixSplit {
     );
   }, [host, track, pluginId, deck]);
 
+  const ready = split ?? stemsReady;
   const switchToStems = useCallback(() => {
-    if (track && pluginId) void studio.loadTrack(deck, pluginId, track);
-  }, [studio, deck, track, pluginId]);
+    if (ready) void studio.swapToStems(deck, ready);
+  }, [studio, deck, ready]);
 
-  return { progress, done, error, start, switchToStems };
+  const failed = error ?? (splitFailure && !split && !progress ? `${splitFailure.component}: ${splitFailure.message}` : null);
+  return { progress, done: ready !== null, error: failed, start, switchToStems };
 }

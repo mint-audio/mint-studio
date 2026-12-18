@@ -2,7 +2,7 @@ import type { Section, SectionKind } from "../../bridge/analysis";
 import { STEM_NAMES, type StemName } from "../../bridge/engine";
 import { alpha, type Palette } from "../../components/palette";
 import { drawStems } from "../../components/waveDraw";
-import { barTime, type Bars, type Span } from "./model";
+import { barTime, type Bars, type SectionSpan, type Span } from "./model";
 import type { Wave } from "./useEditorData";
 
 const FULL: Readonly<Record<StemName, number>> = Object.fromEntries(STEM_NAMES.map((stem) => [stem, 1])) as Record<StemName, number>;
@@ -76,29 +76,39 @@ export const SECTION_LABEL: Readonly<Record<SectionKind, string>> = {
 
 const fontOf = (ctx: CanvasRenderingContext2D, weight: number, size: number) => `${weight} ${size}px ${getComputedStyle(ctx.canvas).fontFamily || "sans-serif"}`;
 
-/** Section bands with their names: the kind is written, never only coloured. */
+/** One section band from x `a` to `b` with its name: the kind is written, never only coloured. */
+function drawBand(ctx: CanvasRenderingContext2D, kind: SectionKind, a: number, b: number, palette: Palette, box: Box): void {
+  if (b - a < 1) return;
+  const color = sectionColor(palette, kind);
+  ctx.fillStyle = alpha(color, 0.22);
+  ctx.fillRect(a + 0.5, box.y, b - a - 1, box.h);
+  ctx.fillStyle = alpha(color, 0.9);
+  ctx.fillRect(a + 0.5, box.y, 2, box.h);
+  if (b - a > 34) {
+    ctx.fillStyle = palette.text;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(a, box.y, b - a - 2, box.h);
+    ctx.clip();
+    ctx.fillText(SECTION_LABEL[kind], a + 6, box.y + box.h / 2 + 0.5);
+    ctx.restore();
+  }
+}
+
+/** Section bands of the source, placed by the grid's beat times. */
 export function drawSections(ctx: CanvasRenderingContext2D, sections: readonly Section[], bars: Bars, palette: Palette, box: Box, x: (seconds: number) => number): void {
   ctx.font = fontOf(ctx, 600, 10);
   ctx.textBaseline = "middle";
   for (const section of sections) {
-    const a = x(bars.beats[section.start_beat] ?? 0);
-    const b = x(bars.beats[Math.min(bars.beats.length - 1, section.start_beat + section.beats)] ?? 0);
-    if (b - a < 1) continue;
-    const color = sectionColor(palette, section.kind);
-    ctx.fillStyle = alpha(color, 0.22);
-    ctx.fillRect(a + 0.5, box.y, b - a - 1, box.h);
-    ctx.fillStyle = alpha(color, 0.9);
-    ctx.fillRect(a + 0.5, box.y, 2, box.h);
-    if (b - a > 34) {
-      ctx.fillStyle = palette.text;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(a, box.y, b - a - 2, box.h);
-      ctx.clip();
-      ctx.fillText(SECTION_LABEL[section.kind], a + 6, box.y + box.h / 2 + 0.5);
-      ctx.restore();
-    }
+    drawBand(ctx, section.kind, x(bars.beats[section.start_beat] ?? 0), x(bars.beats[Math.min(bars.beats.length - 1, section.start_beat + section.beats)] ?? 0), palette, box);
   }
+}
+
+/** Section bands on the edit lane, in timeline bars (`timelineSections`). */
+export function drawSectionSpans(ctx: CanvasRenderingContext2D, spans: readonly SectionSpan[], palette: Palette, box: Box, xOf: (bar: number) => number): void {
+  ctx.font = fontOf(ctx, 600, 10);
+  ctx.textBaseline = "middle";
+  for (const span of spans) drawBand(ctx, span.kind, xOf(span.from), xOf(span.to), palette, box);
 }
 
 /** Bars a label is written every: the smallest power of two that leaves room for the number. */

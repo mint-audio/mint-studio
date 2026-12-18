@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest";
 import { ServicesProvider } from "../services";
 import type { LibraryEvent } from "../bridge/library";
+import type { DeckError } from "../state/decks";
 import { testServices } from "../testServices";
 import { describeControl, HintBar } from "./HintBar";
 import { HintProvider, ShellHints, useHint } from "./hints";
@@ -64,10 +65,33 @@ describe("HintBar", () => {
     await waitFor(() => expect(screen.queryByText("The library is read-only.")).toBeNull());
   });
 
+  it("announces what the shell says, but not what is under the pointer", () => {
+    mount();
+    const spoken = () => [...document.querySelectorAll(".visually-hidden[aria-live=polite]")].map((region) => region.textContent).join("");
+    fireEvent.pointerOver(screen.getByRole("button", { name: "Play" }));
+    expect(spoken()).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Eject" }));
+    expect(spoken()).toBe("Hold to eject deck A");
+  });
+
+  it("clears an engine refusal from the centre once the deck it named is fine again", async () => {
+    const services = mount();
+    const message = "No track is loaded on this deck.";
+    const deckError = (error: DeckError | null) => services.studio.state.update((state) => ({
+      ...state, notice: error ? { component: "Engine", message } : state.notice,
+      decks: { ...state.decks, 1: { ...state.decks[1], error } },
+    }));
+    act(() => deckError({ code: "deck_empty", message }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    act(() => deckError(null));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    expect(services.studio.state.get().notice).toBeNull();
+  });
+
   it("warns when the window is too small for Booth", () => {
-    Object.assign(window, { innerWidth: 1680, innerHeight: 1050 });
+    Object.assign(window, { innerWidth: 1440, innerHeight: 810 });
     mount("booth", 4);
-    expect(screen.getByText(/Window too small for Booth: 1920×1080 needed/)).toBeInTheDocument();
+    expect(screen.getByText(/Window too small for Booth: 1440×870 needed/)).toBeInTheDocument();
   });
 
   it("does not warn in Studio or when Booth fits", () => {

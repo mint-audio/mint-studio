@@ -1,6 +1,5 @@
 import type { SectionKind } from "./analysis";
 import { STEM_NAMES, type StemName } from "./engine";
-import { encodeWaveform } from "./waveform";
 import { encodeWaveformV2 } from "./waveformV2";
 
 const BINS_PER_SECOND = 100;
@@ -119,20 +118,6 @@ function eachBin(shape: MockTrackShape, visit: (bin: number, beat: number | null
 
 /** A beatless track's slow swell: one pad that breathes over 20 s. */
 const ambient = (bin: number) => 0.3 + 0.18 * Math.sin(bin / 310) + 0.08 * Math.sin(bin / 47);
-
-/**
- * A plausible stem waveform (v1 file) for a fictional track: kicks, snares and hats on the grid, a ducked bass line, vocal phrases and a
- * pad, arranged in 16-bar sections. Generated, never real audio, so the browser build looks like a set without any library.
- */
-export function mockWaveform(hash: string, seconds: number, bpm: number | null, firstBeat: number, sung = true): ArrayBuffer {
-  const bins = Math.max(1, Math.round(seconds * BINS_PER_SECOND));
-  const lanes = Object.fromEntries(STEM_NAMES.map((stem) => [stem, { peak: new Float32Array(bins), rms: new Float32Array(bins) }])) as Record<StemName, { peak: Float32Array; rms: Float32Array }>;
-  fillStems({ hash, seconds, bpm, firstBeat, sung }, (stem, bin, peak, rms) => {
-    lanes[stem].peak[bin] = peak;
-    lanes[stem].rms[bin] = rms;
-  });
-  return encodeWaveform(BINS_PER_SECOND, lanes);
-}
 
 function fillStems(shape: MockTrackShape, write: (stem: StemName, bin: number, peak: number, rms: number) => void): void {
   const totalBeats = shape.bpm === null ? undefined : ((shape.seconds - shape.firstBeat) * shape.bpm) / 60;

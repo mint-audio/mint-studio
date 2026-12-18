@@ -620,6 +620,9 @@ pub struct PlanStep {
     pub license: Option<License>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_code: Option<ProvisionErrorCode>,
+    /// For a `blocked` step: one plain sentence saying what is unavailable and what the user can do instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

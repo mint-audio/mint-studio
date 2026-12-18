@@ -17,7 +17,9 @@ import { browseOnly, fileMissing, loadBlocker, type LibraryActions } from "./use
 
 export type Variant = "studio" | "booth";
 
-export const ROW_HEIGHT: Readonly<Record<Variant, number>> = { studio: 32, booth: 52 };
+export const ROW_HEIGHT: Readonly<Record<Variant, number>> = { studio: 32, booth: 48 };
+/** The header row: as tall as a Studio row; Booth's is shorter than its rows, since sorting there is not a live action. */
+const HEAD_HEIGHT: Readonly<Record<Variant, number>> = { studio: 32, booth: 28 };
 const OVERSCAN = 8;
 /** Rows asked for beyond the last one on screen, so scrolling meets loaded rows. */
 const AHEAD = 120;
@@ -65,6 +67,12 @@ export interface TrackTableProps {
   readonly onMenu: (rows: readonly LibraryTrack[], at: { readonly x: number; readonly y: number }, send: boolean) => void;
 }
 
+/** What a header's tooltip says about how its cells read: italic and green are explained there, not left to colour. */
+const HEADER_HINT: Readonly<Partial<Record<ColumnId, string>>> = {
+  bpm: `Italic: ${TAG_WORDS}. Green with ≈: near the master deck's tempo`,
+  key: `Italic: ${TAG_WORDS}. Green with =, ⇅ or ±: mixes with the master deck's key`,
+};
+
 /** What Booth lets a row edit (DESIGN.md, What each shows: inline rating and colour only). */
 const BOOTH_EDITS: ReadonlySet<ColumnId> = new Set(["rating", "colour"]);
 
@@ -82,12 +90,28 @@ interface RowContext {
   readonly rowId: (index: number) => string;
   readonly pinned: ReadonlyMap<ColumnId, number>;
   readonly renderCell: (track: LibraryTrack, id: ColumnId, editing: boolean, jobs: { readonly analysis: RowJob | undefined; readonly stems: RowJob | undefined }) => ReactNode;
-  readonly loadCell: (track: LibraryTrack) => ReactNode;
+  /** `holding`: the deck a held key is loading the row onto, whose button shows the hold filling. */
+  readonly loadCell: (track: LibraryTrack, holding: DeckId | null) => ReactNode;
   readonly rowName: (track: LibraryTrack) => string;
   readonly onRowClick: (event: MouseEvent, index: number) => void;
   readonly onRowContext: (event: MouseEvent, index: number) => void;
   readonly onDoubleClick: (index: number) => void;
   readonly onDragStart: (event: DragEvent, index: number) => void;
+}
+
+/** What Booth drops first when its panel is too narrow for every column (title at its minimum): time, then rating. */
+const BOOTH_DROPS: readonly ColumnId[] = ["time", "rating"];
+
+/** Booth's columns that fit `room` px (unmeasured, 0: all), so BPM and key never sit under the load buttons. */
+export function fitColumns(columns: readonly ColumnState[], room: number): readonly ColumnState[] {
+  if (room <= 0) return columns;
+  const need = (list: readonly ColumnState[]) => list.reduce((sum, column) => sum + (column.id === "title" ? columnSpec("title").min : column.width), 0);
+  let shown = columns;
+  for (const drop of BOOTH_DROPS) {
+    if (need(shown) <= room) break;
+    shown = shown.filter((column) => column.id !== drop);
+  }
+  return shown;
 }
 
 /** Columns pinned to the left (art and title, when they lead) with their offsets, so the row stays named while the table scrolls sideways. */
@@ -109,10 +133,10 @@ function pinnedColumns(columns: readonly ColumnState[]): ReadonlyMap<ColumnId, n
  * left and the load buttons at the right while the other columns scroll.
  */
 export function TrackTable(props: TrackTableProps) {
-  const { variant, label, paged, columns, sort, onSort, selected, active, onSelect, notation, reference, catalog, plugins, jobs, decks, audible, actions, edits, onMenu } = props;
+  const { variant, label, paged, sort, onSort, selected, active, onSelect, notation, reference, catalog, plugins, jobs, decks, audible, actions, edits, onMenu } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const rowHeight = ROW_HEIGHT[variant];
-  const [view, setView] = useState({ top: props.scrollTop, height: 600 });
+  const [view, setView] = useState({ top: props.scrollTop, height: 600, width: 0 });
   // The saved scroll is applied once, when the table mounts (a workspace switch remounts it).
   const initialTop = useRef(props.scrollTop);
   const [activeColumn, setActiveColumn] = useState(1);
@@ -122,6 +146,8 @@ export function TrackTable(props: TrackTableProps) {
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The row a Shift range starts from, by uid so a reload or re-sort keeps it. */
   const anchor = useRef<Uid | null>(null);
+  /** Ctrl+End past the loaded pages: the row to move to once its page arrives. */
+  const jump = useRef<{ readonly index: number; readonly extend: boolean } | null>(null);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const { rows, total, reach } = paged;
   // What the handlers read at the moment they run, so the shared row context need not change with the selection.
@@ -134,7 +160,10 @@ export function TrackTable(props: TrackTableProps) {
     if (!element) return;
     const top = element.scrollTop;
     const height = element.clientHeight;
-    setView((now) => (Math.floor(now.top / rowHeight) === Math.floor(top / rowHeight) && now.height === height ? now : { top, height }));
+    const width = element.clientWidth;
+    // Columns running on under the pinned load buttons fade there instead of being cut mid-letter.
+    element.toggleAttribute("data-clipped", element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+    setView((now) => (Math.floor(now.top / rowHeight) === Math.floor(top / rowHeight) && now.height === height && now.width === width ? now : { top, height, width }));
   }, [rowHeight]);
 
   // The scroll position is kept in the store for the other workspace once scrolling pauses, so the panel around the table does not
@@ -171,14 +200,15 @@ export function TrackTable(props: TrackTableProps) {
   const cellId = useCallback((index: number, column: number) => `lib-row-${variant}-${index}-c${column}`, [variant]);
   const headId = (column: number) => `lib-head-${variant}-c${column}`;
   const activeTrack = rows[active];
-  const pinned = useMemo(() => pinnedColumns(columns), [columns]);
   const loadWidth = variant === "booth" ? decks.length * 52 + 12 : decks.length * 30 + 12;
+  const columns = useMemo(() => (variant === "booth" ? fitColumns(props.columns, view.width - loadWidth) : props.columns), [loadWidth, props.columns, variant, view.width]);
+  const pinned = useMemo(() => pinnedColumns(columns), [columns]);
 
   /** Scrolls only vertically to the row; the columns stay where they are. */
   const reveal = (index: number) => {
     const element = scroller.current;
     if (!element) return;
-    const header = rowHeight;
+    const header = HEAD_HEIGHT[variant];
     const top = index * rowHeight;
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + rowHeight + header > element.scrollTop + element.clientHeight) element.scrollTop = top + rowHeight + header - element.clientHeight;
@@ -218,6 +248,27 @@ export function TrackTable(props: TrackTableProps) {
     reach(limit + AHEAD);
     reveal(limit);
   };
+
+  /** Moves to a row that may not be loaded yet (Ctrl+End over 2,000 tracks): its pages are walked, then the cursor lands on it. */
+  const jumpTo = (index: number, extend: boolean) => {
+    const target = Math.max(0, Math.min(total - 1, index));
+    if (target < rows.length) {
+      jump.current = null;
+      return moveTo(target, extend);
+    }
+    jump.current = { index: target, extend };
+    reach(target + 1);
+    const element = scroller.current;
+    if (element) element.scrollTop = target * rowHeight;
+  };
+  const moveLive = useRef(moveTo);
+  moveLive.current = moveTo;
+  useEffect(() => {
+    const pending = jump.current;
+    if (!pending || rows.length <= pending.index) return;
+    jump.current = null;
+    moveLive.current(pending.index, pending.extend);
+  }, [rows]);
 
   const selection = (): readonly LibraryTrack[] => {
     const chosen = rows.filter((row) => selectedSet.has(row.uid));
@@ -318,7 +369,7 @@ export function TrackTable(props: TrackTableProps) {
       case "PageDown": handled(); return moveTo(active + page, event.shiftKey);
       case "PageUp": handled(); return moveTo(active - page, event.shiftKey);
       case "Home": handled(); return mod ? moveTo(0, event.shiftKey) : moveColumn(0);
-      case "End": handled(); return mod ? moveTo(rows.length - 1, event.shiftKey) : moveColumn(columnCount - 1);
+      case "End": handled(); return mod ? jumpTo(total - 1, event.shiftKey) : moveColumn(columnCount - 1);
       case "ArrowLeft":
       case "ArrowRight": {
         handled();
@@ -357,7 +408,7 @@ export function TrackTable(props: TrackTableProps) {
         if (column === "comment" && editable("comment")) return setEditing(activeTrack.uid);
         if (column === "tags" && editable("tags")) return edits.openTags(selection(), anchorCell);
         if (column === "colour" && editable("colour")) return edits.openColour(selection(), anchorCell);
-        if (column === "rating" && variant === "booth") return edits.openRating(selection().map((track) => track.uid), anchorCell);
+        if (column === "rating" && editable("rating")) return edits.openRating(selection().map((track) => track.uid), anchorCell);
         return keyLoad(actions.freeDeck(), event.repeat);
       }
       default:
@@ -446,7 +497,7 @@ export function TrackTable(props: TrackTableProps) {
       }
     };
 
-    const loadCell = (track: LibraryTrack): ReactNode => {
+    const loadCell = (track: LibraryTrack, holdingDeck: DeckId | null): ReactNode => {
       // A missing file cannot load: Studio offers what fixes it in the load buttons' place.
       if (fileMissing(track) && variant === "studio") {
         return (
@@ -462,20 +513,22 @@ export function TrackTable(props: TrackTableProps) {
       return (
         <span className="lib-load">
           {decks.map((deck) => (
-            <HoldButton
-              key={deck}
-              required={blocker === null && audible.has(deck)}
-              tabIndex={-1}
-              className="lib-load-button"
-              data-deck={deck}
-              aria-disabled={blocker !== null || undefined}
-              title={blocker ?? (audible.has(deck) ? `Deck ${DECK_LETTER[deck]} is playing: hold to replace` : `Load to deck ${DECK_LETTER[deck]}`)}
-              aria-label={blocker ? `Load ${track.meta.title} to deck ${DECK_LETTER[deck]}: not possible, ${blocker}` : `Load ${track.meta.title} to deck ${DECK_LETTER[deck]}`}
-              onConfirm={() => loadNow(deck, track)}
-              onCancel={() => live.current.actions.say(`Hold to load onto deck ${DECK_LETTER[deck]}`)}
-            >
-              {DECK_LETTER[deck]}
-            </HoldButton>
+            <span key={deck} className="lib-load-slot" data-holding={holdingDeck === deck || undefined}>
+              <HoldButton
+                required={blocker === null && audible.has(deck)}
+                tabIndex={-1}
+                className="lib-load-button"
+                data-deck={deck}
+                aria-disabled={blocker !== null || undefined}
+                title={blocker ?? (audible.has(deck) ? `Deck ${DECK_LETTER[deck]} is playing: hold to replace` : `Load to deck ${DECK_LETTER[deck]}`)}
+                aria-label={blocker ? `Load ${track.meta.title} to deck ${DECK_LETTER[deck]}: not possible, ${blocker}` : `Load ${track.meta.title} to deck ${DECK_LETTER[deck]}`}
+                onConfirm={() => loadNow(deck, track)}
+                onCancel={() => live.current.actions.say(`Hold to load onto deck ${DECK_LETTER[deck]}`)}
+              >
+                {DECK_LETTER[deck]}
+              </HoldButton>
+              {holdingDeck === deck ? <HoldRing /> : null}
+            </span>
           ))}
         </span>
       );
@@ -560,9 +613,12 @@ export function TrackTable(props: TrackTableProps) {
     return { variant, columns, columnCount, cellId, rowId, pinned, renderCell, loadCell, rowName, onRowClick, onRowContext, onDoubleClick, onDragStart };
   }, [audible, catalog, cellId, columnCount, columns, decks, editable, loadNow, notation, pinned, plugins, reference, rowId, variant]);
 
-  const template = [...columns.map((column) => (column.id === "title" ? `minmax(${column.width}px, 1fr)` : `${column.width}px`)), `${loadWidth}px`].join(" ");
-  const width = columns.reduce((sum, column) => sum + column.width, loadWidth);
-  const style = { "--lib-cols": template, "--lib-row": `${rowHeight}px`, "--lib-width": `${width}px` } as CSSProperties;
+  // Booth's title gives way to its narrow panel (down to its minimum, with an ellipsis), so BPM and key never scroll under the load buttons.
+  const titleMin = variant === "booth" ? columnSpec("title").min : null;
+  const template = [...columns.map((column) => (column.id === "title" ? `minmax(${titleMin ?? column.width}px, 1fr)` : `${column.width}px`)), `${loadWidth}px`].join(" ");
+  const width = columns.reduce((sum, column) => sum + (column.id === "title" && titleMin !== null ? titleMin : column.width), loadWidth);
+  useLayoutEffect(measure, [measure, width]);
+  const style = { "--lib-cols": template, "--lib-row": `${rowHeight}px`, "--lib-head": `${HEAD_HEIGHT[variant]}px`, "--lib-width": `${width}px` } as CSSProperties;
   const focusColumn = Math.min(activeColumn, columnCount - 1);
   const activeId = inHeader ? headId(focusColumn) : activeTrack ? cellId(active, focusColumn) : undefined;
 
@@ -603,7 +659,7 @@ export function TrackTable(props: TrackTableProps) {
                   sortable={spec.sort !== null}
                   order={sort.findIndex((key) => key.field === spec.sort)}
                   dir={ariaSort(sort, spec.sort)}
-                  hint={column.id === "bpm" || column.id === "key" ? `Italic values are ${TAG_WORDS}` : null}
+                  hint={HEADER_HINT[column.id] ?? null}
                   onSort={(additive) => { if (spec.sort) onSort(spec.sort, additive); }}
                 />
                 {props.onResize ? <ResizeHandle label={spec.label} width={column.width} min={spec.min} onResize={(next) => props.onResize!(column.id, next)} /> : null}
@@ -637,7 +693,7 @@ export function TrackTable(props: TrackTableProps) {
               selected={selectedSet.has(track.uid)}
               active={isActive}
               focusColumn={isActive && !inHeader ? focusColumn : -1}
-              holding={isActive && holding !== null}
+              holding={isActive ? holding : null}
               editing={editing === track.uid}
               analysisJob={jobs.analysis[track.uid]}
               stemsJob={jobs.stems[track.uid]}
@@ -652,7 +708,9 @@ export function TrackTable(props: TrackTableProps) {
 
 /** One row; memoised, so scrolling and selecting redraw only the rows whose own props changed. */
 const TrackRow = memo(function TrackRow({ track, index, top, selected, active, focusColumn, holding, editing, analysisJob, stemsJob, context }: {
-  track: LibraryTrack; index: number; top: number; selected: boolean; active: boolean; focusColumn: number; holding: boolean; editing: boolean;
+  track: LibraryTrack; index: number; top: number; selected: boolean; active: boolean; focusColumn: number;
+  /** The deck a held key is loading this row onto. */
+  holding: DeckId | null; editing: boolean;
   /** The row's jobs: compared by the memo so a job's progress redraws its own row only. */
   analysisJob: RowJob | undefined; stemsJob: RowJob | undefined; context: RowContext;
 }) {
@@ -667,7 +725,7 @@ const TrackRow = memo(function TrackRow({ track, index, top, selected, active, f
       aria-label={context.rowName(track)}
       data-active={active || undefined}
       data-missing={fileMissing(track) || undefined}
-      data-holding={holding || undefined}
+      data-holding={holding !== null || undefined}
       style={{ top }}
       draggable
       onDragStart={(event) => context.onDragStart(event, index)}
@@ -690,9 +748,9 @@ const TrackRow = memo(function TrackRow({ track, index, top, selected, active, f
         </div>
       ))}
       <div id={cellId(index, columns.length)} role="gridcell" className="lib-td" data-col="load" data-focus={focusColumn === columns.length ? true : undefined} aria-colindex={columnCount}>
-        {context.loadCell(track)}
+        {context.loadCell(track, holding)}
       </div>
-      {holding ? <HoldRing /> : null}
+      {holding !== null ? <HoldRing /> : null}
     </div>
   );
 });

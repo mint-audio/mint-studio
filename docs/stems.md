@@ -135,6 +135,7 @@ First-run setup runs inside the app: the app shell (ui, through Tauri commands) 
 | --- | --- | --- |
 | `Provisioner::new(DataDirs::under(&app_data), Sources::effective(user_file)?)` | provisioner; `DataDirs { models, runtime, cache, consent }` are `<app_data>/models`, `runtime`, `cache` and `consent.json` (`cache` is the `<cache>` of [Cache](#cache), where `plan` reads `bench.json`) | existing |
 | `p.status()` | `stem-provision-status` (models, analysis models, packs of this OS, devices) | existing |
+| `ProvisionStatus::summary()` | the lines a person reads first: whether a stem model and a runtime are installed ("No stem model installed. Decks play the full mix. Run `mint stems setup` to install HT-Demucs (fp16 weights) (166 MB)."), and a GPU found whose pack is not published; CLIs print it above or instead of the JSON | new |
 | `p.plan(&PlanRequest { model_id: Option<&str>, analysis: bool })` | `stem-setup-plan` | existing |
 | `p.install(job_id, &asset, InstallOptions { accept_unverified_license }, &cancel, &mut emit)` | `provision.*` events, one terminal | existing |
 | `p.consent(&asset)` / `p.record_consent(&asset)` | `Vec<LicenseConsent>`: the stored entries matching the asset's current `sha256` (none for a runtime pack), or records them in `consent.json` (`stem-consent`) | existing |
@@ -151,7 +152,7 @@ First-run setup runs inside the app: the app shell (ui, through Tauri commands) 
 
 - Model: `model_id` if given, else `htdemucs` (the default). The recommendation never picks an unverified-licence model silently: it is a `needs_consent` step.
 - `expected`: the first provider of the OS order that the model allows, has a discrete device with `vram_total_mb ≥ min_vram_mb` (CUDA, DirectML) or is CoreML, has a runtime pack that is installed (or unmanaged) or has an effective source (the rule `required` uses), and is not blacklisted in `bench.json` for that device; else CPU. `projected_rtf` from an `ok` result in `bench.json`. `reason` says why in one sentence (e.g. "Radeon 760M is integrated; HT-Demucs runs on the CPU", "No CUDA runtime pack is available; HT-Demucs runs on the CPU").
-- `steps`: `required(model_id)` in order, then `required_analysis()` when `analysis` (assets listed once). Each step is `blocked` with `blocked_code: source_missing` when no effective source exists, `needs_consent` when `license.verified` is false and `consent.json` has no entry for the same `sha256`, else `ready`. `remaining_bytes` is `size_bytes − downloaded_bytes` (packs: 0 until `pack.json` is fetched). `download_bytes` sums non-blocked steps. `benchmark_needed` when `bench.json` has no current result for `expected`.
+- `steps`: `required(model_id)` in order, then `required_analysis()` when `analysis` (assets listed once). Each step is `blocked` with `blocked_code: source_missing` and a plain `blocked_reason` (e.g. "No download is published for the CPU runtime pack (cpu-linux) yet; choose a sources file or a runtime pack folder.") when no effective source exists, `needs_consent` when `license.verified` is false and `consent.json` has no entry for the same `sha256`, else `ready`. `remaining_bytes` is `size_bytes − downloaded_bytes` (packs: 0 until `pack.json` is fetched). `download_bytes` sums non-blocked steps. `benchmark_needed` when `bench.json` has no current result for `expected`.
 
 **Consent**: `install` succeeds for an unverified licence when `accept_unverified_license` is true **or** `consent.json` holds that asset with the same `sha256` (stem models: the weights' `sha256`; pipelines record each stage). A changed `sha256` asks again. Consent is never inferred from a plugin or a sources file. Writing `consent.json` is atomic (temp file, rename).
 
@@ -191,7 +192,7 @@ audio::decode_track(path) -> Result<Arc<DecodedTrack>, SplitError>; // DecodedTr
 
 ## Errors
 
-`stem-error-code`: `provider_load_failed`, `provider_timeout`, `provider_crashed`, `out_of_memory`, `model_missing`, `model_verification_failed`, `model_incompatible`, `decode_failed`, `gpu_busy`, `cache_io_failed`, `cancelled`. `cancelled` only appears as `SplitError`, never in `stems.failed`. A provider error on a GPU triggers the fallback described above before the job fails; `stems.failed` means no provider worked, including CPU.
+`stem-error-code`: `provider_load_failed`, `provider_timeout`, `provider_crashed`, `out_of_memory`, `model_missing`, `model_verification_failed`, `model_incompatible`, `decode_failed`, `gpu_busy`, `cache_io_failed`, `cancelled`. `cancelled` only appears as `SplitError`, never in `stems.failed`. A `model_missing` for weights that are not in place reads "<model name> is not installed; run `mint stems setup` to install it", never a file path. A provider error on a GPU triggers the fallback described above before the job fails; `stems.failed` means no provider worked, including CPU.
 
 ## Consumers
 

@@ -27,7 +27,7 @@ import { RuleEditor, RuleSummary } from "./RuleEditor";
 import { SEARCH_PREFIXES } from "./search";
 import { SourceTree, type TreeEdits } from "./SourceTree";
 import { SuggestionsRail, type Outgoing } from "./SuggestionsRail";
-import { TagBar } from "./TagBar";
+import { facetFilterCount, FitChips, TagBar } from "./TagBar";
 import { TagPicker } from "./TagPicker";
 import { ROW_HEIGHT, TrackTable, type TableEdits, type TableReference } from "./TrackTable";
 import { fileMissing, loadBlocker, useLibraryActions } from "./useLibraryActions";
@@ -80,7 +80,7 @@ export function LibraryPanel() {
   const [search, setSearch] = useState(ui.search);
   const searchInput = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ label: string; items: readonly MenuItem[]; at: { x: number; y: number } } | null>(null);
-  const [popover, setPopover] = useState<{ kind: "colour" | "tags" | "columns" | "picker"; anchor: HTMLElement; tracks: readonly LibraryTrack[] } | null>(null);
+  const [popover, setPopover] = useState<{ kind: "colour" | "tags" | "columns" | "picker" | "filters"; anchor: HTMLElement; tracks: readonly LibraryTrack[] } | null>(null);
   const [renaming, setRenaming] = useState<Uid | null>(null);
   const [readOnly, setReadOnly] = useState(false);
   const [recovered, setRecovered] = useState<string | null>(null);
@@ -490,6 +490,28 @@ export function LibraryPanel() {
     />
   );
 
+  const fitProps = {
+    against: master ? `deck ${DECK_LETTER[master.deck]}` : null,
+    keyKnown: reference.key !== null,
+    bpmKnown: reference.bpm !== null,
+    keyFits: ui.keyFits,
+    bpmNear: ui.bpmNear,
+    onKeyFits: (keyFits: boolean) => update({ keyFits, active: 0, scrollTop: 0 }),
+    onBpmNear: (bpmNear: boolean) => update({ bpmNear, active: 0, scrollTop: 0 }),
+  };
+  const chosen = { bpms: ui.bpms, keys: ui.keys, colours: ui.colours };
+  const filterProps = {
+    catalog,
+    tags: ui.tags,
+    onTags: (next: LibraryUi["tags"]) => update({ tags: next, active: 0, scrollTop: 0 }),
+    facets: paged.facets,
+    chosen,
+    onChosen: (next: typeof chosen) => update({ ...next, active: 0, scrollTop: 0 }),
+    notation: ui.keyNotation,
+    large: variant === "booth",
+  };
+  const facetFilters = facetFilterCount(ui.tags, chosen);
+
   const masterLine = master ? `${DECK_LETTER[master.deck]} · ${masterKey ? `${keyText(masterKey.key, ui.keyNotation)}${masterKey.source === "tags" ? " (tag)" : ""}` : "no key yet"} · ${master.bpm ? master.bpm.toFixed(1) : "—"} BPM` : null;
 
   return (
@@ -536,7 +558,7 @@ export function LibraryPanel() {
                 className="search-input"
                 type="search"
                 value={search}
-                placeholder={node.kind === "clips" ? "Search clips" : "Search · bpm:124 key:8A~ tag:"}
+                placeholder={node.kind === "clips" ? "Search clips" : variant === "booth" ? "Search" : "Search · bpm:124 key:8A~ tag:"}
                 aria-describedby="lib-search-help"
                 onChange={(event) => setSearch(event.target.value)}
                 onKeyDown={(event) => {
@@ -557,6 +579,17 @@ export function LibraryPanel() {
                 ? clips.kind === "ready" ? `${clips.value.length.toLocaleString()} ${clips.value.length === 1 ? "clip" : "clips"}` : ""
                 : paged.status.kind === "ready" && listing ? `${paged.total.toLocaleString()} ${paged.total === 1 ? "track" : "tracks"}` : ""}
             </span>
+            {variant === "booth" && node.kind !== "clips" ? (
+              // Booth folds the filter line into its toolbar: the fit toggles stay one press away, the rest wait behind Filters.
+              <>
+                <FitChips {...fitProps} short />
+                <button type="button" className="studio-button lib-filters-button" aria-haspopup="true" aria-expanded={popover?.kind === "filters"} data-chosen={facetFilters > 0 || undefined}
+                  aria-label={facetFilters > 0 ? `Filters, ${facetFilters} on` : "Filters"} onClick={(event) => setPopover(popover?.kind === "filters" ? null : { kind: "filters", anchor: event.currentTarget, tracks: [] })}>
+                  Filters{facetFilters > 0 ? <span className="lib-filters-count" aria-hidden="true">{facetFilters}</span> : null}
+                  <span className="lib-chip-caret" aria-hidden="true">▾</span>
+                </button>
+              </>
+            ) : null}
             {variant === "studio" ? (
               <>
                 <button type="button" className="studio-button studio-button-ghost" aria-label="Columns" title="Columns and key notation" aria-haspopup="true" aria-expanded={popover?.kind === "columns"} onClick={(event) => setPopover({ kind: "columns", anchor: event.currentTarget, tracks: [] })}>
@@ -571,27 +604,7 @@ export function LibraryPanel() {
             ) : null}
           </div>
           <p className="lib-problems" role="status">{[...built.search.problems, ...unmet].join(" · ")}</p>
-          {node.kind !== "clips" ? (
-            <div className="lib-filterline">
-              <TagBar
-                catalog={catalog}
-                tags={ui.tags}
-                onTags={(next) => update({ tags: next, active: 0, scrollTop: 0 })}
-                against={master ? `deck ${DECK_LETTER[master.deck]}` : null}
-                keyKnown={reference.key !== null}
-                bpmKnown={reference.bpm !== null}
-                keyFits={ui.keyFits}
-                bpmNear={ui.bpmNear}
-                onKeyFits={(keyFits) => update({ keyFits, active: 0, scrollTop: 0 })}
-                onBpmNear={(bpmNear) => update({ bpmNear, active: 0, scrollTop: 0 })}
-                facets={paged.facets}
-                chosen={{ bpms: ui.bpms, keys: ui.keys, colours: ui.colours }}
-                onChosen={(chosen) => update({ ...chosen, active: 0, scrollTop: 0 })}
-                notation={ui.keyNotation}
-                large={variant === "booth"}
-              />
-            </div>
-          ) : null}
+          {node.kind !== "clips" && variant === "studio" ? <div className="lib-filterline"><TagBar {...fitProps} {...filterProps} /></div> : null}
           {crateNode?.kind === "smart" && !(variant === "studio" && ui.editing === crateNode.uid) ? (
             <RuleSummary crate={crateNode} total={paged.status.kind === "ready" && listing ? paged.total : null} context={{ tags: catalog, sources: sources ?? [], crates }}
               onEdit={variant === "studio" ? () => update({ editing: crateNode.uid }) : null} />
@@ -684,6 +697,11 @@ export function LibraryPanel() {
       {popover?.kind === "columns" ? (
         <Popover anchor={popover.anchor} label="Columns" onClose={() => setPopover(null)} className="lib-columns-popover">
           <ColumnChooser columns={ui.columns} notation={ui.keyNotation} onColumns={(next) => update({ columns: next })} onNotation={(keyNotation) => update({ keyNotation })} />
+        </Popover>
+      ) : null}
+      {popover?.kind === "filters" ? (
+        <Popover anchor={popover.anchor} label="Filters" onClose={() => setPopover(null)} className="lib-filters-popover">
+          <TagBar {...fitProps} {...filterProps} fits={false} wrap />
         </Popover>
       ) : null}
       {popover?.kind === "picker" ? (

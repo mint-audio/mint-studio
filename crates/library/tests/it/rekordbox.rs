@@ -470,3 +470,34 @@ fn conflicts_follow_on_conflict_and_offsets_shift_everything() {
     let kept_loop = &c[3];
     assert_eq!((kept_loop.kind, kept_loop.loop_.map(|l| (l.length_ms.round() as i64, l.length_beats))), (CueKind::Memory, Some((7869, None))));
 }
+
+#[test]
+fn a_source_track_without_a_path_exports_through_its_file_location() {
+    // Local files listed the track without a path; the same audio added as a plain file merged
+    // into it, so the primary location has no path and the file location holds it.
+    let t = open();
+    let music = t.dir.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let path = music.join("kick120_Amin.wav");
+    std::fs::write(&path, audio_bytes(7, 2048)).unwrap();
+    let listed = t.lib.tracks_ensure(&EnsureTrack { plugin_id: LOCAL.into(), track: source("1889b21721/kick120_Amin.wav", "Kick 120", "Example Artist"), file: None }).unwrap();
+    let file = FileFacts { path: path.to_string_lossy().into_owned(), size_bytes: 2048 };
+    let added = t.lib.tracks_ensure(&EnsureTrack { plugin_id: FILE_PLUGIN.into(), track: source(&file.path, "Kick 120", "Example Artist"), file: Some(file) }).unwrap();
+    t.lib.tracks_set_content_hash(&SetContentHash { uid: listed.uid.clone(), content_hash: hash(7) }).unwrap();
+    let survivor = t.lib.tracks_set_content_hash(&SetContentHash { uid: added.uid.clone(), content_hash: hash(7) }).unwrap().uid;
+    let track = t.lib.tracks_get(&Uids { uids: vec![survivor.clone()] }).unwrap().tracks.remove(0);
+    let primary = track.locations.iter().find(|l| l.primary).unwrap();
+    assert_eq!((primary.plugin_id.as_str(), primary.file.is_none()), (LOCAL, true), "{track:?}");
+    assert!(track.locations.iter().any(|l| l.plugin_id == FILE_PLUGIN && !l.primary));
+
+    let friday = t.lib.crates_create(&CrateCreate { parent: None, kind: NodeKind::Crate, name: "Friday".into(), position: None, smart: None }).unwrap();
+    t.lib.crates_add(&CratesAdd { crate_: friday.uid, tracks: vec![survivor], position: None }).unwrap();
+    let out = t.dir.path().join("out.xml");
+    let report = export(&t, &out, ExportScope::All);
+    assert_eq!((report.counts.tracks, report.counts.tracks_file_missing, report.counts.playlist_entries), (1, 0, 1));
+    assert!(!report.lost.iter().any(|l| l.what == LostWhat::RemoteTracks), "{:?}", report.lost);
+    let xml = std::fs::read_to_string(&out).unwrap();
+    assert!(xml.contains("<COLLECTION Entries=\"1\">"), "{xml}");
+    assert!(xml.contains("kick120_Amin.wav"), "{xml}");
+    assert!(xml.contains("Name=\"Friday\" Type=\"1\" KeyType=\"0\" Entries=\"1\""), "{xml}");
+}

@@ -22,23 +22,21 @@ function PageMenu({ page, onPage, large }: { page: MixerPage; onPage: (page: Mix
 }
 
 /**
- * The bus meters. As a full-height column at the desk's right edge: the master (both channels, with its clip lamp) and the pad
- * grid's rows (the loudest row), each named along its bars. As a row (in the bottom row, for a desk too narrow for the column):
- * the master alone, named above its bars with the clip lamp at their end; each pad row's meter is on the Pads page.
+ * The bus meters at the end of the bottom row, each named in words beside its bars: the master (both channels, with its clip lamp)
+ * and the pad grid's rows (the loudest row; each row's own meter is on the Pads page).
  */
-function BusMeters({ layout }: { layout: "column" | "row" }) {
+function BusMeters() {
   const hasPads = useStudio((state) => state.features.includes("pad_grid"));
-  const orientation = layout === "column" ? "vertical" : "horizontal";
   return (
-    <div className="mx-bus" data-layout={layout} role="group" aria-label="Bus meters">
+    <div className="mx-bus" role="group" aria-label="Bus meters">
       <span className="mx-bus-meter" title="Master level, with the clip lamp">
-        <MixerMeter pick={(frame) => frame?.master} orientation={orientation} className="mx-meter-master" />
         <span className="mx-bus-label">Master</span>
+        <MixerMeter pick={(frame) => frame?.master} orientation="horizontal" className="mx-meter-master" />
       </span>
-      {hasPads && layout === "column" ? (
+      {hasPads ? (
         <span className="mx-bus-meter" title="Pad grid rows (the loudest row)">
-          <MixerMeter pick={padsPeak} channels={1} className="mx-meter-pads" />
           <span className="mx-bus-label">Pads</span>
+          <MixerMeter pick={padsPeak} channels={1} orientation="horizontal" className="mx-meter-pads" />
         </span>
       ) : null}
     </div>
@@ -74,15 +72,29 @@ function Desk({ decks, page }: { decks: readonly DeckId[]; page: MixerPage }) {
   return (
     <div className="mx-desk" data-strips={decks.length}>
       {decks.map((deck) => <Strip key={deck} deck={deck} page={page} />)}
-      <BusMeters layout="column" />
     </div>
   );
 }
 
 /**
- * The mixer: one strip per visible deck in deck order with the bus meters at the right, and below them the page switch (what the
- * strips show beside their faders, or the pad rows or the master section in their place) and the crossfader. The engine owns every value shown; a control
- * sends a command and shows what the engine answers.
+ * Without an output device nothing is heard, but every level still goes to the engine, so the mixer stays usable under this notice
+ * and its button opens the audio settings.
+ */
+function NoOutputNotice() {
+  const { commands } = useServices();
+  return (
+    <div className="mx-notice" role="status">
+      <Icon name="warning" size={14} />
+      <span className="mx-notice-text" title="No output device. Nothing is heard; the mixer still sets every level."><strong>No output device.</strong> Nothing is heard; the mixer still sets every level.</span>
+      <button type="button" className="studio-button mx-notice-button" onClick={() => void commands.run("view.settings", {})}>Open audio settings</button>
+    </div>
+  );
+}
+
+/**
+ * The mixer: one strip per visible deck in deck order, and below them the page switch (what the strips show beside their faders,
+ * or the pad rows or the master section in their place), the crossfader and the bus meters. The engine owns every value shown; a
+ * control sends a command and shows what the engine answers.
  */
 export function MixerPanel() {
   const { engine } = useServices();
@@ -103,23 +115,22 @@ export function MixerPanel() {
         <button type="button" className="studio-button" onClick={() => engine.reconnect()}>Retry</button>
       </StateBlock>
     );
-  } else if (!outputAvailable) {
-    body = <StateBlock kind="unavailable" title="No output device" detail="The engine runs without a device, so nothing is heard. Choose an output in Setup." />;
   } else {
     body = (
       <>
+        {outputAvailable ? null : <NoOutputNotice />}
         <Desk decks={decks} page={page} />
         <div className="mx-bottom">
           <PageMenu page={page} onPage={setPage} large={workspace === "booth"} />
           <Crossfader />
-          <BusMeters layout="row" />
+          <BusMeters />
         </div>
       </>
     );
   }
   return (
     <PanelBody label="Mixer" className="mixer">
-      <div className="mx" data-workspace={workspace} data-decks={decks.length} data-state={connection === "connected" && outputAvailable ? "ready" : connection}>
+      <div className="mx" data-workspace={workspace} data-decks={decks.length} data-state={connection === "connected" ? "ready" : connection} data-output={outputAvailable ? undefined : "none"}>
         {body}
       </div>
     </PanelBody>

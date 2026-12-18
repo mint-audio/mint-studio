@@ -61,6 +61,15 @@ export function editorStore(owner: object): Store<EditorState> {
   return store;
 }
 
+/**
+ * Points the editor at a track (`view.editor`): the deck that holds it, else the library track, and the version to open once its versions
+ * are known. The store outlives the panel, so the panel shows it when it opens.
+ */
+export function openTrack(store: Store<EditorState>, decks: Readonly<Record<DeckId, { readonly trackUid: Uid | null }>>, track: Uid, edit?: Uid | null): void {
+  const deck = ([1, 2, 3, 4] as const).find((one) => decks[one].trackUid === track);
+  store.update((state) => ({ ...state, target: deck ? { kind: "deck", deck } : { kind: "track", track }, opening: edit ? { track, edit } : null }));
+}
+
 export const freshDraft = (track: Uid): Draft => ({
   track, version: null, regions: null, saved: null, past: [], future: [], cursor: 0, selection: null, source: 0, sourceSelection: null, pendingApply: false,
 });
