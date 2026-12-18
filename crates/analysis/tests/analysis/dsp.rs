@@ -250,8 +250,10 @@ fn a_clipped_track_keeps_its_grid_and_is_turned_down_not_up() {
 }
 
 /// The child process of `a_twenty_minute_file_is_analysed_within_its_memory_bound` analyses the file this names.
+#[cfg(target_os = "linux")]
 const MEMORY_CHILD: &str = "MINT_ANALYSIS_MEMORY_CHILD";
 /// The bound on that peak, in multiples of the decoded PCM.
+#[cfg(target_os = "linux")]
 const PEAK_PER_PCM: u64 = 3;
 
 /// Peak resident memory of a whole analysis of a 20-minute 16-bit stereo 44.1 kHz file, measured in a process of its

@@ -368,9 +368,10 @@ impl ControlService {
             }
         }
         if let Some(library) = self.backend.library.handle() {
-            let executor = self.executor.clone();
+            // Weak: the executor's last owner must not be this listener, which the library drops under its listener lock.
+            let executor = Arc::downgrade(&self.executor);
             let subscription = library.subscribe(move |event| {
-                if matches!(event, LibraryEvent::Changed { .. }) {
+                if let (LibraryEvent::Changed { .. }, Some(executor)) = (event, executor.upgrade()) {
                     if let Ok(payload) = serde_json::to_value(event) {
                         executor.publish(ChannelEvent::new("library.changed", payload));
                     }

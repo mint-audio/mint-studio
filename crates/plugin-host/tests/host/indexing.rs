@@ -311,12 +311,12 @@ async fn locate_finds_files_in_granted_roots_and_the_host_refuses_paths_outside_
     }
     assert_eq!(ask(&registry, ID, "calls:track.locate").await.unwrap(), "3");
 
-    let mut outside = vec![elsewhere.join("Pulse.wav"), music.join("../elsewhere/Pulse.wav"), music.join("House/Gone/../../../elsewhere/Pulse.wav"), "relative/Pulse.wav".into()];
+    let outside = vec![elsewhere.join("Pulse.wav"), music.join("../elsewhere/Pulse.wav"), music.join("House/Gone/../../../elsewhere/Pulse.wav"), "relative/Pulse.wav".into()];
     #[cfg(unix)]
-    {
+    let outside = {
         std::os::unix::fs::symlink(&elsewhere, music.join("link")).unwrap();
-        outside.push(music.join("link/Pulse.wav"));
-    }
+        [outside, vec![music.join("link/Pulse.wav")]].concat()
+    };
     for path in &outside {
         let error = registry.locate(ID, path).await.unwrap_err();
         assert_eq!(code(&error), Some(ErrorCode::PermissionDenied), "{}: {error}", path.display());

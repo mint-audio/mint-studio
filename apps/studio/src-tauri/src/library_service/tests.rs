@@ -101,6 +101,7 @@ async fn a_scan_pages_the_source_into_the_library_and_a_rescan_changes_nothing()
         sine(&fixture.root.join("music").join(format!("{name}.wav")), 1);
     }
     let (service, events) = fixture.library("library");
+    assert!(service.index_sources().contains(&FAKE.to_owned()), "a running source with index is scanned when library.scan names none");
 
     let job = service.scan_start(FAKE, false).await.unwrap().job;
     let (state, _, counts) = finished(&events, &job);
@@ -127,6 +128,8 @@ async fn a_scan_pages_the_source_into_the_library_and_a_rescan_changes_nothing()
 
     let refused = service.scan_start("no.such.plugin", false).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::NotFound);
+    fixture.plugins.set_enabled(FAKE, false).await.unwrap();
+    assert!(!service.index_sources().contains(&FAKE.to_owned()), "a source that is not running is left out");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

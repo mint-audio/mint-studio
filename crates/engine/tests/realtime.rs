@@ -244,7 +244,9 @@ fn callback_cost_with_four_decks_eight_rows_and_four_effects() {
         rig.engine.handle_text(&command(10 + row, &format!(r#""cmd":"clip.load","row":{row},"column":1,"clip":{{"path":{:?},"bpm":120,"beats":4}}"#, dir.join("a.wav").to_str().unwrap())));
     }
     rig.until(|e| matches!(e, EventBody::ClipState { seq: Some(18), state: PadState::Loaded, .. }));
-    rig.until(|e| matches!(e, EventBody::DeckReady { deck, .. } if deck.get() == 4));
+    for ready in 1..=4 {
+        rig.until(|e| matches!(e, EventBody::DeckReady { deck, .. } if deck.get() == ready));
+    }
     let setup = (1..=4)
         .flat_map(|deck| {
             let unit = ["echo", "reverb", "phaser", "filter-sweep"][deck - 1];

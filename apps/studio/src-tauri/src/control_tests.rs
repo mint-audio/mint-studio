@@ -214,7 +214,10 @@ fn an_attached_cli_finds_and_adds_files_and_is_listed_while_connected() {
     let uid = track["uid"].clone();
     assert_eq!(send("track.add", &one).result.unwrap()["uid"], uid, "adding a known file answers its track");
     assert_eq!(send("track.lookup", &one).result.unwrap()["uid"], uid, "found by its location");
-    assert_eq!(send("track.lookup", &copy).result.unwrap()["uid"], uid, "found by its content hash");
+    assert_eq!(send("track.lookup", &copy).error.and_then(|e| e.domain_code).as_deref(), Some("not_found"), "not hashed yet");
+    let hash = mint_studio_stems::audio::decode_track(&one).unwrap().track_hash.clone();
+    f.library.tracks_set_content_hash(&mint_studio_library::SetContentHash { uid: uid.as_str().unwrap().to_owned(), content_hash: hash }).unwrap();
+    assert_eq!(send("track.lookup", &copy).result.unwrap()["uid"], uid, "found by its content hash once hashed");
     assert_eq!(f.library.tracks_query(&mint_studio_library::Query::new(10)).unwrap().total, 1);
 
     drop(attached);
@@ -278,3 +281,4 @@ fn a_preview_outside_one_to_sixteen_bars_is_refused() {
         assert_eq!((refused["error"]["domain"].clone(), refused["error"]["domain_code"].clone()), (json!("automix"), json!("request")), "{refused}");
     }
 }
+
