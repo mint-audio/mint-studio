@@ -49,7 +49,7 @@ fn dry_run_checks_and_lists_calls_without_running() {
     let (fake, exec) = attached(Fake::new());
     let r = exec.run(Request { dry_run: true, ..Request::new("track.rate", json!({"uids": [T1], "rating": 4})) }, &Client::ui());
     assert_contract(&r);
-    assert_eq!(r.result.unwrap(), json!({"dry_run": true, "calls": [{"call": "library:tracks_update", "params": {"uids": [T1], "rating": 4}}]}));
+    assert_eq!(r.result.unwrap(), json!({"dry_run": true, "calls": ["library:tracks_update"], "params": {"uids": [T1], "rating": 4}}));
     assert_eq!(fake.rating(T1), 0);
     let read_only = Client { allow_write: false, ..Client::cli(false) };
     let r = exec.run(Request { dry_run: true, ..Request::new("track.rate", json!({"uids": [T1], "rating": 4})) }, &read_only);
@@ -381,4 +381,113 @@ fn registry_commands_answer_from_the_executor() {
     assert_eq!(version["channel"], json!({"major": 1, "minor": 0}));
     assert_eq!(version["app"], json!("0.1.0-test"));
     assert_eq!(Client::ui().kind, ClientKind::Ui);
+}
+
+#[test]
+fn a_script_dry_run_runs_the_script_checks_and_lists_each_line() {
+    let (fake, exec) = headless(Fake::new(), Refusal::NotHeadless);
+    let dry = |lines: Value| exec.run(Request { dry_run: true, ..Request::new("app.script", script(lines)) }, &Client::cli(false));
+    let refused = dry(json!([
+        {"command": "track.rate", "params": {"uids": [T1], "rating": 5}},
+        {"command": "track.remove", "params": {"uids": [T2]}}
+    ]));
+    assert_contract(&refused);
+    let error = refused.error.unwrap();
+    assert_eq!((error.code, error.line), (ErrorCode::ScriptInvalid, Some(2)), "{}", error.message);
+    let planned = dry(json!([{"command": "track.rate", "params": {"uids": [T1], "rating": 5}}, {"command": "track.show", "params": {"uids": [T1]}}]));
+    assert_contract(&planned);
+    let lines = &planned.result.unwrap()["lines"];
+    assert_eq!(lines[0], json!({"command": "track.rate", "calls": ["library:tracks_update"], "params": {"uids": [T1], "rating": 5}}));
+    assert_eq!(lines[1]["command"], json!("track.show"));
+    assert_eq!((fake.rating(T1), fake.state.lock().unwrap().transactions), (0, 0), "a dry run runs nothing");
+}
+
+#[test]
+fn script_errors_name_the_line_once_and_unknown_commands_are_script_invalid() {
+    let (fake, exec) = attached(Fake::new());
+    fake.fail_on("crate.rename");
+    let failed = run(&exec, &Client::ui(), "app.script", script(json!([{"command": "app.version"}, {"command": "crate.rename", "params": {"uid": T3, "name": "x"}}])));
+    let error = failed.error.unwrap();
+    assert_eq!((error.code, error.line), (ErrorCode::ScriptRolledBack, Some(2)));
+    assert!(!error.message.contains("Line") && !error.message.contains('2'), "the message repeats a line number: {}", error.message);
+    // An id the command pattern refuses is as unknown as one it allows.
+    for command in ["nope.x", "deck.zzz"] {
+        let r = run(&exec, &Client::ui(), "app.script", script(json!([{"command": "app.version"}, {"command": command}])));
+        let error = r.error.unwrap();
+        assert_eq!((error.code, error.line, error.param), (ErrorCode::ScriptInvalid, Some(2), None), "{command}: {}", error.message);
+    }
+    let extra = run(&exec, &Client::ui(), "app.script", script(json!([{"command": "app.version", "colour": 1}])));
+    assert_eq!(extra.error.map(|e| (e.code, e.line)), Some((ErrorCode::ScriptInvalid, Some(1))));
+}
+
+#[test]
+fn in_booth_a_script_is_judged_by_its_lines_and_jobs_can_be_cancelled() {
+    let (fake, exec) = attached(Fake::new().with_workspace(Workspace::Booth));
+    let remote = remote_cli(false);
+    let light = run(&exec, &remote, "app.script", script(json!([{"command": "track.rate", "params": {"uids": [T1], "rating": 4}}])));
+    assert!(light.ok, "{light:?}");
+    assert_eq!(fake.rating(T1), 4);
+    let live = run(&exec, &remote, "app.script", script(json!([{"command": "deck.hotcue.set", "params": {"deck": 1, "index": 1, "position": {"ms": 1.0}}}])));
+    let error = live.error.unwrap();
+    assert_eq!((error.code, error.line), (ErrorCode::ScriptInvalid, Some(1)));
+    assert!(error.message.contains("Booth"), "{}", error.message);
+    assert_eq!(fake.hotcue(1, 1), None);
+    let cancel = run(&exec, &remote, "app.job.cancel", json!({"job": "analysis-01HZX3K9Q2V7M4T8B6N5C1D0E1"}));
+    assert_eq!(cancel.code(), Some(ErrorCode::UnknownJob), "cancel reaches the jobs, not the Booth rules");
+}
+
+#[test]
+fn mcp_cannot_accept_a_model_licence() {
+    let (_, exec) = headless(Fake::new(), Refusal::NoApp);
+    let consent = json!({"asset": {"kind": "model", "id": "htdemucs"}, "spdx": "MIT"});
+    let mcp = Client::mcp(true, true, vec![], vec![]);
+    let refused = exec.run(Request { dry_run: true, ..Request::new("stems.setup.consent", consent.clone()) }, &mcp);
+    assert_contract(&refused);
+    assert_eq!(refused.code(), Some(ErrorCode::RefusedReadOnly));
+    assert!(exec.run(Request { dry_run: true, ..Request::new("stems.setup.consent", consent) }, &Client::cli(false)).ok);
+}
+
+#[test]
+fn suggesting_from_the_master_deck_needs_the_app() {
+    for (refusal, code) in [(Refusal::NoApp, ErrorCode::NoApp), (Refusal::NotHeadless, ErrorCode::NotHeadless)] {
+        let (_, exec) = headless(Fake::new(), refusal);
+        assert_eq!(run(&exec, &Client::cli(false), "library.suggest", json!({"deck": 1})).code(), Some(code));
+        assert!(run(&exec, &Client::cli(false), "library.suggest", json!({"track": T1})).ok);
+    }
+    let (_, exec) = attached(Fake::new());
+    assert!(run(&exec, &Client::ui(), "library.suggest", json!({})).ok);
+}
+
+#[test]
+fn nested_path_params_are_checked_too() {
+    let root = tempfile::tempdir().unwrap();
+    let granted = root.path().join("grant");
+    std::fs::create_dir_all(&granted).unwrap();
+    let (_, exec) = attached(Fake::new());
+    let mcp = Client::mcp(true, false, vec![], vec![granted.clone()]);
+    let xml = granted.join("in.xml");
+    let import = |to: &str| json!({"path": xml.to_str().unwrap(), "path_map": [{"from": "/Volumes/Old", "to": granted.to_str().unwrap()}, {"from": "C:\\Music", "to": to}]});
+    for to in ["relative/music", "/etc"] {
+        let error = exec.run(Request { dry_run: true, ..Request::new("library.import_rekordbox", import(to)) }, &mcp).error.unwrap();
+        assert_eq!((error.code, error.param.as_deref()), (ErrorCode::RefusedPath, Some("/path_map/1/to")), "{to}");
+    }
+    let inside = granted.join("music");
+    assert!(exec.run(Request { dry_run: true, ..Request::new("library.import_rekordbox", import(inside.to_str().unwrap())) }, &mcp).ok);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_inside_a_grant_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let granted = root.path().join("grant");
+    std::fs::create_dir_all(&granted).unwrap();
+    std::os::unix::fs::symlink(root.path().join("outside").join("escaped.wav"), granted.join("mix.wav")).unwrap();
+    std::os::unix::fs::symlink(root.path().join("nowhere"), granted.join("folder")).unwrap();
+    let (_, exec) = attached(Fake::new());
+    let mcp = Client::mcp(true, false, vec![], vec![granted.clone()]);
+    for path in [granted.join("mix.wav"), granted.join("folder").join("mix.wav")] {
+        let error = run(&exec, &mcp, "export.track", json!({"track": T1, "path": path.to_str().unwrap()})).error.unwrap();
+        assert_eq!((error.code, error.param.as_deref()), (ErrorCode::RefusedPath, Some("/path")), "{}", path.display());
+    }
+    assert!(run(&exec, &mcp, "export.track", json!({"track": T1, "path": granted.join("new.wav").to_str().unwrap()})).ok);
 }

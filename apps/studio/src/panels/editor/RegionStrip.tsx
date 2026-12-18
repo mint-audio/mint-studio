@@ -18,6 +18,8 @@ export interface RegionStripProps {
   readonly wave: Wave;
   readonly cursor: number;
   readonly selection: Span | null;
+  /** Where the bars selected on the source ruler play on the timeline (only while that is the active selection). */
+  readonly echoes: readonly Span[];
   /** The deck plays exactly these regions, so the timeline playhead is meaningful. */
   readonly live: boolean;
   readonly onChange: (cursor: number, selection: Span | null) => void;
@@ -28,7 +30,7 @@ const regionName = (block: Block, index: number, count: number, seconds: number)
   `Region ${index + 1} of ${count}, ${block.bars === 1 ? `bar ${block.start + 1}` : `bars ${block.start + 1} to ${block.start + block.bars}`}, ${block.bars} ${block.bars === 1 ? "bar" : "bars"}, ${formatTime(seconds)}`;
 
 /** The edit list as region blocks in timeline order: a horizontal listbox with a cursor between bars and a bar selection. */
-export function RegionStrip({ track, blocks, wave, cursor, selection, live, onChange, onMove }: RegionStripProps) {
+export function RegionStrip({ track, blocks, wave, cursor, selection, echoes, live, onChange, onMove }: RegionStripProps) {
   const { studio } = useServices();
   const palette = usePalette();
   const { bars } = track;
@@ -149,7 +151,9 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, live, onCh
 
   const options = blocks.map((block, index) => {
     const span = { from: begins[index]!, to: begins[index]! + block.bars };
-    const picked = selection ? span.from >= selection.from && span.to <= selection.to : index === active;
+    const picked = selection
+      ? span.from >= selection.from && span.to <= selection.to
+      : echoes.length > 0 ? echoes.some((echo) => echo.from < span.to && echo.to > span.from) : index === active;
     const seconds = barTime(bars, block.start + block.bars) - barTime(bars, block.start);
     const px = (block.bars / total) * width;
     return (
@@ -161,7 +165,7 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, live, onCh
         aria-label={regionName(block, index, blocks.length, seconds)}
         title={regionName(block, index, blocks.length, seconds)}
         className="editor-region"
-        data-active={index === active || undefined}
+        data-active={(echoes.length === 0 && index === active) || undefined}
         data-dragging={drop?.index === index || undefined}
         style={{ left: pct(span.from), width: pct(block.bars) }}
         onPointerDown={(event) => onBlockDown(event, index)}
@@ -199,6 +203,9 @@ export function RegionStrip({ track, blocks, wave, cursor, selection, live, onCh
         {options}
       </div>
       {selection ? <div className="editor-strip-selection" aria-hidden="true" style={{ left: pct(selection.from), width: pct(selection.to - selection.from) }} /> : null}
+      {echoes.map((echo) => (
+        <div key={`${echo.from}-${echo.to}`} className="editor-strip-selection" data-echo aria-hidden="true" style={{ left: pct(echo.from), width: pct(echo.to - echo.from) }} />
+      ))}
       <div className="editor-strip-cursor" aria-hidden="true" style={{ left: pct(cursor) }} />
       {dropAt === null ? null : <div className="editor-strip-drop" aria-hidden="true" style={{ left: pct(dropAt) }} />}
       <div ref={playhead} className="editor-playhead editor-playhead-strip" aria-hidden="true" hidden />

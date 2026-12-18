@@ -238,12 +238,13 @@ function makeEntry(index: number, rand: () => number, artists: readonly string[]
   const durationMs = Math.round(between(rand, genre.minutes) * 60_000);
   const mint = index >= MINT_FROM;
   const recent = index >= 24 && rand() < 0.035;
-  const addedDaysAgo = index < 24 ? 40 + Math.floor(rand() * 600) : recent ? Math.floor(rand() * 4) : Math.floor(rand() ** 1.3 * 1400) + 4;
-  const analysed = beatless || index < 24 || (!recent && rand() > 0.03);
-  const hasStems = analysed && (index < 24 || (index % 3 === 0 && index % 4 !== 0) || rand() < 0.08);
+  // Recent arrivals spread over the last three weeks at any hour; only the last two days' are still waiting for analysis.
+  const addedDaysAgo = index < 24 ? 40 + Math.floor(rand() * 600) : recent ? round(rand() * 21, 3) : Math.floor(rand() ** 1.3 * 1400) + 4;
+  const analysed = beatless || index < 24 || (recent ? addedDaysAgo >= 2 : rand() > 0.03);
+  const hasStems = analysed && !recent && (index < 24 || (index % 3 === 0 && index % 4 !== 0) || rand() < 0.08);
   const missing = MISSING.has(index);
   const roll = rand();
-  const plays = analysed && roll > 0.5 ? 1 + Math.floor((-Math.log(1 - rand()) * 6) % 60) : 0;
+  const plays = analysed && !recent && roll > 0.5 ? 1 + Math.floor((-Math.log(1 - rand()) * 6) % 60) : 0;
   const ratingRoll = rand();
   const rating = (ratingRoll < 0.38 ? 0 : ratingRoll < 0.42 ? 1 : ratingRoll < 0.5 ? 2 : ratingRoll < 0.72 ? 3 : ratingRoll < 0.91 ? 4 : 5) as CatalogEntry["rating"];
   const sung = rand() < genre.sung;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  barsAway, deleteSong, envelope, moveSong, nextTransition, packRows, playheadOf, readArrangement, setTransitionKind, tempoAt, toggleSongLock, toggleTransitionLock, trimSong,
-  upNext, type Arrangement, type Song,
+  barsAway, changeProblem, deleteSong, diagnosticsByItem, envelope, moveSong, nextTransition, packRows, playheadOf, readArrangement, reshapeChange, setTransitionKind, tempoAt, toggleSongLock, toggleTransitionLock, trimSong,
+  upNext, withRefusal, type Arrangement, type Song,
 } from "./model";
 import type { AutomixArrangement } from "../../bridge/host";
 
@@ -112,5 +112,78 @@ describe("set reading", () => {
 
   it("packs songs into rows that never overlap", () => {
     expect(packRows(arrangement()).map((row) => row.map((one) => one.id))).toEqual([["s1", "s3"], ["s2"]]);
+  });
+
+  it("ties notes to the song or change they are about: by id, by a part's song, or by track", () => {
+    const set = {
+      ...arrangement(),
+      diagnostics: [
+        { code: "tempo_far", severity: "warning" as const, message: "Far.", ref: "t-s2-s3" },
+        { code: "part_outside_song", severity: "error" as const, message: "Outside.", ref: "s3-drums-1" },
+        { code: "grid_unreliable", severity: "info" as const, message: "Unsure grid.", track: { plugin_id: "org.mint.source.local-files", track_id: "t3" } },
+        { code: "stems_missing", severity: "warning" as const, message: "Left out.", ref: "t9" },
+      ],
+    };
+    const items = diagnosticsByItem(set);
+    expect(items.get("t-s2-s3")!.map((one) => one.code)).toEqual(["tempo_far"]);
+    expect(items.get("s3")!.map((one) => one.severity)).toEqual(["error", "info"]);
+    expect([...items.keys()].sort()).toEqual(["s3", "t-s2-s3"]);
+  });
+
+  it("drops errors on a hand edit (compile checks again) and puts a refusal's errors back on the revision", () => {
+    const refused = { code: "no_fit", severity: "error" as const, message: "Silence before s3.", ref: "s3" };
+    const set = { ...arrangement(), diagnostics: [...arrangement().diagnostics, refused] };
+    const moved = moveSong(set, "s3", 8, 2);
+    expect(moved.diagnostics.map((one) => one.code)).toEqual(["tempo_far"]);
+    const marked = withRefusal(moved, [refused, { code: "tempo_far", severity: "warning", message: "Again." }]);
+    expect(marked.diagnostics.map((one) => one.code)).toEqual(["no_fit", "tempo_far"]);
+    expect(marked.revision).toBe(2);
+    expect(withRefusal(moved, [])).toBe(moved);
+  });
+  it("lengthens a change from where it starts, stretching the parts and tempo ramp inside it, as locked user items", () => {
+    const after = reshapeChange(arrangement(), "t-s1-s2", 96, 160, 2);
+    expect(after.transitions[0]).toMatchObject({ at_beat: 96, beats: 64, locked: true, origin: "user" });
+    expect(after.songs[0]).toMatchObject({ at_beat: 0, beats: 160, locked: true, origin: "user" });
+    expect(after.songs[1]).toMatchObject({ at_beat: 96, start_beat: 32, beats: 128, locked: true });
+    expect(after.parts.find((one) => one.id === "s1-drums-1")).toMatchObject({ at_beat: 0, beats: 160, fall: 32, locked: true, origin: "user" });
+    expect(after.parts.find((one) => one.id === "s2-drums-1")).toMatchObject({ at_beat: 96, beats: 128, rise: 32 });
+    expect(after.parts.find((one) => one.id === "s3-drums-1")!.origin).toBe("auto");
+    expect(after.tempo[1]).toEqual({ beat: 96, bpm: 126, ramp_beats: 64 });
+  });
+
+  it("moves a change by a bar without moving either song's music", () => {
+    const after = reshapeChange(arrangement(), "t-s1-s2", 92, 124, 2);
+    expect(after.transitions[0]).toMatchObject({ at_beat: 92, beats: 32 });
+    expect(after.songs[0]!.beats).toBe(124);
+    expect(after.songs[1]).toMatchObject({ at_beat: 92, start_beat: 28, beats: 132 });
+    expect(after.parts.find((one) => one.id === "s2-drums-1")).toMatchObject({ at_beat: 92, beats: 132 });
+    expect(after.scenes.find((one) => one.song === "s2")!.at_beat).toBe(92);
+    expect(after.tempo[1]!.beat).toBe(92);
+  });
+
+  it("says why a change cannot be reshaped, and leaves the set as it is", () => {
+    const before = arrangement();
+    expect(changeProblem(before, "t-s1-s2", 96, 98)).toBe("A change lasts at least a bar");
+    expect(changeProblem(before, "t-s2-s3", 120, 152)).toBe("The incoming song starts after that");
+    const deep = { ...before, songs: before.songs.map((one) => (one.id === "s3" ? { ...one, start_beat: 200 } : one)) };
+    expect(changeProblem(deep, "t-s2-s3", 120, 152)).toBe("It would run into the change before it");
+    expect(changeProblem(before, "t-s1-s2", 96, 224)).toBe("The incoming song needs a bar after the change");
+    expect(changeProblem(before, "t-s1-s2", 96, 160, 150)).toBe("The outgoing song ends before that");
+    expect(changeProblem(before, "t-s1-s2", 96, 160)).toBeNull();
+    expect(reshapeChange(before, "t-s1-s2", 96, 160, 2, 150)).toBe(before);
+  });
+
+  it("a cut given a length becomes a fade over it", () => {
+    const base = arrangement();
+    const cut: Arrangement = {
+      ...base,
+      songs: base.songs.map((one) => (one.id === "s1" ? { ...one, beats: 96 } : one)),
+      parts: base.parts.map((one) => (one.id === "s1-drums-1" ? { ...one, beats: 96, fall: 0 } : one.id === "s2-drums-1" ? { ...one, rise: 0 } : one)),
+      transitions: base.transitions.map((one) => (one.id === "t-s1-s2" ? { ...one, kind: "cut", beats: 0 } : one)),
+    };
+    const after = reshapeChange(cut, "t-s1-s2", 96, 128, 2);
+    expect(after.transitions[0]).toMatchObject({ kind: "fade", beats: 32 });
+    expect(after.parts.find((one) => one.id === "s1-drums-1")).toMatchObject({ beats: 128, fall: 32 });
+    expect(after.parts.find((one) => one.id === "s2-drums-1")).toMatchObject({ at_beat: 96, rise: 32 });
   });
 });

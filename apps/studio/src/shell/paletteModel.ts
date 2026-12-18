@@ -1,4 +1,5 @@
-import type { CommandSpec, Workspace } from "../bridge/control";
+import type { CommandShortcut, CommandSpec, Workspace } from "../bridge/control";
+import type { DeckId } from "../bridge/engine";
 import { allowedIn, REGISTRY } from "../commands/registry";
 import type { DocumentStore } from "../storage/documentStore";
 import controlCommand from "../../../../schemas/control-command.schema.json";
@@ -14,6 +15,7 @@ const SCHEMAS: Readonly<Record<string, Schema>> = Object.fromEntries(
 
 const DECK_REF = "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/deck";
 const UID_REF = "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid";
+const PATH_REF = "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path";
 
 /** A value of a choice field: what is sent and what the button says. */
 export interface ChoiceOption {
@@ -28,7 +30,21 @@ export type ParamField =
   | { readonly kind: "number"; readonly name: string; readonly required: boolean; readonly min: number | null; readonly max: number | null; readonly integer: boolean; readonly notZero: boolean }
   | { readonly kind: "boolean"; readonly name: string; readonly required: boolean }
   | { readonly kind: "text"; readonly name: string; readonly required: boolean; readonly maxLength: number | null }
-  | { readonly kind: "selection"; readonly name: string; readonly required: boolean; readonly from: "tracks" | "track" | "crate" };
+  | { readonly kind: "selection"; readonly name: string; readonly required: boolean; readonly from: "tracks" | "track" | "crate" | "set" }
+  /** A file or folder, chosen with the system picker: `folder` for a target, `file` to read, `save` to write (named `defaultName`). */
+  | { readonly kind: "path"; readonly name: string; readonly required: boolean; readonly pick: "folder" | "file" | "save"; readonly defaultName: string };
+
+/** What a field is called in the palette: what it is to a DJ, never a schema name like "uid". */
+export function paramLabel(field: ParamField): string {
+  if (field.kind === "selection") return { tracks: "Tracks", track: "Track", crate: "Crate", set: "Set" }[field.from];
+  if (field.kind === "path") return { folder: "Folder or drive", file: "File", save: "Save as" }[field.pick];
+  return field.name.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
+}
+
+/** The file name a save picker suggests for a command's output. */
+const SAVE_NAMES: Readonly<Record<string, string>> = {
+  "export.set": "set.wav", "export.track": "track.wav", "export.record": "mix.wav", "library.export_rekordbox": "mint-studio-collection.xml",
+};
 
 const DECK_OPTIONS: readonly ChoiceOption[] = [1, 2, 3, 4].map((deck) => ({ value: deck, label: "ABCD"[deck - 1]! }));
 
@@ -45,20 +61,31 @@ function resolveRef(ref: string, base: string): Schema | null {
 const optionLabel = (value: unknown): string =>
   typeof value === "string" ? value.replace(/_/g, " ").replace(/^(\d)bars$/, "$1 bars") : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
 
-/** What the palette can ask for a property schema; null for shapes only a panel can provide (positions, ramps, documents). */
-function fieldOf(name: string, required: boolean, schema: Schema, base = "https://mint-studio.dev/schemas/control-command.schema.json"): ParamField | null {
+/**
+ * What the palette can ask for a property schema of command `id`; null for shapes only a panel can provide (positions, ramps, documents).
+ * A `uid` of a set command is the open set; a path is picked with the system picker, never typed.
+ */
+function fieldOf(id: string, name: string, required: boolean, schema: Schema, base = "https://mint-studio.dev/schemas/control-command.schema.json"): ParamField | null {
   const ref = schema.$ref;
   if (typeof ref === "string") {
     const full = ref.startsWith("#") ? `${base}${ref}` : ref;
     if (full === DECK_REF) return { kind: "deck", name, required };
-    if (full === UID_REF) return name === "crate" ? { kind: "selection", name, required, from: "crate" } : name === "track" || name === "uid" ? { kind: "selection", name, required, from: "track" } : null;
+    if (full === UID_REF) {
+      if (name === "crate") return { kind: "selection", name, required, from: "crate" };
+      if (name === "uid" && (id.startsWith("set.") || id === "export.set")) return { kind: "selection", name, required, from: "set" };
+      return name === "track" || name === "uid" ? { kind: "selection", name, required, from: "track" } : null;
+    }
+    if (full === PATH_REF) {
+      const pick = /import|relocate/.test(id) ? "file" : name === "target" ? "folder" : "save";
+      return { kind: "path", name, required, pick, defaultName: SAVE_NAMES[id] ?? "export.wav" };
+    }
     const target = resolveRef(full, base);
-    return target ? fieldOf(name, required, target, full.split("#")[0]) : null;
+    return target ? fieldOf(id, name, required, target, full.split("#")[0]) : null;
   }
   const alternatives = (schema.oneOf ?? schema.anyOf) as readonly Schema[] | undefined;
   if (alternatives) {
     const real = alternatives.filter((one) => one.type !== "null");
-    if (real.length === 1) return fieldOf(name, required, real[0]!, base);
+    if (real.length === 1) return fieldOf(id, name, required, real[0]!, base);
     const options: ChoiceOption[] = [];
     for (const one of real) {
       if ("const" in one) options.push({ value: one.const as string, label: optionLabel(one.const) });
@@ -101,7 +128,7 @@ export function commandForm(spec: CommandSpec): CommandForm {
   const fields: ParamField[] = [];
   let blocked: string | null = null;
   for (const [name, schema] of Object.entries(spec.params.properties ?? {})) {
-    const field = fieldOf(name, required.has(name), schema);
+    const field = fieldOf(spec.id, name, required.has(name), schema);
     if (field) fields.push(field);
     else if (required.has(name)) blocked = name;
   }
@@ -121,6 +148,38 @@ export function paletteCommands(workspace: Workspace): readonly CommandSpec[] {
   return REGISTRY.commands.filter((spec) =>
     allowedIn(spec, workspace) && spec.effect === "write" && !spec.momentary && spec.id !== "view.palette" && spec.id !== "app.script"
     && !(workspace === "booth" && SHEET_COMMANDS.has(spec.id)));
+}
+
+/**
+ * One row of the palette: a command, and for a command that acts on one deck, the deck. Such commands get a row per shown deck
+ * ("Sync on / off · Deck A"), so no row leaves its target unsaid.
+ */
+export interface PaletteEntry {
+  /** Unique per row: the command id, plus `@deck` for a deck's row. Recents remember it. */
+  readonly key: string;
+  readonly spec: CommandSpec;
+  readonly deck: DeckId | null;
+  readonly label: string;
+}
+
+const LETTER: Readonly<Record<DeckId, string>> = { 1: "A", 2: "B", 3: "C", 4: "D" };
+
+/** Whether the command needs a deck and the palette can name it. */
+const deckScoped = (spec: CommandSpec): boolean => commandForm(spec).fields.some((field) => field.kind === "deck" && field.name === "deck" && field.required);
+
+/** The palette's rows in a workspace with these decks shown: deck commands once per deck, A to D. */
+export function paletteEntries(workspace: Workspace, decks: readonly DeckId[]): readonly PaletteEntry[] {
+  const shown = [...decks].sort((a, b) => a - b);
+  return paletteCommands(workspace).flatMap((spec): PaletteEntry[] => deckScoped(spec)
+    ? shown.map((deck) => ({ key: `${spec.id}@${deck}`, spec, deck, label: `${spec.label} · Deck ${LETTER[deck]}` }))
+    : [{ key: spec.id, spec, deck: null, label: spec.label }]);
+}
+
+/** The default key of a row: for a deck's row, the key bound to that deck (none when only another deck has one). */
+export function entryShortcut(entry: PaletteEntry): CommandShortcut | null {
+  const shortcuts = entry.spec.shortcuts ?? [];
+  if (entry.deck === null) return shortcuts[0] ?? null;
+  return shortcuts.find((shortcut) => shortcut.params?.deck === entry.deck) ?? shortcuts.find((shortcut) => shortcut.params?.deck === undefined) ?? null;
 }
 
 const GROUP_TITLES: Readonly<Record<string, string>> = {
@@ -154,31 +213,31 @@ export function fuzzyScore(query: string, text: string): number | null {
   return score - t.length * 0.01;
 }
 
-/** The commands matching a query, best first; recently used ones first among equals, and first of all with no query. */
-export function searchCommands(specs: readonly CommandSpec[], query: string, recent: readonly string[]): readonly CommandSpec[] {
-  const rank = (id: string) => {
-    const at = recent.indexOf(id);
+/** The rows matching a query, best first; recently used ones first among equals, and first of all with no query. */
+export function searchCommands(entries: readonly PaletteEntry[], query: string, recent: readonly string[]): readonly PaletteEntry[] {
+  const rank = (key: string) => {
+    const at = recent.indexOf(key);
     return at < 0 ? 0 : recent.length - at;
   };
   if (query.trim() === "") {
-    const recents = recent.map((id) => specs.find((spec) => spec.id === id)).filter((spec): spec is CommandSpec => spec !== undefined);
-    return [...recents, ...specs.filter((spec) => !recent.includes(spec.id))];
+    const recents = recent.map((key) => entries.find((entry) => entry.key === key)).filter((entry): entry is PaletteEntry => entry !== undefined);
+    return [...recents, ...entries.filter((entry) => !recent.includes(entry.key))];
   }
-  return specs
-    .map((spec) => {
-      const label = fuzzyScore(query, spec.label);
-      const id = fuzzyScore(query, spec.id);
+  return entries
+    .map((entry) => {
+      const label = fuzzyScore(query, entry.label);
+      const id = fuzzyScore(query, entry.spec.id);
       const best = label === null ? id : id === null ? label : Math.max(label, id * 0.9);
-      return { spec, score: best === null ? null : best + rank(spec.id) * 0.5 };
+      return { entry, score: best === null ? null : best + rank(entry.key) * 0.5 };
     })
-    .filter((entry): entry is { spec: CommandSpec; score: number } => entry.score !== null)
+    .filter((one): one is { entry: PaletteEntry; score: number } => one.score !== null)
     .sort((a, b) => b.score - a.score)
-    .map((entry) => entry.spec);
+    .map((one) => one.entry);
 }
 
 const RECENT_LIMIT = 8;
 
-/** Recently run palette commands, newest first, remembered across runs in the app's settings documents. */
+/** Recently run palette rows (entry keys), newest first, remembered across runs in the app's settings documents. */
 export class PaletteRecents {
   private ids: readonly string[] = [];
 

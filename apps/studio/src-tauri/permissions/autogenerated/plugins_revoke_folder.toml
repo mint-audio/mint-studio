@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugins-revoke-folder"
+description = "Enables the plugins_revoke_folder command without any pre-configured scope."
+commands.allow = ["plugins_revoke_folder"]
+
+[[permission]]
+identifier = "deny-plugins-revoke-folder"
+description = "Denies the plugins_revoke_folder command without any pre-configured scope."
+commands.deny = ["plugins_revoke_folder"]

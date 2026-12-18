@@ -7,7 +7,13 @@
 //! The worker also keeps slip's shadow playhead: while slip is on and something holds the playhead (a loop, a roll, a
 //! held hot cue, reverse or censor), the shadow runs on as if nothing had happened, and playback returns to it when the
 //! last of them lets go.
+//!
+//! With an edit list the worker plays its timeline: the playhead is a source frame and the region it is in, and the end
+//! of a region is a join handled like a loop wrap (a new voice at the next region's start, the old one faded out over
+//! the same 32 frames). Jumps, the shadow and beat jumps are on the timeline; loops wrap in source time inside their
+//! region. Without an edit list the timeline is the source (see `edit`).
 use crate::cache::Stems;
+use crate::edit::{self, EditList};
 use crate::protocol::RampCurve;
 use mint_studio_mix::stretch::Stretcher;
 use mint_studio_mix::track::BeatMap;
@@ -25,8 +31,9 @@ pub const TARGET_AHEAD: usize = 4096;
 const RING_BLOCKS: usize = 128;
 /// Four stems of left and right.
 pub const FRAME_FLOATS: usize = 8;
-/// Frames of the crossfade over a jump or a loop wrap.
-const FADE: f64 = 32.0;
+/// Frames of the crossfade over a jump, a loop wrap or a join of the edit list.
+pub const JOIN_FADE: usize = 32;
+const FADE: f64 = JOIN_FADE as f64;
 const NO_CUT: u16 = BLOCK as u16;
 /// A jog bend changes the speed by at most this fraction (docs/engine-protocol.md, Jog).
 const MAX_BEND: f64 = 0.1;
@@ -41,11 +48,16 @@ pub struct Header {
     /// The frame at which the playhead jumps (a loop wrap), or `NO_CUT`, and where it lands.
     cut: u16,
     after: f64,
-    /// Where slip's shadow playhead is at the block's start; NaN while nothing holds the playhead.
+    /// Where slip's shadow playhead is at the block's start, on the timeline; NaN while nothing holds the playhead.
     shadow: f64,
+    /// Where the block starts on the timeline, where the cut lands on it, and the timeline's length.
+    line: f64,
+    line_after: f64,
+    end: f64,
 }
 
-/// Where a hot cue press lands: a source frame, or (quantized) where beat `to` is at the phase of beat `from`.
+/// Where a hot cue press lands: a timeline frame, or (quantized) where timeline beat `to` is at the phase of timeline
+/// beat `from`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Landing {
     Frame(f64),
@@ -64,8 +76,9 @@ pub enum Event {
     LoopMove(f64),
     LoopRoll { beats: f64, on: bool },
     LoopClear,
+    /// A jump to a timeline frame.
     Jump(f64),
-    /// A quantized seek: the playhead (and slip's shadow) move by `to - from` beats, keeping the beat phase.
+    /// A quantized seek: the playhead (and slip's shadow) move by `to - from` timeline beats, keeping the beat phase.
     BeatJump { from: f64, to: f64 },
     /// A hot cue press while playing; with `hold`, slip returns from it when it is released.
     HotCue { landing: Landing, hold: bool },
@@ -82,7 +95,9 @@ pub struct DeckShared {
     /// Frames ready for the callback, and the source position it is at; written by the callback.
     pub ahead: AtomicU64,
     position: AtomicU64,
-    /// Slip's shadow at the callback's position, NaN when there is none.
+    /// The callback's position on the timeline (the source position without an edit list).
+    line: AtomicU64,
+    /// Slip's shadow at the callback's position, on the timeline; NaN when there is none.
     shadow: AtomicU64,
     pub position_epoch: AtomicU64,
     loop_active: AtomicBool,
@@ -97,6 +112,7 @@ impl DeckShared {
             velocity: AtomicU64::new(1f64.to_bits()),
             ahead: AtomicU64::new(0),
             position: AtomicU64::new(0),
+            line: AtomicU64::new(0),
             shadow: AtomicU64::new(f64::NAN.to_bits()),
             position_epoch: AtomicU64::new(0),
             loop_active: AtomicBool::new(false),
@@ -115,7 +131,12 @@ impl DeckShared {
         f64::from_bits(self.position.load(Relaxed))
     }
 
-    /// Where slip's shadow playhead is, as the callback has published it.
+    /// Where the callback is on the timeline.
+    pub fn line(&self) -> f64 {
+        f64::from_bits(self.line.load(Relaxed))
+    }
+
+    /// Where slip's shadow playhead is on the timeline, as the callback has published it.
     pub fn shadow(&self) -> Option<f64> {
         Some(f64::from_bits(self.shadow.load(Relaxed))).filter(|shadow| !shadow.is_nan())
     }
@@ -125,8 +146,9 @@ impl DeckShared {
         self.loop_present.load(Relaxed).then(|| (f64::from_bits(self.loop_start.load(Relaxed)), f64::from_bits(self.loop_end.load(Relaxed)), self.loop_active.load(Relaxed)))
     }
 
-    fn publish(&self, position: f64, shadow: f64, epoch: u64) {
+    fn publish(&self, position: f64, line: f64, shadow: f64, epoch: u64) {
         self.position.store(position.to_bits(), Relaxed);
+        self.line.store(line.to_bits(), Relaxed);
         self.shadow.store(shadow.to_bits(), Relaxed);
         self.position_epoch.store(epoch, Relaxed);
     }
@@ -136,12 +158,12 @@ impl DeckShared {
 #[derive(Clone, Copy, Debug)]
 pub struct Reposition {
     pub epoch: u64,
-    /// The source frame the new epoch starts at.
+    /// The timeline frame the new epoch starts at.
     pub frame: f64,
     /// `None` for a seek, which drops the pending events, the loop and the ramp. `Some(blocks)` keeps them: the
     /// callback had played that many blocks of the old numbering, which the pending events are moved back by.
     pub keep: Option<u64>,
-    /// Slip's shadow at the callback's position, which the new epoch carries on from.
+    /// Slip's shadow at the callback's position, on the timeline, which the new epoch carries on from.
     pub shadow: Option<f64>,
     /// An event to apply on the first block of the new epoch.
     pub then: Option<Event>,
@@ -155,8 +177,10 @@ enum WorkerMsg {
     Cancel(u64),
     /// A jog bend: source frames to move the playhead by, spread over the following blocks.
     Bend(f64),
-    /// A new beat grid (or none): loops, rolls and beat jumps use it from the next block.
-    Grid(Option<Arc<BeatMap>>),
+    /// A new beat grid (or none) and the edit list on it: loops, rolls, beat jumps and joins use them from the next block.
+    Grid(Option<Arc<BeatMap>>, Option<Arc<EditList>>),
+    /// A new edit list (or none), and the new epoch that starts with it.
+    Edit(Option<Arc<EditList>>, Reposition),
     Stop,
 }
 
@@ -188,8 +212,13 @@ impl DeckWorker {
         self.tx.send(WorkerMsg::Bend(frames)).ok();
     }
 
-    pub fn set_grid(&self, grid: Option<Arc<BeatMap>>) {
-        self.tx.send(WorkerMsg::Grid(grid)).ok();
+    pub fn set_grid(&self, grid: Option<Arc<BeatMap>>, edit: Option<Arc<EditList>>) {
+        self.tx.send(WorkerMsg::Grid(grid, edit)).ok();
+    }
+
+    /// Plays a new edit list (or the track) from a new epoch.
+    pub fn set_edit(&self, edit: Option<Arc<EditList>>, reposition: Reposition) {
+        self.tx.send(WorkerMsg::Edit(edit, reposition)).ok();
     }
 }
 
@@ -211,7 +240,6 @@ pub struct DeckRing {
     used: usize,
     pub epoch: u64,
     pub shared: Arc<DeckShared>,
-    pub frames: usize,
     /// An offline deck renders its blocks when they are asked for, which makes the audio exact.
     inline: Option<Arc<Mutex<Worker>>>,
 }
@@ -284,6 +312,21 @@ impl DeckRing {
         }
     }
 
+    /// Where the next frame is on the timeline.
+    pub fn line(&self) -> f64 {
+        let velocity = self.velocity();
+        if self.header.cut != NO_CUT && self.used >= self.header.cut as usize {
+            self.header.line_after + (self.used - self.header.cut as usize) as f64 * velocity
+        } else {
+            self.header.line + self.used as f64 * velocity
+        }
+    }
+
+    /// The timeline's length: the deck stops when it reaches it, or the timeline's start while playing backwards.
+    pub fn end(&self) -> f64 {
+        self.header.end
+    }
+
     /// Slip's shadow at the next frame; NaN when there is none.
     fn shadow(&self) -> f64 {
         self.header.shadow + self.used as f64 * self.ratio()
@@ -297,35 +340,38 @@ impl DeckRing {
             self.shared.velocity.store(self.velocity().to_bits(), Relaxed);
         }
         if self.used < BLOCK {
-            self.shared.publish(self.position(), self.shadow(), self.epoch);
+            self.shared.publish(self.position(), self.line(), self.shadow(), self.epoch);
         } else if let Ok(header) = self.headers.peek() {
             if header.epoch == self.epoch {
-                self.shared.publish(header.src_start, header.shadow, self.epoch);
+                self.shared.publish(header.src_start, header.line, header.shadow, self.epoch);
             }
         } else if self.header.epoch == self.epoch {
             // The next block is not rendered yet; the playhead is at the end of the one just played.
-            let velocity = self.velocity();
-            let end = if self.header.cut == NO_CUT { self.header.src_start } else { self.header.after - self.header.cut as f64 * velocity };
-            self.shared.publish(end + BLOCK as f64 * velocity, self.header.shadow + BLOCK as f64 * self.ratio(), self.epoch);
+            let (velocity, cut) = (self.velocity(), self.header.cut as f64);
+            let (end, line) = if self.header.cut == NO_CUT { (self.header.src_start, self.header.line) } else { (self.header.after - cut * velocity, self.header.line_after - cut * velocity) };
+            let moved = BLOCK as f64 * velocity;
+            self.shared.publish(end + moved, line + moved, self.header.shadow + BLOCK as f64 * self.ratio(), self.epoch);
         }
     }
 }
 
-pub fn spawn(stems: Arc<Stems>, grid: Option<Arc<BeatMap>>, out_rate: u32, epoch: u64, frame: f64, inline: bool, withdrawn: Sender<u64>) -> (DeckWorker, DeckRing) {
+/// Starts a deck at timeline frame `line` of `edit` (or of the track without one).
+pub fn spawn(stems: Arc<Stems>, grid: Option<Arc<BeatMap>>, edit: Option<Arc<EditList>>, out_rate: u32, epoch: u64, line: f64, inline: bool, withdrawn: Sender<u64>) -> (DeckWorker, DeckRing) {
     let (data_in, data_out) = RingBuffer::new(RING_BLOCKS * BLOCK * FRAME_FLOATS);
     let (header_in, header_out) = RingBuffer::new(RING_BLOCKS);
     let (tx, rx) = channel();
     let shared = Arc::new(DeckShared::new());
-    let worker = Worker::new(stems.clone(), grid, out_rate, Plumbing { shared: shared.clone(), data: data_in, headers: header_in, rx, withdrawn }, epoch, frame);
+    let (frame, _) = edit::source(edit.as_deref(), line);
+    let end = edit.as_ref().map_or(stems.frames as f64, |edit| edit.frames());
+    let worker = Worker::new(stems.clone(), grid, edit, out_rate, Plumbing { shared: shared.clone(), data: data_in, headers: header_in, rx, withdrawn }, epoch, line);
     let ring = DeckRing {
         data: data_out,
         headers: header_out,
         block: vec![0.0; BLOCK * FRAME_FLOATS].into(),
-        header: Header { epoch, src_start: frame, advance: BLOCK as f64, cut: NO_CUT, after: 0.0, shadow: f64::NAN },
+        header: Header { epoch, src_start: frame, advance: BLOCK as f64, cut: NO_CUT, after: 0.0, shadow: f64::NAN, line, line_after: 0.0, end },
         used: BLOCK,
         epoch,
         shared: shared.clone(),
-        frames: stems.frames,
         inline: None,
     };
     if inline {
@@ -400,6 +446,7 @@ struct Plumbing {
 pub struct Worker {
     stems: Arc<Stems>,
     grid: Option<Arc<BeatMap>>,
+    edit: Option<Arc<EditList>>,
     out_rate: f64,
     shared: Arc<DeckShared>,
     data: Producer<f32>,
@@ -407,9 +454,11 @@ pub struct Worker {
     rx: Receiver<WorkerMsg>,
     withdrawn: Sender<u64>,
     epoch: u64,
-    /// The next block's number on the deck's frame counter, and where it starts in the source.
+    /// The next block's number on the deck's frame counter, where it starts in the source and the edit list's region
+    /// it is in (0 without one).
     block: u64,
     position: f64,
+    region: usize,
     /// Events not applied yet: the block, the command's token and the event.
     timeline: Vec<(u64, u64, Event)>,
     ratio: f64,
@@ -423,10 +472,11 @@ pub struct Worker {
     censor: bool,
     /// A hot cue is held while slip is on.
     hot_hold: bool,
-    /// Where the playhead would be had nothing held it.
+    /// Where the playhead would be on the timeline had nothing held it.
     shadow: Option<f64>,
     /// Source frames a jog bend still has to move the playhead by.
     bend: f64,
+    /// A timeline frame to jump to at the next block.
     jump: Option<f64>,
     voice: Option<Voice>,
     /// A voice that is fading out, how far its fade starts from the next block's start, and where it is.
@@ -487,11 +537,13 @@ impl Voice {
 }
 
 impl Worker {
-    fn new(stems: Arc<Stems>, grid: Option<Arc<BeatMap>>, out_rate: u32, plumbing: Plumbing, epoch: u64, position: f64) -> Self {
+    fn new(stems: Arc<Stems>, grid: Option<Arc<BeatMap>>, edit: Option<Arc<EditList>>, out_rate: u32, plumbing: Plumbing, epoch: u64, line: f64) -> Self {
         let Plumbing { shared, data, headers, rx, withdrawn } = plumbing;
+        let (position, region) = edit::source(edit.as_deref(), line);
         Self {
             stems,
             grid,
+            edit,
             out_rate: out_rate as f64,
             shared,
             data,
@@ -501,6 +553,7 @@ impl Worker {
             epoch,
             block: 0,
             position,
+            region,
             timeline: Vec::new(),
             ratio: 1.0,
             ramp: None,
@@ -562,7 +615,15 @@ impl Worker {
                 }
             }
             WorkerMsg::Bend(frames) => self.bend += frames,
-            WorkerMsg::Grid(grid) => self.grid = grid,
+            WorkerMsg::Grid(grid, edit) => {
+                self.grid = grid;
+                self.edit = edit;
+                self.region = self.edit.as_ref().map_or(0, |edit| self.region.min(edit.len() - 1));
+            }
+            WorkerMsg::Edit(edit, to) => {
+                self.edit = edit;
+                self.reposition(to);
+            }
             WorkerMsg::Stop => return false,
         }
         true
@@ -570,7 +631,7 @@ impl Worker {
 
     fn reposition(&mut self, to: Reposition) {
         self.epoch = to.epoch;
-        self.position = to.frame;
+        (self.position, self.region) = self.place(to.frame);
         self.voice = None;
         self.old = None;
         self.jump = None;
@@ -622,6 +683,31 @@ impl Worker {
         }
     }
 
+    /// The source frame and region of a timeline frame.
+    fn place(&self, line: f64) -> (f64, usize) {
+        edit::source(self.edit.as_deref(), line)
+    }
+
+    /// Where source frame `frame` of `region` is on the timeline.
+    fn line(&self, frame: f64, region: usize) -> f64 {
+        edit::timeline(self.edit.as_deref(), frame, region)
+    }
+
+    /// The timeline beat of source frame `frame` of `region`.
+    fn timeline_beat(&self, grid: &BeatMap, frame: f64, region: usize) -> f64 {
+        edit::timeline_beat(self.edit.as_deref(), grid, frame, region)
+    }
+
+    /// The timeline frame of a timeline beat.
+    fn at_beat(&self, grid: &BeatMap, beat: f64) -> f64 {
+        edit::at_timeline_beat(self.edit.as_deref(), grid, beat)
+    }
+
+    /// The timeline's length: the edit list's, or the track's.
+    fn end(&self) -> f64 {
+        self.edit.as_ref().map_or(self.stems.frames as f64, |edit| edit.frames())
+    }
+
     /// The frame `beats` beats after `start`; without a grid nothing moves.
     fn beats_to_end(&self, start: f64, beats: f64) -> f64 {
         self.grid.as_ref().map_or(start, |grid| grid.at(grid.beat(start) + beats))
@@ -645,7 +731,7 @@ impl Worker {
                 self.shadow = None;
             }
             Some(_) if !self.slipping() => self.shadow = None,
-            None if self.holding() && self.slipping() => self.shadow = Some(self.position),
+            None if self.holding() && self.slipping() => self.shadow = Some(self.line(self.position, self.region)),
             _ => {}
         }
     }
@@ -695,7 +781,7 @@ impl Worker {
             Event::LoopRoll { beats, on: true } => {
                 let Some(grid) = self.grid.clone() else { return };
                 // The roll starts on the last multiple of its size at or before where the track is.
-                let anchor = grid.beat(self.shadow.unwrap_or(self.position));
+                let anchor = grid.beat(self.shadow.map_or(self.position, |shadow| self.place(shadow).0));
                 let first = (anchor / beats).floor() * beats;
                 if self.roll.is_none() {
                     self.roll = Some(Roll { before: self.looping.take() });
@@ -712,17 +798,20 @@ impl Worker {
             Event::BeatJump { from, to } => {
                 let Some(grid) = self.grid.clone() else { return };
                 let moved = to - from;
-                self.jump = Some(grid.at(to + grid.beat(self.position) - from));
-                self.shadow = self.shadow.map(|shadow| grid.at(grid.beat(shadow) + moved));
+                self.jump = Some(self.at_beat(&grid, to + self.timeline_beat(&grid, self.position, self.region) - from));
+                self.shadow = self.shadow.map(|shadow| {
+                    let (frame, region) = self.place(shadow);
+                    self.at_beat(&grid, self.timeline_beat(&grid, frame, region) + moved)
+                });
             }
             Event::HotCue { landing, hold } => {
                 if hold && self.slipping() && self.shadow.is_none() {
-                    self.shadow = Some(self.position);
+                    self.shadow = Some(self.line(self.position, self.region));
                 }
                 self.hot_hold |= hold;
-                self.jump = match (landing, self.grid.as_ref()) {
-                    (Landing::Frame(frame), _) => Some(frame),
-                    (Landing::Beats { from, to }, Some(grid)) => Some(grid.at(to + grid.beat(self.position) - from)),
+                self.jump = match (landing, self.grid.clone()) {
+                    (Landing::Frame(line), _) => Some(line),
+                    (Landing::Beats { from, to }, Some(grid)) => Some(self.at_beat(&grid, to + self.timeline_beat(&grid, self.position, self.region) - from)),
                     (Landing::Beats { .. }, None) => None,
                 };
             }
@@ -752,9 +841,10 @@ impl Worker {
         self.ratio
     }
 
-    /// Where an active loop wraps within the block, for a block moving `velocity` source frames per frame.
+    /// Where an active loop wraps within the block, for a block moving `velocity` source frames per frame. With an edit
+    /// list a loop wraps only while the playhead is in a region that holds it.
     fn wrap(&self, velocity: f64) -> Option<(usize, f64)> {
-        let l = self.looping.as_ref().filter(|l| l.active && l.end > l.start)?;
+        let l = self.looping.as_ref().filter(|l| l.active && l.end > l.start && self.edit.as_ref().is_none_or(|edit| edit.holds(self.region, l.start, l.end)))?;
         let length = l.end - l.start;
         let speed = velocity.abs();
         if velocity >= 0.0 {
@@ -764,6 +854,42 @@ impl Worker {
             // Backwards, a loop wraps at its start, back to its end.
             let k = ((self.position - l.start) / speed).ceil().max(0.0);
             (k < BLOCK as f64).then(|| (k as usize, l.end - (l.start - (self.position + k * velocity)).rem_euclid(length)))
+        }
+    }
+
+    /// Where the playhead leaves its region within the block for the next one (the previous one backwards): the frame,
+    /// the source frame it lands on and that region. None without an edit list and at the timeline's ends.
+    fn join(&self, velocity: f64) -> Option<(usize, f64, usize)> {
+        let edit = self.edit.as_ref()?;
+        let span = edit.span(self.region);
+        let speed = velocity.abs();
+        if velocity >= 0.0 {
+            let next = Some(self.region + 1).filter(|next| *next < edit.len())?;
+            let k = ((span.end - self.position) / speed).ceil().max(0.0);
+            (k < BLOCK as f64).then(|| (k as usize, edit.span(next).start + (self.position + k * velocity - span.end), next))
+        } else {
+            let previous = self.region.checked_sub(1)?;
+            let k = ((self.position - span.start) / speed).ceil().max(0.0);
+            (k < BLOCK as f64).then(|| (k as usize, edit.span(previous).end - (span.start - (self.position + k * velocity)), previous))
+        }
+    }
+
+    /// Past the end of an edit list's timeline (its start while playing backwards) the source goes on, but the deck's
+    /// track does not: from the frame the block reaches it, the block fades out over the crossfade's 32 frames, as a join
+    /// into silence. The callback pauses the deck there.
+    fn fade_at_the_ends(&mut self, header: &Header, velocity: f64) {
+        let (from, line) = if header.cut == NO_CUT { (0, header.line) } else { (header.cut as usize, header.line_after) };
+        let left = if velocity >= 0.0 { header.end - line } else { line };
+        // Before the block when the timeline ended in an earlier one, where the fade goes on or is over.
+        let stop = from as f64 + (left / velocity.abs()).ceil();
+        if stop >= BLOCK as f64 {
+            return;
+        }
+        for i in stop.max(0.0) as usize..BLOCK {
+            let weight = (1.0 - (i as f64 - stop) / FADE).max(0.0) as f32;
+            for sample in &mut self.block_buf[i * FRAME_FLOATS..(i + 1) * FRAME_FLOATS] {
+                *sample *= weight;
+            }
         }
     }
 
@@ -778,16 +904,19 @@ impl Worker {
         let advance = if backwards { bend - base } else { base + bend };
         let velocity = advance / BLOCK as f64;
         let factor = (if self.keylock { 1.0 } else { speed }) * 2f64.powf(self.pitch / 12.0);
-        // Where the playhead jumps within this block, and to which source frame.
-        let mut landing = self.jump.take().map(|frame| (0usize, frame)).or_else(|| self.wrap(velocity));
+        // Where the playhead jumps within this block, and to which source frame of which region: a jump, a loop wrap or
+        // a join, at most one of them per block (a join the block holds after another cut comes in the next block).
+        let jump = self.jump.take().map(|line| self.place(line));
+        let mut landing = jump.map(|(frame, region)| (0usize, frame, region)).or_else(|| self.wrap(velocity).map(|(k, frame)| (k, frame, self.region))).or_else(|| self.join(velocity));
         if landing.is_none() && self.voice.as_ref().is_some_and(|voice| voice.backwards != backwards) {
             // A change of direction starts a new voice where the playhead is.
-            landing = Some((0, self.position));
+            landing = Some((0, self.position, self.region));
         }
         let start_of_block = self.position;
         let mut voice_position = start_of_block;
-        let mut header = Header { epoch: self.epoch, src_start: start_of_block, advance, cut: NO_CUT, after: 0.0, shadow: self.shadow.unwrap_or(f64::NAN) };
-        if let Some((k, frame)) = landing {
+        let (line, end) = (self.line(start_of_block, self.region), self.end());
+        let mut header = Header { epoch: self.epoch, src_start: start_of_block, advance, cut: NO_CUT, after: 0.0, shadow: self.shadow.unwrap_or(f64::NAN), line, line_after: 0.0, end };
+        if let Some((k, frame, region)) = landing {
             voice_position = frame - k as f64 * velocity;
             let fresh = Voice::new(&self.stems, self.out_rate, voice_position, speed, factor, backwards, &mut self.scratch.input);
             if let Some(previous) = self.voice.replace(fresh) {
@@ -795,9 +924,11 @@ impl Worker {
             }
             if k == 0 {
                 header.src_start = frame;
+                header.line = self.line(frame, region);
             } else {
                 header.cut = k as u16;
                 header.after = frame;
+                header.line_after = self.line(frame, region);
             }
         }
         let distance = advance.abs();
@@ -818,8 +949,14 @@ impl Worker {
                 self.old = None;
             }
         }
+        if self.edit.is_some() {
+            self.fade_at_the_ends(&header, velocity);
+        }
         self.position = match landing {
-            Some((k, frame)) => frame + (BLOCK - k) as f64 * velocity,
+            Some((k, frame, region)) => {
+                self.region = region;
+                frame + (BLOCK - k) as f64 * velocity
+            }
             None => start_of_block + advance,
         };
         if let Some(shadow) = &mut self.shadow {

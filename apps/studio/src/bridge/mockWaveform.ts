@@ -124,7 +124,7 @@ const ambient = (bin: number) => 0.3 + 0.18 * Math.sin(bin / 310) + 0.08 * Math.
  * A plausible stem waveform (v1 file) for a fictional track: kicks, snares and hats on the grid, a ducked bass line, vocal phrases and a
  * pad, arranged in 16-bar sections. Generated, never real audio, so the browser build looks like a set without any library.
  */
-export function mockWaveform(hash: string, seconds: number, bpm: number, firstBeat: number, sung = true): ArrayBuffer {
+export function mockWaveform(hash: string, seconds: number, bpm: number | null, firstBeat: number, sung = true): ArrayBuffer {
   const bins = Math.max(1, Math.round(seconds * BINS_PER_SECOND));
   const lanes = Object.fromEntries(STEM_NAMES.map((stem) => [stem, { peak: new Float32Array(bins), rms: new Float32Array(bins) }])) as Record<StemName, { peak: Float32Array; rms: Float32Array }>;
   fillStems({ hash, seconds, bpm, firstBeat, sung }, (stem, bin, peak, rms) => {

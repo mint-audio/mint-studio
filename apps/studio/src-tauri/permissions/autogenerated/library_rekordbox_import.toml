@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-rekordbox-import"
+description = "Enables the library_rekordbox_import command without any pre-configured scope."
+commands.allow = ["library_rekordbox_import"]
+
+[[permission]]
+identifier = "deny-library-rekordbox-import"
+description = "Denies the library_rekordbox_import command without any pre-configured scope."
+commands.deny = ["library_rekordbox_import"]

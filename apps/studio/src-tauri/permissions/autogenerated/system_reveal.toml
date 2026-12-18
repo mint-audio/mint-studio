@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-reveal"
+description = "Enables the system_reveal command without any pre-configured scope."
+commands.allow = ["system_reveal"]
+
+[[permission]]
+identifier = "deny-system-reveal"
+description = "Denies the system_reveal command without any pre-configured scope."
+commands.deny = ["system_reveal"]

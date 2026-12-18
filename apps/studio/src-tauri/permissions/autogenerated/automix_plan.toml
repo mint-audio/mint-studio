@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automix-plan"
+description = "Enables the automix_plan command without any pre-configured scope."
+commands.allow = ["automix_plan"]
+
+[[permission]]
+identifier = "deny-automix-plan"
+description = "Denies the automix_plan command without any pre-configured scope."
+commands.deny = ["automix_plan"]

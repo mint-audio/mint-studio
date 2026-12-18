@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-crates-tree"
+description = "Enables the library_crates_tree command without any pre-configured scope."
+commands.allow = ["library_crates_tree"]
+
+[[permission]]
+identifier = "deny-library-crates-tree"
+description = "Denies the library_crates_tree command without any pre-configured scope."
+commands.deny = ["library_crates_tree"]

@@ -1,6 +1,6 @@
 // The set planner's state: the lineup, automix options, the revisions of the arrangement, the saved sets, the set player and the transition
 // preview. It lives apart from the panel (one per services) so it survives a workspace switch and feeds the Booth's set chip.
-import { AutomixError, type AutomixStatus, type AutomixTrack } from "../../bridge/host";
+import { AutomixError, type AutomixDiagnostic, type AutomixStatus, type AutomixTrack } from "../../bridge/host";
 import type { IsoDateTime, LibrarySet, LibraryTrack, Uid } from "../../bridge/library";
 import type { ControlResponse } from "../../bridge/control";
 import { newUid } from "../../bridge/uid";
@@ -8,7 +8,7 @@ import type { Services } from "../../services";
 import { Store } from "../../state/store";
 import { lineupSong, trackFacts, unusableReason, type LineupSong } from "./facts";
 import {
-  deleteSong, moveSong, readArrangement, setTransitionKind, toggleSongLock, togglePartMute, toggleTransitionLock, trimSong, type Arrangement, type SetOptions,
+  changeProblem, deleteSong, moveSong, readArrangement, reshapeChange, withRefusal, setTransitionKind, toggleSongLock, togglePartMute, toggleTransitionLock, trimSong, type Arrangement, type SetOptions,
 } from "./model";
 import type { TransitionKind } from "../../bridge/suggest";
 
@@ -320,6 +320,37 @@ export class SetController {
     this.edit(`Made the change into ${this.titleOf(transition.to_song)} a ${kind}`, (a, r) => setTransitionKind(a, id, kind, r));
   }
 
+  /** The outgoing track's length in its own beats, when its facts are known. */
+  private fromTrackBeats(transitionId: string): number | undefined {
+    const transition = this.arrangement?.transitions.find((one) => one.id === transitionId);
+    const from = transition && this.arrangement?.songs.find((one) => one.id === transition.from_song);
+    return from ? this.facts.get(from.track.track_id)?.beats.length : undefined;
+  }
+
+  /** Why a change cannot span mix beats `[start, end]`, or null when it can. */
+  changeProblem(id: string, start: number, end: number): string | null {
+    const arrangement = this.arrangement;
+    return arrangement ? changeProblem(arrangement, id, start, end, this.fromTrackBeats(id)) : "No set is planned";
+  }
+
+  /** Makes a change `bars` long from where it starts. */
+  setChangeBars(id: string, bars: number): void {
+    const transition = this.arrangement?.transitions.find((one) => one.id === id);
+    if (!transition) return;
+    const end = transition.at_beat + bars * (this.arrangement?.beats_per_bar ?? 4);
+    this.edit(`Made the change into ${this.titleOf(transition.to_song)} ${bars} ${bars === 1 ? "bar" : "bars"} long`,
+      (a, r) => reshapeChange(a, id, transition.at_beat, end, r, this.fromTrackBeats(id)));
+  }
+
+  /** Moves a change by whole bars; both songs' music stays where it is, only the handover moves. */
+  nudgeChange(id: string, bars: number): void {
+    const transition = this.arrangement?.transitions.find((one) => one.id === id);
+    if (!transition || bars === 0) return;
+    const beats = bars * (this.arrangement?.beats_per_bar ?? 4);
+    this.edit(`Started the change into ${this.titleOf(transition.to_song)} ${Math.abs(bars)} ${Math.abs(bars) === 1 ? "bar" : "bars"} ${bars > 0 ? "later" : "earlier"}`,
+      (a, r) => reshapeChange(a, id, transition.at_beat + beats, transition.at_beat + transition.beats + beats, r, this.fromTrackBeats(id)));
+  }
+
   togglePartMute(id: string): void {
     const part = this.arrangement?.parts.find((one) => one.id === id);
     if (!part) return;
@@ -421,11 +452,21 @@ export class SetController {
     if (!arrangement) return Promise.resolve();
     return this.run("Starting the set", "The set did not start", async () => {
       const tracks = await this.lineupFacts();
-      const sent = await this.services.host.automix.apply(arrangement, tracks);
+      const sent = await this.services.host.automix.apply(arrangement, tracks).catch((error: unknown) => {
+        if (error instanceof AutomixError) this.markRefused(arrangement, error.diagnostics);
+        throw error;
+      });
       this.services.studio.announce(`The set started: ${sent.commands} commands planned.`);
       await this.refreshStatus();
       this.watch();
     });
+  }
+
+  /** Puts compile's refusal on the revision it refused, in place (it is the same revision, now checked), so Play says why it cannot. */
+  private markRefused(arrangement: Arrangement, diagnostics: readonly AutomixDiagnostic[]): void {
+    const checked = withRefusal(arrangement, diagnostics);
+    if (checked === arrangement) return;
+    this.update({ revisions: this.state.get().revisions.map((one) => (one.arrangement === arrangement ? { ...one, arrangement: checked } : one)) });
   }
 
   async stop(): Promise<void> {

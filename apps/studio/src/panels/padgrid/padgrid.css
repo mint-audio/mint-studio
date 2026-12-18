@@ -23,8 +23,14 @@
   padding: var(--studio-space-1);
 }
 
-.pad-layout { position: relative; display: flex; gap: var(--studio-space-2); flex: 1; min-height: 0; container: pad-layout / inline-size; }
-.pad-main { position: relative; display: flex; flex-direction: column; gap: var(--pad-gap); flex: 1; min-width: 0; min-height: 0; overflow-x: auto; }
+.pad-layout { position: relative; display: flex; gap: var(--studio-space-2); flex: 1; min-height: 0; }
+.pad-main {
+  position: relative; display: flex; flex-direction: column; gap: var(--pad-gap); flex: 1; min-width: 0; min-height: 0; overflow-x: auto; container: pad-main / inline-size;
+  /* The row controls' width: Stop all sits above them, the empty note beside the column launches, the capture strip right of Stop all. */
+  --pad-lead: calc(var(--pad-stop-w) + 2 * var(--pad-toggle-w) + 2 * var(--pad-gap));
+}
+.pad-main[data-variant="studio"] { --pad-lead: calc(var(--pad-stop-w) + 2 * var(--pad-toggle-w) + var(--pad-gain-w) + 3 * var(--pad-gap)); }
+.pad-main[data-folded] { --pad-lead: var(--pad-stop-w); }
 
 /* Clip colours: the library's eight names, mixed from the theme so a theme switch moves them too. */
 [data-colour] { --pad-colour: var(--studio-muted); }
@@ -37,15 +43,18 @@
 [data-colour="blue"] { --pad-colour: var(--studio-stem-bass); }
 [data-colour="purple"] { --pad-colour: color-mix(in srgb, var(--studio-stem-bass) 55%, var(--studio-danger)); }
 
-/* Header: quantize, stop all, capture, the empty note, keys, and in Studio pad settings, presets and the clip drawer. */
+/* Header: stop all (above the row controls), quantize, capture, keys, and in Studio pad settings, presets and the clip drawer. */
 .pad-header { display: flex; align-items: center; gap: var(--studio-space-2); flex: none; height: var(--pad-ctl); min-width: 0; }
 .pad-header-space { flex: 1; min-width: 0; }
+/* The empty grid says so in the corner left of the column launches (reserved space with no targets), never over a pad. */
 .pad-empty-note {
-  position: absolute; z-index: 1; left: 50%; top: 55%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: var(--studio-space-2);
-  max-width: 90%; padding: var(--studio-space-2) var(--studio-space-3); pointer-events: none; font-size: var(--studio-text-sm); color: var(--studio-muted);
-  background: color-mix(in srgb, var(--studio-surface) 88%, transparent); border: 1px dashed var(--studio-line); border-radius: var(--studio-radius-control);
+  position: absolute; z-index: 1; top: calc(var(--pad-ctl) + var(--pad-gap)); left: 0; width: var(--pad-lead); height: var(--pad-ctl);
+  display: flex; flex-direction: column; justify-content: center; gap: 1px; margin: 0; padding: 0 var(--studio-space-1); pointer-events: none;
+  font: 500 var(--studio-text-xs)/1.15 var(--studio-font); color: var(--studio-muted);
 }
+.pad-empty-note > :not(.visually-hidden) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pad-empty-note strong { color: var(--studio-text); font-weight: 600; }
+.pad-main[data-folded] .pad-empty-note > :not(.visually-hidden) { display: none; }
 .pad-tool {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--studio-space-1); flex: none;
   min-width: var(--pad-ctl); height: var(--pad-ctl); padding: 0 var(--studio-space-2);
@@ -57,8 +66,11 @@
 .pad-tool[aria-pressed="true"], .pad-tool[aria-expanded="true"] { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
 .pad-tool[aria-disabled="true"] { color: var(--studio-muted); background: transparent; cursor: not-allowed; }
 .pad-tool-danger { color: var(--studio-danger); }
-.pad-stop-all { color: var(--studio-text); border-color: color-mix(in srgb, var(--studio-danger) 45%, var(--panel-edge)); }
+.pad-stop-all { width: var(--pad-lead); color: var(--studio-text); border-color: color-mix(in srgb, var(--studio-danger) 45%, var(--panel-edge)); }
 .pad-stop-all .pad-icon { color: var(--studio-danger); }
+.pad-main[data-folded] .pad-stop-all > span { display: none; }
+/* The capture strip covers the rest of the header: those tools leave the tab order until it closes. */
+.pad-main[data-capturing] .pad-header > :not(.pad-stop-all) { visibility: hidden; }
 
 .pad-seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; background: var(--well); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); }
 .pad-seg-item {
@@ -67,17 +79,20 @@
   background: transparent; border: 0; border-radius: calc(var(--pad-radius) * 0.75); cursor: pointer;
 }
 .pad-seg-item:hover { color: var(--studio-text); background: var(--studio-hover); }
-.pad-seg-item[aria-checked="true"], .pad-seg-item[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-accent); }
+.pad-seg-item[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-accent); }
 .pad-seg-item:disabled { color: color-mix(in srgb, var(--studio-muted) 60%, transparent); background: transparent; cursor: not-allowed; }
-.pad-panel-booth .pad-seg-item { min-width: var(--studio-target-booth); height: var(--studio-target-booth); font-size: var(--studio-text-sm); }
 .pad-panel-booth .pad-seg { padding: 0; gap: 0; }
+.pad-panel-booth .pad-seg-item { min-width: var(--studio-target-booth); height: var(--studio-target-booth); font-size: var(--studio-text-sm); }
 
 /* Narrow panels keep every tool and drop their words (each has an accessible name). */
-@container pad-layout (max-width: 48rem) {
+@container pad-main (max-width: 48rem) {
   .pad-header .pad-tool:not(.pad-stop-all, .pad-capture-tool, .pad-keys) > span { display: none; }
 }
-@container pad-layout (max-width: 34rem) {
+@container pad-main (max-width: 34rem) {
   .pad-header .pad-tool:not(.pad-keys) > span { display: none; }
+}
+@container pad-main (max-width: 28rem) {
+  .pad-header .pad-tool > span, .pad-quantize-unit { display: none; }
 }
 
 /* The grid: row controls, then eight pad columns; every row is a subgrid so columns line up. */
@@ -87,6 +102,7 @@
   grid-template-rows: var(--pad-ctl) repeat(8, minmax(var(--pad-min-h), 1fr));
 }
 .pad-grid[data-variant="studio"] { grid-template-columns: var(--pad-stop-w) var(--pad-toggle-w) var(--pad-toggle-w) var(--pad-gain-w) repeat(8, minmax(var(--pad-min-w), 1fr)); }
+.pad-grid[data-folded] { --pad-min-w: 2.5rem; grid-template-columns: var(--pad-stop-w) repeat(8, minmax(var(--pad-min-w), 1fr)); }
 .pad-grid-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: var(--pad-gap); min-height: 0; }
 .pad-grid[data-capturing] .pad-grid-head { visibility: hidden; }
 .pad-corner, .pad-column-head, .pad-row-cell { display: flex; min-width: 0; min-height: 0; }
@@ -106,10 +122,12 @@
   font: 700 var(--studio-text-md)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted);
   background: var(--studio-elevated); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer; overflow: hidden;
 }
-.pad-row-stop .pad-icon { color: var(--studio-danger); }
+/* Idle rows keep the stop glyph quiet; it turns danger only while the row has something to stop. */
+.pad-row-stop .pad-icon { color: color-mix(in srgb, var(--studio-muted) 70%, transparent); }
 .pad-row-stop:hover { background: var(--studio-hover); color: var(--studio-text); }
-.pad-grid-row[data-playing] .pad-row-stop { color: var(--studio-text); border-color: color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); }
-.pad-row-meter { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 3px; background: color-mix(in srgb, var(--studio-line) 40%, transparent); border-radius: 2px; overflow: hidden; }
+.pad-grid-row[data-active] .pad-row-stop { color: var(--studio-text); border-color: color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); }
+.pad-grid-row[data-active] .pad-row-stop .pad-icon { color: var(--studio-danger); }
+.pad-row-meter { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; overflow: hidden; }
 .pad-row-meter > span { display: block; height: 100%; background: var(--studio-accent); transform: scaleX(0); transform-origin: left; }
 .pad-row-meter > span[data-clip="true"] { background: var(--studio-danger); }
 
@@ -118,11 +136,8 @@
   color: var(--studio-muted); background: transparent; border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer;
 }
 .pad-row-button:hover { color: var(--studio-text); background: var(--studio-hover); }
-.pad-row-letter { font: 700 var(--studio-text-xs)/1 var(--studio-font); }
 .pad-row-mute[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-danger); border-color: var(--studio-danger); }
 .pad-row-cue[aria-pressed="true"] { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
-.pad-panel-studio .pad-row-button .pad-icon { display: none; }
-.pad-panel-studio .pad-row-letter { font-size: var(--studio-text-sm); }
 
 .pad-gain {
   position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden;
@@ -131,6 +146,8 @@
 .pad-gain-fill { position: absolute; left: 3px; width: 3px; bottom: 3px; max-height: calc(100% - 6px); border-radius: 2px; background: var(--studio-accent); }
 .pad-gain-text { position: relative; padding-left: 4px; font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted); }
 .pad-gain:hover .pad-gain-text, .pad-gain:focus-visible .pad-gain-text { color: var(--studio-text); }
+.pad-gain[data-editing] { border-color: var(--studio-accent); box-shadow: inset 0 0 0 1px var(--studio-accent); }
+.pad-gain[data-editing] .pad-gain-text { color: var(--studio-accent); }
 
 /* Pads. The look comes from `data-look`; each look also has its icon and words (colour is never the only signal). */
 .pad {
@@ -141,10 +158,11 @@
 }
 .pad:hover { border-color: var(--studio-line); }
 .pad:focus-visible { z-index: 1; }
-.pad-name {
-  min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
-  font: 600 var(--studio-text-xs)/1.15 var(--studio-font); overflow-wrap: anywhere; hyphens: auto;
-}
+/* Names at 14 px in at most two lines: split at a separator each side gets its own line, else the name wraps; both end in an ellipsis. */
+.pad-name { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; font: 600 var(--studio-text-sm)/1.15 var(--studio-font); }
+.pad-name-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-name-line + .pad-name-line { font-weight: 500; }
+.pad-name-wrap { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 .pad-name-skeleton { display: block; width: 80%; height: 0.6rem; margin-top: 2px; }
 .pad-band { position: relative; display: flex; align-items: center; min-width: 0; height: 0.875rem; }
 .pad-panel-booth .pad-band { height: 1.125rem; }
@@ -162,9 +180,17 @@
   font: 700 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); white-space: nowrap;
 }
 .pad-mode { flex: none; line-height: 0; color: var(--studio-muted); }
+.pad-stems { display: inline-flex; flex: none; gap: 2px; margin-right: 1px; }
+.pad-stems i { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--stem-colour); box-shadow: 0 0 0 1px color-mix(in srgb, var(--studio-ink) 45%, transparent); }
+.pad-stems i[data-stem="voice"], .pad-stem-choice[data-stem="voice"] { --stem-colour: var(--studio-stem-voice); }
+.pad-stems i[data-stem="drums"], .pad-stem-choice[data-stem="drums"] { --stem-colour: var(--studio-stem-drums); }
+.pad-stems i[data-stem="bass"], .pad-stem-choice[data-stem="bass"] { --stem-colour: var(--studio-stem-bass); }
+.pad-stems i[data-stem="rest"], .pad-stem-choice[data-stem="rest"] { --stem-colour: var(--studio-stem-rest); }
 .pad-status { overflow: hidden; text-overflow: ellipsis; }
 .pad-flag { color: var(--studio-muted); font-weight: 600; }
 @container (max-width: 4.25rem) { .pad-unit { display: none; } }
+/* Small pads give the name the room: no sparkline under 72 px. */
+@container (max-width: 4.5rem) { .pad-wave { display: none; } }
 .pad-key { position: absolute; z-index: 1; right: 2px; bottom: 2px; min-width: 1rem; padding: 0 0.15em; font-size: var(--studio-text-xs); line-height: 1.25; pointer-events: none; }
 .pad[data-look="loaded"] .pad-key, .pad[data-look="empty"] .pad-key { opacity: 0.85; }
 .pad-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -175,7 +201,8 @@
 .pad[data-look="empty"], .pad[data-look="failed"]:not([data-colour]) { --pad-bg: transparent; display: flex; align-items: center; justify-content: center; border: 1px dashed color-mix(in srgb, var(--studio-line) 75%, transparent); }
 .pad-empty { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; color: color-mix(in srgb, var(--studio-muted) 70%, transparent); }
 .pad-empty-label { font: 600 var(--studio-text-xs)/1 var(--studio-font); white-space: nowrap; }
-@container (max-width: 3.75rem) { .pad-empty-label { display: none; } }
+.pad[data-armed] .pad-empty-label { display: none; }
+@container (min-width: 3.75rem) { .pad[data-armed] .pad-empty-label { display: inline; } }
 
 .pad[data-look="loaded"], .pad[data-look="queued"], .pad[data-look="failed"] {
   --pad-bg: color-mix(in srgb, var(--pad-colour, var(--studio-elevated)) 35%, var(--studio-surface));
@@ -191,13 +218,20 @@
 .pad[data-look="playing"], .pad[data-look="stopping"] { --pad-bg: var(--studio-accent); color: var(--studio-ink); border-color: var(--studio-accent); }
 .pad[data-look="playing"] :is(.pad-mode, .pad-foot, .pad-wave, .pad-flag), .pad[data-look="stopping"] :is(.pad-mode, .pad-foot, .pad-wave, .pad-flag) { color: var(--studio-ink); }
 .pad[data-look="playing"] .pad-ring rect { stroke: var(--studio-ink); }
+.pad:is([data-look="playing"], [data-look="stopping"]) .pad-stems i { background: var(--studio-ink); box-shadow: none; }
 .pad[data-look="stopping"] { box-shadow: inset 0 0 0 3px var(--studio-ink); }
 .pad[data-look="stopping"] .pad-count > span { display: block; background: var(--studio-ink); }
 .pad-grid[data-blink="off"] .pad[data-look="stopping"] { box-shadow: none; }
 
-.pad[data-look="pending"] { --pad-bg: var(--studio-elevated); display: flex; flex-direction: column; justify-content: center; }
-.pad-pending { display: grid; gap: 4px; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); }
-.pad-skeleton { display: block; height: 0.5rem; }
+.pad[data-look="pending"], .pad[data-wait] { --pad-bg: var(--studio-elevated); display: flex; flex-direction: column; justify-content: center; }
+.pad-pending { display: grid; justify-items: center; gap: 4px; min-width: 0; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); }
+.pad-pending-word { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-skeleton { display: block; width: 100%; height: 0.375rem; }
+/* "Capturing" does not fit a 56 px pad: there the capture glyph and the skeleton say it (the name says it to a screen reader). */
+@container (max-width: 4.25rem) { .pad[data-look="pending"] .pad-pending-word { display: none; } }
+.pad[data-wait] { border: 1px dashed var(--studio-accent); }
+.pad-waiting { color: var(--studio-accent); font-variant-numeric: tabular-nums; }
+.pad-waiting .pad-pending-word { font-size: var(--studio-text-sm); }
 
 .pad[data-look="failed"] { box-shadow: inset 0 0 0 2px var(--studio-danger); }
 .pad[data-look="failed"] .pad-foot, .pad[data-look="failed"] .pad-empty { color: var(--studio-danger); }
@@ -213,34 +247,45 @@
   color: var(--studio-ink); background: var(--studio-accent); border-radius: 3px;
 }
 
-/* Capture strip: over the header and the column launch row (their reserved space), two lines. */
+/*
+ * Capture strip: the header and column launch rows' reserved space, two lines. Stop all keeps its place top left (the first line starts
+ * right of it); the second line spans the panel. Nothing below moves.
+ */
 .pad-capture {
-  position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: calc(var(--pad-ctl) * 2 + var(--pad-gap)); min-width: max-content;
-  display: grid; grid-template-rows: 1fr 1fr; gap: var(--pad-gap); padding: 0 var(--studio-space-1);
+  position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: calc(var(--pad-ctl) * 2 + var(--pad-gap)); min-width: min-content;
+  display: grid; grid-template-rows: 1fr 1fr; gap: var(--pad-gap); pointer-events: none;
+}
+.pad-capture-line {
+  display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; padding: 0 2px 0 var(--studio-space-1); pointer-events: auto;
   background: var(--studio-elevated); border: 1px solid color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); border-radius: var(--pad-radius);
 }
-.pad-capture-line { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
+.pad-capture-line:first-child { margin-left: calc(var(--pad-lead) + var(--studio-space-2)); }
 .pad-capture-title { display: inline-flex; align-items: center; gap: var(--studio-space-1); font: 700 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-accent); }
 .pad-capture-cancel { margin-left: auto; }
-.pad-capture-unit { font-size: var(--studio-text-xs); color: var(--studio-muted); }
+.pad-capture-unit { margin-left: calc(var(--studio-space-1) * -1); font-size: var(--studio-text-xs); color: var(--studio-muted); }
 .pad-capture-pass { font: 600 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-text); }
 .pad-capture-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-sm); color: var(--studio-text); }
-.pad-capture-prompt[data-blocked] { color: var(--studio-danger); }
+.pad-capture-prompt[data-blocked] { color: var(--studio-text); font-weight: 600; }
+.pad-capture-issue { display: inline-flex; align-items: center; gap: var(--studio-space-1); flex: 1 1 auto; min-width: 0; font: 600 var(--studio-text-sm)/1.2 var(--studio-font); color: var(--studio-text); }
+.pad-capture-issue > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-capture-issue .pad-icon { flex: none; color: var(--studio-accent); }
+.pad-capture-failed { flex: none; padding: 2px 6px; font-weight: 700; color: var(--studio-ink); background: var(--studio-danger); border-radius: 3px; }
+.pad-capture-why { font-weight: 500; }
+.pad-capture-next { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
+.pad-capture-next:hover { background: var(--studio-accent-strong); }
 .pad-capture .pad-seg, .pad-capture .pad-tool { height: calc(var(--pad-ctl) - 4px); }
 .pad-capture .pad-seg-item { height: calc(var(--pad-ctl) - 8px); }
-.pad-panel-booth .pad-capture .pad-seg, .pad-panel-booth .pad-capture .pad-tool, .pad-panel-booth .pad-capture .pad-seg-item { height: var(--studio-target-booth); }
-.pad-panel-booth .pad-capture-title { font-size: 0; gap: 0; }
-.pad-deck-choice { font-size: var(--studio-text-sm); }
+.pad-panel-booth .pad-capture .pad-seg, .pad-panel-booth .pad-capture .pad-tool, .pad-panel-booth .pad-capture .pad-seg-item { height: calc(var(--studio-target-booth) - 2px); }
+.pad-panel-booth .pad-capture-title > span { display: none; }
+.pad-panel-booth .pad-stem-choice { padding: 0 var(--studio-space-1); }
+@container pad-main (max-width: 40rem) { .pad-capture-title > span { display: none; } }
+/* Stem chips read like the deck choice: a chosen stem is filled, an unchosen one is a hollow dot on the well. */
 .pad-stem-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--stem-colour); }
-.pad-stem-choice[data-stem="voice"] { --stem-colour: var(--studio-stem-voice); }
-.pad-stem-choice[data-stem="drums"] { --stem-colour: var(--studio-stem-drums); }
-.pad-stem-choice[data-stem="bass"] { --stem-colour: var(--studio-stem-bass); }
-.pad-stem-choice[data-stem="rest"] { --stem-colour: var(--studio-stem-rest); }
 .pad-stem-choice[aria-pressed="false"] .pad-stem-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--stem-colour); }
-.pad-stem-choice[aria-pressed="true"] { color: var(--studio-text); background: var(--studio-hover); }
+.pad-stem-choice[aria-pressed="true"] .pad-stem-dot { background: var(--studio-ink); }
 
 /* Clip drawer (Studio). */
-.pad-drawer { display: flex; flex-direction: column; gap: var(--studio-space-2); flex: none; width: 15rem; min-height: 0; padding-left: var(--studio-space-2); border-left: 1px solid var(--panel-edge); }
+.pad-drawer { display: flex; flex-direction: column; gap: var(--studio-space-2); flex: none; width: 12rem; min-height: 0; padding-left: var(--studio-space-2); border-left: 1px solid var(--panel-edge); }
 .pad-drawer-head { display: flex; align-items: center; gap: var(--studio-space-2); color: var(--studio-muted); }
 .pad-drawer-search { flex: 1; min-width: 0; height: 2rem; }
 .pad-drawer-list { display: flex; flex: 1; min-height: 0; }
@@ -266,8 +311,6 @@
 .pad-settings-group { display: grid; gap: var(--studio-space-1); min-width: 0; margin: 0; padding: 0; border: 0; }
 .pad-settings-group legend { padding: 0; margin-bottom: var(--studio-space-1); font-size: var(--studio-text-sm); color: var(--studio-muted); }
 .pad-settings-why { color: var(--studio-text); }
-.pad-settings-group .pad-seg { display: flex; }
-.pad-settings-group .pad-seg-item { flex: 1; min-width: 0; height: 1.75rem; padding: 0 var(--studio-space-1); }
 .pad-swatches { display: flex; flex-wrap: wrap; gap: var(--studio-space-1); }
 .pad-swatch {
   width: 2rem; height: 2rem; padding: 0; border: 2px solid transparent; border-radius: 50%; cursor: pointer;

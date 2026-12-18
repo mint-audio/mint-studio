@@ -5,7 +5,10 @@ import {
   type TagCatalog, type TrackColour, type Uid,
 } from "../../bridge/library";
 import { COLOUR_NAME, Swatch } from "./cells";
+import { CrateIcon } from "./icons";
 import { parseKey } from "./search";
+
+type Context = Parameters<typeof defaultRule>[2];
 
 /** Groups nest at most this deep (library-rule). */
 export const MAX_DEPTH = 4;
@@ -111,6 +114,52 @@ export function ruleProblem(group: RuleGroup): string | null {
   return null;
 }
 
+const number = (value: number) => String(Math.round(value * 100) / 100);
+
+/** One rule in words, short: "BPM 120–128", "Genre contains house", "Has stems". */
+export function ruleWords(rule: Rule, context: Context): string {
+  const field = FIELDS[rule.field]?.label ?? rule.field;
+  if (!("value" in rule)) return `${field} ${OP_WORDS[rule.op] ?? rule.op}`;
+  const scale = rule.field === "energy" ? 10 : 1;
+  // "BPM 120–128", not "BPM 120–128 BPM": the unit only where the field's name does not already say it.
+  const unit = UNITS[rule.field] && UNITS[rule.field] !== field ? ` ${UNITS[rule.field]}` : "";
+  const value = rule.value as unknown;
+  if (rule.op === "between") return `${field} ${number(rule.value[0] * scale)}–${number(rule.value[1] * scale)}${unit}`;
+  if (rule.op === "near") return `${field} near ${number(rule.value.bpm)} ±${number(rule.value.pct)}%${rule.value.half_double ? ", half or double" : ""}`;
+  if (rule.op === "in_last_days" || rule.op === "not_in_last_days") return `${field} ${rule.op === "in_last_days" ? "in" : "not in"} the last ${rule.value} days`;
+  if (typeof value === "boolean") return value ? field : `${field}: no`;
+  if (typeof value === "number") return `${field} ${OP_WORDS[rule.op] ?? rule.op} ${number(value * scale)}${unit}`;
+  if (rule.field === "key") return `${field} ${OP_WORDS[rule.op] ?? rule.op} ${camelot(value as MusicalKey)}`;
+  if (Array.isArray(value)) {
+    const names = new Map(context.tags?.categories.flatMap((category) => category.tags.map((tag) => [tag.uid, tag.name] as const)) ?? []);
+    const words = (value as string[]).map((one) => names.get(one as Uid) ?? COLOUR_NAME[one as TrackColour] ?? one);
+    return `${field} ${OP_WORDS[rule.op] ?? rule.op} ${words.join(", ")}`;
+  }
+  if (rule.field === "source") return `${field} ${OP_WORDS[rule.op] ?? rule.op} ${context.sources.find((plugin) => plugin.id === value)?.name ?? String(value)}`;
+  if (rule.field === "crate") return `${field} ${OP_WORDS[rule.op] ?? rule.op} ${context.crates.find((crate) => crate.uid === value)?.name ?? String(value)}`;
+  return `${field} ${OP_WORDS[rule.op] ?? rule.op} “${String(value)}”`;
+}
+
+/** A rule tree in one line: rules joined by "and" or "or", groups in brackets. */
+export function rulesWords(group: RuleGroup, context: Context): string {
+  const joint = group.match === "all" ? " and " : " or ";
+  return group.rules.map((rule) => (isGroup(rule) ? `(${rulesWords(rule, context)})` : ruleWords(rule, context))).join(joint);
+}
+
+/** A saved smart crate's rules as one line above its tracks, with the way back into the editor (DESIGN.md, Library). */
+export function RuleSummary({ crate, total, context, onEdit }: { crate: CrateNode; total: number | null; context: Context; onEdit: (() => void) | null }) {
+  const words = crate.smart ? rulesWords(crate.smart.rules, context) : "";
+  const limit = crate.smart?.limit ? ` · keeps ${crate.smart.limit.count.toLocaleString()}` : "";
+  return (
+    <div className="lib-rule-summary" role="group" aria-label={`Rules of ${crate.name}`}>
+      <CrateIcon kind="smart" />
+      <span className="lib-rule-summary-text" title={words}>{words || "No rules"}{limit}</span>
+      {total !== null ? <span className="lib-rule-summary-count">{total.toLocaleString()} {total === 1 ? "track" : "tracks"}</span> : null}
+      {onEdit ? <button type="button" className="studio-button studio-button-ghost lib-rule-summary-edit" onClick={onEdit}>Edit rules</button> : null}
+    </div>
+  );
+}
+
 export interface RuleEditorProps {
   readonly crate: CrateNode;
   readonly library: LibraryBridge;
@@ -189,7 +238,6 @@ export function RuleEditor({ crate, library, tags, sources, crates, onSave, onCl
   );
 }
 
-type Context = Parameters<typeof defaultRule>[2];
 
 function GroupEditor({ group, depth, context, onChange, onRemove }: { group: RuleGroup; depth: number; context: Context; onChange: (group: RuleGroup) => void; onRemove?: () => void }) {
   const set = (at: number, rule: Rule | RuleGroup) => onChange({ ...group, rules: group.rules.map((one, index) => (index === at ? rule : one)) });
@@ -240,9 +288,13 @@ function RuleRow({ rule, index, context, onChange, onRemove }: { rule: Rule; ind
 
 const num = (text: string) => (text.trim() === "" ? Number.NaN : Number(text));
 
+/** The unit a number field is read in, shown after its inputs. */
+const UNITS: Readonly<Partial<Record<Field, string>>> = { bpm: "BPM", duration_s: "s", loudness_lufs: "LUFS", date_added: "days", last_played: "days" };
+
 function RuleValue({ rule, name, context, onChange }: { rule: Rule; name: string; context: Context; onChange: (rule: Rule) => void }) {
   if (!("value" in rule)) return null;
   const scale = rule.field === "energy" ? 10 : 1;
+  const unit = UNITS[rule.field] ? <span className="lib-rule-unit">{UNITS[rule.field]}</span> : null;
   const numberInput = (value: number, label: string, set: (value: number) => void) => (
     <input className="studio-input lib-rules-num" type="number" step="any" aria-label={label} value={Number.isFinite(value) ? Math.round(value * scale * 100) / 100 : ""}
       onChange={(event) => set(num(event.target.value) / scale)} />
@@ -254,12 +306,14 @@ function RuleValue({ rule, name, context, onChange }: { rule: Rule; name: string
           {numberInput(rule.value[0], `${name} from`, (low) => onChange({ ...rule, value: [low, rule.value[1]] }))}
           <span className="lib-dim">to</span>
           {numberInput(rule.value[1], `${name} to`, (high) => onChange({ ...rule, value: [rule.value[0], high] }))}
+          {unit}
         </>
       );
     case "near":
       return (
         <>
           {numberInput(rule.value.bpm, `${name} BPM`, (bpm) => onChange({ ...rule, value: { ...rule.value, bpm } }))}
+          {unit}
           <span className="lib-dim">±</span>
           {numberInput(rule.value.pct, `${name} percent`, (pct) => onChange({ ...rule, value: { ...rule.value, pct } }))}
           <span className="lib-dim">%</span>
@@ -331,10 +385,10 @@ function RuleValue({ rule, name, context, onChange }: { rule: Rule; name: string
     case "last_played":
       return rule.op === "before" || rule.op === "after"
         ? <input className="studio-input" type="date" aria-label={`${name} date`} value={rule.value as string} onChange={(event) => onChange({ ...rule, value: event.target.value } as Rule)} />
-        : numberInput(rule.value as number, `${name} days`, (days) => onChange({ ...rule, value: Math.round(days) } as Rule));
+        : <>{numberInput(rule.value as number, `${name} days`, (days) => onChange({ ...rule, value: Math.round(days) } as Rule))}{unit}</>;
     default:
       return typeof rule.value === "number"
-        ? numberInput(rule.value, `${name} value`, (value) => onChange({ ...rule, value } as Rule))
+        ? <>{numberInput(rule.value, `${name} value`, (value) => onChange({ ...rule, value } as Rule))}{unit}</>
         : <input className="studio-input" aria-label={`${name} value`} value={rule.value as string} maxLength={256} onChange={(event) => onChange({ ...rule, value: event.target.value } as Rule)} />;
   }
 }

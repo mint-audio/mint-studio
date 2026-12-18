@@ -610,7 +610,8 @@ async fn drive_scan(library: &Library, registry: &Registry, plugin_id: &str, sta
 }
 
 /// The analysis grid of a decoded track in `deck.load` shape, if analysis has one.
-fn analysis_grid(analysis: &AnalysisService, content_hash: &str) -> Option<BeatGrid> {
+/// The analysis grid of a track's audio in `deck.load` shape, without the library's override.
+pub fn analysis_grid(analysis: &AnalysisService, content_hash: &str) -> Option<BeatGrid> {
     let result = analysis.result(content_hash, false, None).ok()??;
     let grid = mint_studio_analysis::beat_grid(&result)?;
     Some(BeatGrid { beats: grid.beats, bpm: grid.bpm, downbeat_index: grid.downbeat_index, beats_per_bar: grid.beats_per_bar })

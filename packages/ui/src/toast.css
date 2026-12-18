@@ -1,0 +1,24 @@
+/* Toasts: stacked bottom right, above the 28 px hint bar. */
+.studio-toasts { position: fixed; right: var(--studio-space-4); bottom: calc(28px + var(--studio-space-3)); z-index: 950; display: grid; justify-items: end; gap: var(--studio-space-2); width: min(24rem, calc(100vw - 2rem)); pointer-events: none; }
+.studio-toast-list { display: grid; gap: var(--studio-space-2); width: 100%; margin: 0; padding: 0; list-style: none; }
+.studio-toast {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--studio-space-3);
+  padding: var(--studio-space-3) var(--studio-space-2) var(--studio-space-3) var(--studio-space-3); pointer-events: auto;
+  color: var(--studio-text); background: var(--studio-elevated); border: 1px solid var(--studio-line); border-left: 3px solid var(--toast-tone, var(--studio-muted));
+  border-radius: var(--studio-radius-control); box-shadow: var(--studio-elevation-1);
+  animation: studio-toast-in var(--studio-motion-base) var(--studio-ease);
+}
+.studio-toast[data-tone="success"] { --toast-tone: var(--studio-accent); }
+.studio-toast[data-tone="failed"] { --toast-tone: var(--studio-danger); }
+@keyframes studio-toast-in { from { opacity: 0; transform: translateY(6px); } }
+.studio-toast-icon { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; color: var(--toast-tone, var(--studio-muted)); }
+.studio-toast-body { min-width: 0; padding-top: 2px; }
+.studio-toast-title { margin: 0; font: 600 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font); }
+.studio-toast[data-tone="failed"] .studio-toast-title { color: var(--studio-danger); }
+.studio-toast-detail { margin: 2px 0 0; font: 400 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font); color: var(--studio-muted); overflow-wrap: anywhere; }
+.studio-toast-actions { display: flex; align-items: center; gap: var(--studio-space-1); }
+.studio-toast-close { min-width: 2rem; padding: 0; }
+.studio-toast-more { margin: 0; padding: 2px var(--studio-space-2); pointer-events: auto; font: 600 var(--studio-text-xs)/var(--studio-text-xs-line) var(--studio-font); color: var(--studio-muted); background: var(--studio-elevated); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-pill); }
+@media (prefers-reduced-motion: reduce) { .studio-toast { animation: none; } }
+:root[data-reduced-motion="true"] .studio-toast { animation: none; }
+@media (forced-colors: active) { .studio-toast { border: 1px solid CanvasText; border-left-width: 3px; } }

@@ -1,12 +1,13 @@
 import { Knob, Slider } from "@mint-studio/ui";
-import type { ComponentType } from "react";
+import { useRef, type ComponentType } from "react";
 import { STEM_NAMES, type DeckId, type EngineCommand, type FxSlot, type StemName } from "../../bridge/engine";
 import { DECK_LETTER, gainDb, STEM_LABEL } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useServices, useStudio } from "../../services";
 import { FX_SLOTS } from "../../state/fx";
-import { atAutoGain, autoGainDb, control, filterShort, filterText, formatDb, numberOf, sideText, xfadeSide, type StripPage } from "./mixerModel";
+import { atAutoGain, autoGainDb, control, faderText, filterShort, filterText, formatDb, numberOf, sideText, xfadeSide, type StripPage } from "./mixerModel";
 import { MixerMeter } from "./MixerMeter";
+import { useScrollEdges } from "./useScrollEdges";
 
 const BANDS = [
   { band: "high", name: "high", text: "Hi" },
@@ -14,7 +15,7 @@ const BANDS = [
   { band: "low", name: "low", text: "Low" },
 ] as const;
 
-const STEM_SHORT: Record<StemName, string> = { voice: "Vox", drums: "Drums", bass: "Bass", rest: "Music" };
+const STEM_SHORT: Record<StemName, string> = { voice: "Vox", drums: "Drm", bass: "Bass", rest: "Mus" };
 
 interface CellProps {
   readonly deck: DeckId;
@@ -37,6 +38,7 @@ function EqPage({ deck, off }: CellProps) {
   return (
     <>
       {BANDS.map(({ band, name, text }) => <EqRow key={band} deck={deck} off={off} band={band} name={name} text={text} letter={letter ?? ""} send={send} />)}
+      <FilterRow deck={deck} off={off} />
     </>
   );
 }
@@ -71,8 +73,33 @@ function EqRow({ deck, off, band, name, text, letter, send }: CellProps & { band
         onClick={() => send({ cmd: "deck.eq.kill", deck, band, on: !killed })}
       >
         {killed ? <Icon name="x" size={12} /> : null}
-        <span>{text}</span>
+        <span className="mx-key-label">{text}</span>
       </button>
+    </div>
+  );
+}
+
+function FilterRow({ deck, off }: CellProps) {
+  const send = useSend();
+  const letter = DECK_LETTER[deck] ?? "";
+  const filter = numberOf(useControl(control(deck, "filter")), 0);
+  return (
+    <div className="mx-row mx-row-filter" data-hint-disabled={off ?? undefined}>
+      <Knob
+        label={`Filter, deck ${letter}`}
+        value={filter}
+        min={-1}
+        max={1}
+        defaultValue={0}
+        step={0.01}
+        bipolar
+        color="--studio-accent"
+        disabled={off !== null}
+        size="sm"
+        valueText={filterText(filter)}
+        onChange={(value) => send({ cmd: "deck.filter", deck, value })}
+      />
+      <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Filter</span><span className="mx-key-value">{filterShort(filter)}</span></span>
     </div>
   );
 }
@@ -84,7 +111,6 @@ function GainPage({ deck, off }: CellProps) {
   const trim = useStudio((state) => numberOf(state.controls[control(deck, "trim")], state.decks[deck].transport.trimDb));
   const auto = useStudio((state) => autoGainDb(state.decks[deck].analysis?.loudness.gain_db));
   const gain = numberOf(useControl(control(deck, "gain")), 1);
-  const filter = numberOf(useControl(control(deck, "filter")), 0);
   const isAuto = atAutoGain(trim, auto);
   const trimOff = off ?? (hasTrim ? null : "This engine has no trim stage");
   const autoOff = trimOff ?? (auto === null ? "No loudness analysis for this song, so there is no auto-gain" : null);
@@ -133,23 +159,6 @@ function GainPage({ deck, off }: CellProps) {
           onChange={(value) => send({ cmd: "mixer.deck.gain", deck, gain: value })}
         />
         <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Gain</span><span className="mx-key-value">{gainDb(gain)}</span></span>
-      </div>
-      <div className="mx-row" data-hint-disabled={off ?? undefined}>
-        <Knob
-          label={`Filter, deck ${letter}`}
-          value={filter}
-          min={-1}
-          max={1}
-          defaultValue={0}
-          step={0.01}
-          bipolar
-          color="--studio-accent"
-          disabled={off !== null}
-          size="sm"
-          valueText={filterText(filter)}
-          onChange={(value) => send({ cmd: "deck.filter", deck, value })}
-        />
-        <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Filter</span><span className="mx-key-value">{filterShort(filter)}</span></span>
       </div>
     </>
   );
@@ -241,7 +250,7 @@ function StemRow({ deck, stem, off, send }: CellProps & { stem: StemName; send: 
         onClick={() => send({ cmd: "deck.stem.kill", deck, stem, on: !killed })}
       >
         {killed ? <Icon name="x" size={12} /> : <i className="mx-stem-dot" aria-hidden="true" />}
-        <span>{STEM_SHORT[stem]}</span>
+        <span className="mx-key-label">{STEM_SHORT[stem]}</span>
       </button>
     </div>
   );
@@ -255,9 +264,14 @@ function StemsPage({ deck, off }: CellProps) {
 }
 
 const PAGE_VIEW: Record<StripPage, ComponentType<CellProps>> = { eq: EqPage, gain: GainPage, route: RoutePage, stems: StemsPage };
-const PAGE_NAME: Record<StripPage, string> = { eq: "EQ", gain: "Gain and filter", route: "Routing", stems: "Stems" };
+const PAGE_NAME: Record<StripPage, string> = { eq: "EQ and filter", gain: "Trim and gain", route: "Routing", stems: "Stems" };
 
-/** One channel: the page's controls, the channel fader with its meter and clip lamp, and the headphone cue. */
+/**
+ * One channel, laid out like a hardware strip turned on its side: the head (deck and crossfader side) over the page's controls on
+ * the left, and on the right the channel fader with its meter filling the strip's full height. In Booth the headphone cue carries
+ * the deck letter and tops the fader column, so the fader gets every other pixel of the strip's height; a Booth strip too narrow
+ * for the page beside the fader stacks them, fader last, so every channel fader stays on screen.
+ */
 export function Strip({ deck, page }: { deck: DeckId; page: StripPage }) {
   const { studio } = useServices();
   const letter = DECK_LETTER[deck] ?? "";
@@ -267,15 +281,21 @@ export function Strip({ deck, page }: { deck: DeckId; page: StripPage }) {
   const side = xfadeSide(useControl(control(deck, "xfade")));
   const off = loaded ? null : `Deck ${letter} has no song`;
   const Page = PAGE_VIEW[page];
+  const pageRef = useRef<HTMLDivElement>(null);
+  useScrollEdges(pageRef, page);
   return (
     <section className="mx-strip" data-deck={deck} data-off={off ? "" : undefined} aria-label={`Channel ${letter}${loaded ? "" : " (no song)"}`}>
-      <div className="mx-strip-grid">
-        <div className="mx-page" role="group" aria-label={`${PAGE_NAME[page]}, deck ${letter}`} data-page={page}>
-          <Page deck={deck} off={off} />
+      <div className="mx-strip-body">
+        <div className="mx-head" aria-hidden="true">
+          <span className="deck-chip" data-deck={deck}>{letter}</span>
+          <span className="mx-side" data-side={side} title={side === "center" ? "Not on the crossfader (through)" : `On crossfader side ${side === "left" ? "A" : "B"}`}>{sideText(side)}</span>
         </div>
-        <div className="mx-fader" data-hint-disabled={off ?? undefined}>
-          <span className="deck-chip" data-deck={deck} aria-hidden="true">{letter}</span>
-          <span className="mx-side" data-side={side} aria-hidden="true">{sideText(side)}</span>
+        <div className="mx-page-cell">
+          <div ref={pageRef} className="mx-page" role="group" aria-label={`${PAGE_NAME[page]}, deck ${letter}`} data-page={page}>
+            <Page deck={deck} off={off} />
+          </div>
+        </div>
+        <div className="mx-channel" data-hint-disabled={off ?? undefined}>
           <div className="mx-fader-body">
             <MixerMeter pick={(frame) => frame?.decks[deck]?.peak} />
             <Slider
@@ -283,12 +303,12 @@ export function Strip({ deck, page }: { deck: DeckId; page: StripPage }) {
               value={fader}
               min={0}
               max={1}
-              step={0.005}
+              step={0.01}
               defaultValue={1}
               variant="fader"
               orientation="vertical"
               disabled={off !== null}
-              valueText={`Channel ${letter}, ${Math.round(fader * 100)}%`}
+              valueText={faderText(letter, fader)}
               onChange={(value) => void studio.command({ cmd: "mixer.deck.fader", deck, value })}
             />
           </div>
@@ -301,6 +321,7 @@ export function Strip({ deck, page }: { deck: DeckId; page: StripPage }) {
             data-hint={`Send deck ${letter} to the headphones (PFL)`}
             onClick={() => void studio.command({ cmd: "mixer.cue.route", deck, on: !pfl })}
           >
+            <span className="deck-chip mx-pfl-chip" data-deck={deck} aria-hidden="true">{letter}</span>
             <Icon name="headphones" size={15} />
           </button>
         </div>

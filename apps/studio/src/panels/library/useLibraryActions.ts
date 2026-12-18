@@ -12,20 +12,23 @@ import type { StudioState } from "../../state/studio";
 import { useVisibleDecks } from "../../workspace/useProfile";
 import { jobTracker } from "./jobs";
 
-/** Whether a source can hand a track to a deck (plugin-api `resolve`). */
-export const canResolve = (plugins: readonly PluginInfo[] | null, track: LibraryTrack): boolean => {
-  const plugin = plugins?.find((one) => one.id === primaryLocation(track).plugin_id);
-  return Boolean(plugin && plugin.capabilities?.includes("resolve") && (plugin.lifecycle === "ready" || plugin.lifecycle === "degraded"));
-};
-
-/** Why a track cannot be loaded, or null when it can. */
+/** Why a track cannot be loaded, or null when it can; it names the track, so it reads on its own in the hint bar. */
 export function loadBlocker(plugins: readonly PluginInfo[] | null, track: LibraryTrack): string | null {
-  if (track.flags.missing || primaryLocation(track).status === "missing") return "Its file is missing: relocate it first.";
+  const title = `“${track.meta.title}”`;
+  if (fileMissing(track)) return `${title} is missing: relocate its file first (Relocate… at the end of its row, in Studio).`;
   const plugin = plugins?.find((one) => one.id === primaryLocation(track).plugin_id);
-  if (!plugin) return "Its source plugin is not installed.";
-  if (plugin.lifecycle !== "ready" && plugin.lifecycle !== "degraded") return `${plugin.name} is ${plugin.lifecycle}: turn it on in Plugins.`;
-  if (!plugin.capabilities?.includes("resolve")) return `${plugin.name} is browse-only here: its songs cannot be loaded on a deck.`;
+  if (!plugin) return `${title} cannot load: its source plugin is not installed.`;
+  if (plugin.lifecycle !== "ready" && plugin.lifecycle !== "degraded") return `${title} cannot load: ${plugin.name} is ${plugin.lifecycle}, turn it on in Plugins.`;
+  if (!plugin.capabilities?.includes("resolve")) return `${plugin.name} is browse-only here: ${title} cannot be loaded on a deck.`;
   return null;
+}
+
+export const fileMissing = (track: LibraryTrack): boolean => track.flags.missing || primaryLocation(track).status === "missing";
+
+/** The source can list the track but not hand it to a deck (plugin-api: no `resolve`), so the row is browse-only. */
+export function browseOnly(plugins: readonly PluginInfo[] | null, track: LibraryTrack): PluginInfo | null {
+  const plugin = plugins?.find((one) => one.id === primaryLocation(track).plugin_id);
+  return plugin && !plugin.capabilities?.includes("resolve") ? plugin : null;
 }
 
 /** Enter's deck: the first shown deck that is empty, else the first that is not playing; null when all play. */

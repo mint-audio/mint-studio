@@ -1,16 +1,17 @@
 /* Waveforms (DESIGN.md, Waveforms). Studio: 32 px targets; Booth: 44 px targets and taller strips. */
-.waveforms { display: flex; flex-direction: column; padding: var(--studio-space-1); background: var(--studio-bg); }
+.waveforms { display: flex; flex-direction: column; padding: 2px var(--studio-space-1); background: var(--studio-bg); }
 .waveforms > [data-state] { flex: 1; }
 
 .wave-body {
   --wave-rail: 3rem;
-  --wave-overview: 26px;
+  --wave-overview: 24px;
   --wave-target: 2rem;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--studio-space-1); flex: 1; min-height: 0;
 }
-.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-overview: 30px; --wave-target: var(--studio-target-booth); }
+.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-target: var(--studio-target-booth); }
 
-.wave-lanes { display: grid; grid-template-columns: var(--wave-rail) minmax(0, 1fr); column-gap: 3px; row-gap: 3px; min-height: 0; min-width: 0; }
+/* Lanes are sized by state (laneGrid): a lane with a song grows, an empty one is a 28 px strip with its one line. */
+.wave-lanes { display: grid; grid-template-columns: var(--wave-rail) minmax(0, 1fr); column-gap: 3px; row-gap: 2px; min-height: 0; min-width: 0; }
 .wave-lane { display: contents; }
 
 /* The rail: the lane menu button, deck letter over the mode's name. */
@@ -27,15 +28,19 @@
 .wave-rail-button .deck-chip { width: 1.375rem; height: 1.375rem; font-size: var(--studio-text-xs); }
 .wave-rail-mode { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.01em; white-space: nowrap; }
 .wave-body[data-workspace="booth"] .wave-rail-button .deck-chip { width: 1.625rem; height: 1.625rem; font-size: var(--studio-text-sm); }
-/* Four parallel lanes leave the rail too short for the mode's name: the legend inside the lane names it instead. */
-.wave-body[data-lanes="4"][data-layout="parallel"] .wave-rail-mode { display: none; }
-.wave-body[data-lanes="4"] { --wave-overview: 24px; }
-.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: 26px; }
+/* Four parallel lanes and strips leave the rail too short for the mode's name: the legend inside the lane names it instead. */
+.wave-body[data-lanes="4"][data-layout="parallel"] .wave-rail-mode, .wave-rail[data-strip] .wave-rail-mode { display: none; }
+/* Four lanes in 240 px: the overview keeps its 14 px sections strip and an 8 px strip of the song; the detail views get the rest. */
+.wave-body[data-lanes="4"] { --wave-overview: 22px; }
+.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: 24px; }
 
+/* The menu is portalled to the body, so it carries its own target size. */
 .wave-menu-popover {
-  position: absolute; z-index: 20; top: 0; left: calc(100% + var(--studio-space-1)); min-width: 13rem; padding: var(--studio-space-1);
+  --wave-target: 2rem;
+  position: fixed; z-index: 40; min-width: 13rem; padding: var(--studio-space-1);
   background: var(--studio-elevated); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-control); box-shadow: var(--studio-elevation-1);
 }
+.wave-menu-popover[data-workspace="booth"] { --wave-target: var(--studio-target-booth); }
 .wave-menu-item {
   display: grid; grid-template-columns: 1rem auto 1fr; align-items: center; gap: var(--studio-space-2); min-height: var(--wave-target);
   padding: 0 var(--studio-space-2); font: 600 var(--studio-text-sm)/1.2 var(--studio-font); color: var(--studio-text); border-radius: calc(var(--studio-radius-control) * 0.75); cursor: pointer;
@@ -44,10 +49,11 @@
 .wave-menu-item:focus-visible { outline: var(--studio-focus-ring); outline-offset: -2px; }
 .wave-menu-item[aria-disabled="true"] { color: var(--studio-muted); cursor: not-allowed; }
 .wave-menu-check { color: var(--studio-accent); font-size: var(--studio-text-xs); }
+.wave-menu-separator { height: 1px; margin: var(--studio-space-1) 0; background: var(--studio-line); }
 .wave-menu-why { justify-self: end; font-weight: 400; font-size: var(--studio-text-xs); color: var(--studio-muted); }
 
 /* The detail view: canvas, the focusable surface over it, the legend and the status. */
-.wave-detail { grid-column: 2; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--studio-surface); border-radius: var(--studio-radius-control); }
+.wave-detail { grid-column: 2; position: relative; container-type: size; container-name: wave-detail; min-width: 0; min-height: 0; overflow: hidden; background: var(--studio-surface); border-radius: var(--studio-radius-control); }
 .wave-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .wave-surface { position: absolute; inset: 0; cursor: grab; touch-action: none; border-radius: inherit; }
 .wave-surface:active { cursor: grabbing; }
@@ -58,7 +64,7 @@
   font: 600 var(--studio-text-xs)/1.4 var(--studio-font); color: var(--studio-muted); background: color-mix(in srgb, var(--studio-surface) 82%, transparent); border-radius: calc(var(--studio-radius-control) * 0.5);
 }
 
-.wave-body[data-lanes="4"][data-layout="parallel"] .wave-legend { display: block; }
+.wave-body[data-lanes="4"][data-layout="parallel"] .wave-legend, .wave-detail[data-strip] .wave-legend { display: block; }
 .wave-badge {
   position: absolute; top: 2px; right: var(--studio-space-1); padding: 0 var(--studio-space-1); pointer-events: none;
   font: 700 var(--studio-text-xs)/1.4 var(--studio-font); color: var(--studio-text); border: 1px solid var(--studio-line); background: var(--studio-surface);
@@ -68,6 +74,7 @@
 .wave-tag { grid-column: 1; justify-self: center; align-self: center; }
 
 .wave-overview { grid-column: 2; display: block; width: 100%; height: 100%; min-width: 0; background: color-mix(in srgb, var(--studio-surface) 60%, var(--studio-bg)); border-radius: calc(var(--studio-radius-control) * 0.5); }
+.wave-overview[hidden] { display: none; }
 .wave-overview[data-seekable="true"] { cursor: pointer; }
 
 /* Lane status: one line, the four states distinct by icon, words and colour. */
@@ -84,6 +91,15 @@
 .wave-status-progress { display: block; background: var(--studio-elevated); border-radius: var(--studio-radius-pill); overflow: hidden; }
 .wave-status-progress > span { display: block; height: 100%; background: var(--studio-accent); }
 .wave-status-action { flex: none; pointer-events: auto; min-height: var(--wave-target); }
+.wave-status-menu-note { display: none; flex: none; font-size: var(--studio-text-xs); color: var(--studio-text); }
+/* Too short for a full-size Retry button: the status says where Retry is instead (the lane menu always offers it). */
+@container wave-detail (max-height: 2.4rem) {
+  .wave-status { padding: 0 var(--studio-space-2); gap: var(--studio-space-1); font-size: var(--studio-text-xs); }
+  .wave-status-icon { width: 1.125rem; height: 1.125rem; font-size: var(--studio-text-xs); }
+  .wave-status-action { display: none; }
+  .wave-status-menu-note { display: inline; }
+  .wave-status[data-corner="true"] { inset: 0; height: auto; }
+}
 .wave-status[data-state="empty"] .wave-status-icon { border: 1px dashed var(--studio-line); }
 .wave-status[data-state="empty"] .wave-status-title { color: var(--studio-muted); }
 .wave-status[data-state="pending"] .wave-status-icon { color: var(--studio-accent); background: var(--studio-elevated); }
@@ -96,14 +112,16 @@
 .wave-status[data-corner="true"] { inset: auto 0 0 0; height: calc(var(--wave-target) + 4px); background: color-mix(in srgb, var(--studio-bg) 88%, var(--studio-danger)); }
 .wave-body[data-workspace="booth"] .wave-status[data-state="failed"] .wave-status-title { color: var(--studio-ink); background: var(--studio-danger); padding: 0 var(--studio-space-1); border-radius: calc(var(--studio-radius-control) * 0.5); }
 
-/* View controls: a column at the right edge. */
-.wave-controls { display: flex; flex-direction: column; align-items: center; gap: var(--studio-space-1); width: var(--wave-target); }
+/* View controls at the right edge: zoom in and out side by side over the zoom, then the Studio layout toggles, so all of it fits 150 px. */
+.wave-controls {
+  display: grid; grid-template-columns: repeat(2, var(--wave-target)); grid-auto-rows: max-content; align-content: start; justify-items: center;
+  gap: var(--studio-space-1) 2px;
+}
 .wave-control { width: var(--wave-target); height: var(--wave-target); min-height: var(--wave-target); padding: 0; justify-content: center; }
 .wave-zoom {
-  display: block; width: 100%; padding: 2px 0; text-align: center; white-space: pre-line; color: var(--studio-text);
-  font: 600 var(--studio-text-xs)/1.15 var(--studio-font); font-variant-numeric: tabular-nums;
+  grid-row: 2; grid-column: 1 / -1; display: block; width: 100%; padding: 0; text-align: center; color: var(--studio-text);
+  font: 600 var(--studio-text-xs)/1.15 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.wave-layout { margin-top: auto; }
 .wave-body[data-workspace="booth"] .wave-zoom { font-size: var(--studio-text-sm); }
 
 @media (forced-colors: active) {

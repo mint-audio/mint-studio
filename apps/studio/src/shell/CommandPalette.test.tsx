@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../bridge/control";
 import { ServicesProvider } from "../services";
@@ -45,9 +46,9 @@ describe("CommandPalette", () => {
   it("asks a command's arguments inline and refuses what is missing", async () => {
     const { run, input } = await mount("studio");
     const user = userEvent.setup();
-    await user.type(input, "beat jump{Enter}");
-    const form = screen.getByRole("form", { name: "Beat jump" });
-    await user.click(within(form).getByRole("button", { name: "Deck B" }));
+    await user.type(input, "beat jump b{Enter}");
+    const form = screen.getByRole("form", { name: "Beat jump · Deck B" });
+    expect(within(form).queryByRole("button", { name: "Deck A" })).toBeNull();
     await user.click(within(form).getByRole("button", { name: "Run" }));
     expect(within(form).getByRole("status")).toHaveTextContent("Beats is needed.");
     expect(run).not.toHaveBeenCalled();
@@ -75,6 +76,16 @@ describe("CommandPalette", () => {
     expect(run).toHaveBeenCalledWith("grid.stop_all", {});
   });
 
+  it("names the deck on every deck command and runs a deck's row on that deck", async () => {
+    const { run, input } = await mount("booth");
+    const user = userEvent.setup();
+    await user.type(input, "sync on off");
+    expect(screen.getAllByRole("option").slice(0, 2).map((option) => option.querySelector(".palette-label")?.textContent)).toEqual(["Sync on / off · Deck A", "Sync on / off · Deck B"]);
+    expect(within(screen.getAllByRole("option")[1]!).getByText(".")).toBeInTheDocument();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(run).toHaveBeenCalledWith("deck.sync.toggle", { deck: 2 });
+  });
+
   it("is not modal: Escape and a click outside close it", async () => {
     const { onClose, input } = await mount("booth");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -82,5 +93,28 @@ describe("CommandPalette", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(screen.getByRole("button", { name: "Outside" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives focus back to the control that opened it when it closes", async () => {
+    const services = testServices();
+    disposers.push(services.dispose);
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open palette</button>
+          {open ? <CommandPalette workspace="studio" recents={new PaletteRecents(services.documents)} onClose={() => setOpen(false)} /> : null}
+        </>
+      );
+    }
+    render(<StrictMode><ServicesProvider services={services}><Host /></ServicesProvider></StrictMode>);
+    const trigger = screen.getByRole("button", { name: "Open palette" });
+    const user = userEvent.setup();
+    await user.click(trigger);
+    const input = screen.getByRole("combobox", { name: "Search commands" });
+    expect(input).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 });

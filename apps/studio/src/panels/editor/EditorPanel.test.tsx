@@ -99,6 +99,54 @@ describe("track editor", () => {
     expect(within(strip).getAllByRole("option").length).toBeGreaterThan(1);
   });
 
+  it("cuts the bars selected on the source ruler, not the region still selected on the strip", async () => {
+    const services = setup();
+    const strip = await loadDeckA(services);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Extend intro by 8 bars" }));
+    const count = within(strip).getAllByRole("option").length;
+    expect(within(strip).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+    const ruler = screen.getByRole("slider", { name: "Source bars" });
+    ruler.focus();
+    await user.keyboard("{Control>}{ArrowRight}{ArrowRight}{Shift>}{ArrowRight}{/Shift}{/Control}");
+    expect(ruler).toHaveAttribute("aria-valuetext", expect.stringMatching(/bars 9 to 12 selected$/));
+    expect(within(strip).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "false");
+    const cut = screen.getByRole("button", { name: "Cut" });
+    expect(cut).toHaveAccessibleDescription("Source bars 9–12 (timeline bars 17–20)");
+    expect(cut).toHaveAttribute("title", "Cut source bars 9–12 (timeline bars 17–20) (Ctrl+X)");
+    await user.keyboard("{Control>}x{/Control}");
+    expect(screen.getByText(/^Removed source bars 9 to 12 \(timeline bars 17 to 20\);/)).toHaveAttribute("role", "status");
+    const regions = within(strip).getAllByRole("option");
+    expect(regions).toHaveLength(count);
+    expect(regions[0]).toHaveAccessibleName(/^Region 1 of 3, bars 1 to 8, 8 bars/);
+    expect(regions[1]).toHaveAccessibleName(/^Region 2 of 3, bars 1 to 8, 8 bars/);
+    expect(regions[2]).toHaveAccessibleName(/^Region 3 of 3, bars 13 to /);
+  });
+
+  it("selects the suggested name, warns when the version changes nothing, and names the edit on the deck", async () => {
+    const services = setup();
+    const strip = await loadDeckA(services);
+    const user = userEvent.setup();
+    strip.focus();
+    for (let at = 0; at < 4; at += 1) await user.keyboard("{ArrowRight}");
+    await user.click(screen.getByRole("button", { name: "Split" }));
+    await user.click(screen.getByRole("button", { name: "Save as…" }));
+    const name = screen.getByRole("textbox", { name: "Save as" });
+    expect(name).toHaveValue("Edit");
+    expect(name).toHaveFocus();
+    expect([name as HTMLInputElement].map((field) => [field.selectionStart, field.selectionEnd])).toEqual([[0, 4]]);
+    expect(name).toHaveAccessibleDescription("This version has no changes");
+    await user.keyboard("Split only{Enter}");
+    expect(await screen.findByText(/^Saved as Split only\. It has no changes/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Extend outro by 8 bars" }));
+    await user.click(screen.getByRole("button", { name: "Save as…" }));
+    expect(screen.getByRole("textbox", { name: "Save as" })).not.toHaveAccessibleDescription();
+    await user.keyboard("Long outro{Enter}");
+    await until(services, (state) => state.decks[1].edit?.name === "Long outro");
+    expect(services.studio.state.get().decks[1].transport.edit).not.toBeNull();
+  });
+
   it("stages edits while the deck is audible instead of changing what plays", async () => {
     const services = setup();
     const strip = await loadDeckA(services);

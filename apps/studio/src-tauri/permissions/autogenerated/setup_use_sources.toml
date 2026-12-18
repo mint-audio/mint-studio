@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-setup-use-sources"
+description = "Enables the setup_use_sources command without any pre-configured scope."
+commands.allow = ["setup_use_sources"]
+
+[[permission]]
+identifier = "deny-setup-use-sources"
+description = "Denies the setup_use_sources command without any pre-configured scope."
+commands.deny = ["setup_use_sources"]

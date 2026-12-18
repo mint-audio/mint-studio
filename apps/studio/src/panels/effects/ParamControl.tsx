@@ -1,5 +1,4 @@
-import { Knob } from "@mint-studio/ui";
-import { useRef, type KeyboardEvent } from "react";
+import { Knob, SegmentedControl } from "@mint-studio/ui";
 import type { FxParam } from "../../bridge/engine";
 import { Icon } from "../../components/Icon";
 import { readParam, stepIndex, stepLabel, stepWire } from "./fxFormat";
@@ -71,39 +70,19 @@ function Steps({ label, name, param, wire, line, hint, bpm, booth, onChange }: S
   const steps = param.steps!;
   const chosen = stepIndex(steps.length, wire);
   if (booth) return <Stepper label={label} name={name} count={steps.length} chosen={chosen} line={line} hint={hint} onChange={onChange} />;
-  const group = useRef<HTMLDivElement>(null);
-  const select = (index: number) => {
-    const next = Math.min(steps.length - 1, Math.max(0, index));
-    group.current?.querySelector<HTMLElement>(`[data-step="${next}"]`)?.focus();
-    if (next !== chosen) onChange(stepWire(next, steps.length));
-  };
-  const onKey = (event: KeyboardEvent) => {
-    const moves: Record<string, number> = { ArrowRight: chosen + 1, ArrowDown: chosen + 1, ArrowLeft: chosen - 1, ArrowUp: chosen - 1, Home: 0, End: steps.length - 1 };
-    const to = moves[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    select(to);
-  };
   const spoken = (index: number) => readParam(param, stepWire(index, steps.length), bpm).spoken;
   return (
     <div className="fx-param fx-param-steps" data-param={param.index} data-hint={hint}>
       <span className="fx-param-name" aria-hidden="true">{name}</span>
-      <div ref={group} className="fx-steps" role="radiogroup" aria-label={label} onKeyDown={onKey} data-booth={booth || undefined}>
-        {steps.map((value, index) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            data-step={index}
-            aria-checked={index === chosen}
-            aria-label={spoken(index)}
-            tabIndex={index === chosen ? 0 : -1}
-            onClick={() => select(index)}
-          >
-            {stepLabel(param, value)}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        label={label}
+        className="fx-steps"
+        size="compact"
+        block
+        value={chosen}
+        onChange={(index) => onChange(stepWire(index, steps.length))}
+        options={steps.map((value, index) => ({ value: index, label: stepLabel(param, value), ariaLabel: spoken(index) }))}
+      />
       <span className="fx-param-value" aria-hidden="true">{line}</span>
     </div>
   );

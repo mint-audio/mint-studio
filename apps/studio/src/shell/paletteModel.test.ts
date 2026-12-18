@@ -1,20 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { commandSpec } from "../commands/registry";
 import { memoryDocuments } from "../testServices";
-import { commandForm, fuzzyScore, PaletteRecents, paletteCommands, searchCommands } from "./paletteModel";
+import { commandForm, entryShortcut, fuzzyScore, PaletteRecents, paletteCommands, paletteEntries, searchCommands } from "./paletteModel";
 
 describe("palette model", () => {
   it("matches letters in order, word starts first", () => {
     expect(fuzzyScore("pp", "Play / pause")).not.toBeNull();
     expect(fuzzyScore("zz", "Play / pause")).toBeNull();
     expect(fuzzyScore("pp", "Play / pause")!).toBeGreaterThan(fuzzyScore("pp", "Stop all clips")!);
-    const found = searchCommands(paletteCommands("studio"), "crossfader center", []);
-    expect(found[0]?.id).toBe("mixer.crossfader.center");
+    const found = searchCommands(paletteEntries("studio", [1, 2]), "crossfader center", []);
+    expect(found[0]?.spec.id).toBe("mixer.crossfader.center");
   });
 
   it("lists recently used commands first when nothing is typed", () => {
-    const listed = searchCommands(paletteCommands("studio"), "", ["view.fullscreen", "clock.tap"]);
-    expect(listed.slice(0, 2).map((spec) => spec.id)).toEqual(["view.fullscreen", "clock.tap"]);
+    const listed = searchCommands(paletteEntries("studio", [1, 2]), "", ["view.fullscreen", "deck.sync.toggle@2"]);
+    expect(listed.slice(0, 2).map((entry) => entry.label)).toEqual(["Full screen", "Sync on / off · Deck B"]);
+  });
+
+  it("gives a deck command one row per shown deck, named, with that deck's key", () => {
+    const two = paletteEntries("booth", [1, 2]).filter((entry) => entry.spec.id === "deck.sync.toggle");
+    expect(two.map((entry) => entry.label)).toEqual(["Sync on / off · Deck A", "Sync on / off · Deck B"]);
+    expect(two.map((entry) => entryShortcut(entry)?.key)).toEqual(["C", "."]);
+    const four = paletteEntries("booth", [3, 1, 2, 4]).filter((entry) => entry.spec.id === "deck.loop.halve");
+    expect(four.map((entry) => entry.deck)).toEqual([1, 2, 3, 4]);
+    expect(entryShortcut(four[2]!)).toBeNull();
+    expect(searchCommands(paletteEntries("booth", [1, 2]), "sync b", [])[0]?.label).toBe("Sync · Deck B");
+    expect(paletteEntries("studio", [1, 2]).filter((entry) => entry.spec.id === "deck.load_selected").map((entry) => entry.deck)).toEqual([null]);
   });
 
   it("offers Booth only Booth commands, never sheets, reads or held keys", () => {

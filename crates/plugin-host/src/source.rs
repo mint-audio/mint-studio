@@ -82,7 +82,11 @@ pub struct ScanPage {
     pub reset: bool,
     /// The plugin refused a cursor and the host started the scan again: drop what earlier pages of this scan delivered.
     pub restarted: bool,
+    /// The plugin's opaque cursor for the page after this one, present on every page but the last. `Scan` passes
+    /// it back itself; callers may keep it to show or log where the scan stands.
+    pub next: Option<String>,
     /// Present on the last page only: store it as the source's watermark once this page is committed.
+    /// Exactly one of `next` and `watermark` is present (the host checks results against the schema).
     pub watermark: Option<String>,
 }
 

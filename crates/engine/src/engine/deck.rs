@@ -22,6 +22,7 @@ pub(super) struct LoadSpec {
     pub cue_point: Option<Position>,
     pub hot_cues: Vec<SavedCue>,
     pub saved_loops: Vec<SavedLoopSlot>,
+    pub edit: Option<Vec<Region>>,
 }
 
 impl LoadSpec {
@@ -51,6 +52,26 @@ impl Slot {
         }
     }
 
+    /// Where source frame `frame` first plays on the timeline; none when no region of the edit list holds it.
+    pub(super) fn landing(&self, frame: f64) -> Option<f64> {
+        match &self.edit {
+            None => Some(frame),
+            Some(edit) => edit.first(frame).map(|region| edit.timeline(frame, region)),
+        }
+    }
+
+    /// The timeline beat of timeline frame `line`; none on a gridless deck.
+    pub(super) fn line_beat(&self, line: f64) -> Option<f64> {
+        let grid = self.grid.as_ref()?;
+        let (frame, region) = timeline::source(self.edit.as_deref(), line);
+        Some(timeline::timeline_beat(self.edit.as_deref(), grid, frame, region))
+    }
+
+    /// The timeline frame of a timeline beat; none on a gridless deck.
+    pub(super) fn at_line_beat(&self, beat: f64) -> Option<f64> {
+        self.grid.as_ref().map(|grid| timeline::at_timeline_beat(self.edit.as_deref(), grid, beat))
+    }
+
     fn mark(&self, frame: f64) -> Mark {
         Mark { beat: self.grid.as_ref().map(|grid| non_negative(grid.beat(frame))), ms: non_negative(frame * 1000.0 / self.rate) }
     }
@@ -60,6 +81,15 @@ impl Engine {
     pub(super) fn load(&mut self, command: &Command, spec: LoadSpec) {
         if spec.beats_without_grid() {
             return self.fail(command, ErrorCode::InvalidValue, "a deck loaded without a beat grid takes no beat positions and no saved loops".into());
+        }
+        if let Some(regions) = &spec.edit {
+            let checked = match &spec.grid {
+                Some(grid) => edit::check(regions, &grid::GridSpec::of(grid)),
+                None => Err("a deck loaded without a beat grid takes no edit list".into()),
+            };
+            if let Err(message) = checked {
+                return self.fail(command, ErrorCode::InvalidValue, message);
+            }
         }
         let slot = &mut self.slots[spec.index];
         slot.generation += 1;
@@ -115,9 +145,12 @@ impl Engine {
             let begin = at(&slot, Some(saved.start)).unwrap_or(0.0);
             slot.saved_loops[saved.index.get() as usize - 1] = slot.grid.as_ref().map(|grid| (begin, grid.at(grid.beat(begin) + saved.beats.get())));
         }
-        slot.target = start;
+        slot.edit = slot.grid.as_ref().zip(spec.edit.as_ref()).map(|(grid, regions)| Arc::new(EditList::new(&edit::pairs(regions), grid)));
+        // With an edit list the deck starts at the first timeline occurrence of `start`, or at the timeline's start.
+        slot.target = slot.landing(start).unwrap_or(0.0);
+        let start = timeline::source(slot.edit.as_deref(), slot.target).0;
         let beat_frames = slot.beat_frames();
-        let (worker, ring) = render::spawn(Arc::new(stems), slot.grid.clone(), self.rate, slot.epoch, start, inline, self.withdrawn_tx.clone());
+        let (worker, ring) = render::spawn(Arc::new(stems), slot.grid.clone(), slot.edit.clone(), self.rate, slot.epoch, slot.target, inline, self.withdrawn_tx.clone());
         let rt = RtDeck::new(ring, beat_frames, slot.grid.clone(), slot.downbeat, slot.beats_per_bar);
         if slip {
             worker.event(0, NO_ACK, DeckEvent::Slip(true));
@@ -161,9 +194,10 @@ impl Engine {
         }
     }
 
-    /// Where `at` falls on the engine's clock. A beat of a playing deck is resolved now, at the deck's current ratio.
+    /// Where `at` falls on the engine's clock. A beat of a playing deck is resolved now, at the deck's current ratio: a
+    /// source beat at its next timeline occurrence after the playhead, a timeline beat where the timeline has it.
     pub(super) fn resolve_at(&mut self, command: &Command) -> Result<Option<u64>, ()> {
-        let (deck, beat) = match command.at {
+        let (deck, beat, on_timeline) = match command.at {
             None => return Ok(None),
             Some(At::Frame(at)) => return Ok(Some(at.frame)),
             Some(At::Clock(at)) => {
@@ -171,9 +205,8 @@ impl Engine {
                 self.clock_key = Some(key);
                 return Ok(Some(frame));
             }
-            Some(At::Beat(at)) => (at.deck, at.beat.get()),
-            // Without an edit list a deck's timeline is its source.
-            Some(At::TimelineBeat(at)) => (at.deck, at.timeline_beat.get()),
+            Some(At::Beat(at)) => (at.deck, at.beat.get(), false),
+            Some(At::TimelineBeat(at)) => (at.deck, at.timeline_beat.get(), true),
         };
         let index = deck.get() as usize - 1;
         let now = self.frame();
@@ -195,16 +228,38 @@ impl Engine {
             self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, message, Some(deck));
             return Err(());
         }
-        let grid = slot.grid.as_ref().expect("checked above");
-        let ahead = (grid.at(beat) - self.predicted(index, now)) / slot.ratio().max(0.1);
+        let here = self.predicted_line(index, now);
+        let target = match &slot.edit {
+            Some(edit) if !on_timeline => {
+                let grid = slot.grid.as_ref().expect("checked above");
+                let frame = grid.at(beat);
+                // The next region that plays the beat after the playhead.
+                let next = (0..edit.len()).map(|region| (region, edit.span(region))).find(|(region, span)| span.start <= frame && frame < span.end && edit.timeline(frame, *region) > here);
+                match next {
+                    Some((region, _)) => edit.timeline(frame, region),
+                    None => {
+                        self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "the beat does not play again on the deck's edit list", Some(deck));
+                        return Err(());
+                    }
+                }
+            }
+            _ => slot.at_line_beat(beat).expect("checked above"),
+        };
+        let ahead = (target - here) / slot.ratio().max(0.1);
         Ok(Some(now + ahead.max(0.0).round() as u64))
     }
 
-    /// Where the deck will be at an engine frame, if its tempo and direction stay as they are and it does not loop.
+    /// Where the deck will be at an engine frame, as a source frame, if its tempo and direction stay as they are and it
+    /// does not loop.
     pub(super) fn predicted(&self, index: usize, frame: u64) -> f64 {
+        timeline::source(self.slots[index].edit.as_deref(), self.predicted_line(index, frame)).0
+    }
+
+    /// `predicted` on the timeline: the source frame without an edit list.
+    pub(super) fn predicted_line(&self, index: usize, frame: u64) -> f64 {
         let slot = &self.slots[index];
         let moved = slot.transport.consumed_at(frame) as f64 - slot.transport.consumed_at(self.frame()) as f64;
-        (slot.position() + slot.direction() * moved).clamp(0.0, slot.frames())
+        (slot.line() + slot.direction() * moved).clamp(0.0, slot.end())
     }
 
     /// Sends an event to the deck's worker for the deck frame that `frame` is.
@@ -252,47 +307,80 @@ impl Engine {
         self.raw(None, Op::Pause { deck: index });
     }
 
-    /// Starts a new epoch from the frame the callback has reached.
-    fn reposition(&mut self, index: usize, frame: f64, keep: bool, shadow: Option<f64>, then: Option<DeckEvent>) {
+    /// Starts a new epoch at timeline frame `line` from the frame the callback has reached.
+    fn reposition(&mut self, index: usize, line: f64, keep: bool, shadow: Option<f64>, then: Option<DeckEvent>) {
+        self.new_epoch(index, line, keep, shadow, then, None);
+    }
+
+    /// `reposition`, which with `edit` also gives the worker the deck's new edit list (on the slot already) for the
+    /// new epoch.
+    pub(super) fn new_epoch(&mut self, index: usize, line: f64, keep: bool, shadow: Option<f64>, then: Option<DeckEvent>, edit: Option<Option<Arc<EditList>>>) {
         let now = self.frame();
         let played = self.slots[index].transport.consumed_at(now) / BLOCK as u64;
         let slot = &mut self.slots[index];
-        slot.target = frame.clamp(0.0, slot.frames());
+        slot.target = line.clamp(0.0, slot.end());
         slot.epoch += 1;
+        if !keep {
+            // A seek drops the loop.
+            slot.loop_sent = None;
+        }
         slot.waiting = None;
         slot.transport.restart(now);
         if let Some(worker) = &slot.worker {
-            worker.reposition(Reposition { epoch: slot.epoch, frame: slot.target, keep: keep.then_some(played), shadow, then });
+            let reposition = Reposition { epoch: slot.epoch, frame: slot.target, keep: keep.then_some(played), shadow, then };
+            match edit {
+                Some(edit) => worker.set_edit(edit, reposition),
+                None => worker.reposition(reposition),
+            }
         }
         let epoch = slot.epoch;
         self.raw(None, Op::Seek { deck: index, epoch });
     }
 
-    /// Moves the playhead, and slip's shadow with it; the deck counts from zero again and drops its loop and pending
-    /// events, but not its tempo.
-    pub(super) fn seek_to(&mut self, index: usize, frame: f64) {
-        let from = self.predicted(index, self.frame());
-        let shadow = self.slots[index].shadow().map(|shadow| (shadow + frame - from).max(0.0));
+    /// Moves the playhead to timeline frame `line`, and slip's shadow with it; the deck counts from zero again and drops
+    /// its loop and pending events, but not its tempo.
+    pub(super) fn seek_to(&mut self, index: usize, line: f64) {
+        let from = self.predicted_line(index, self.frame());
+        let shadow = self.slots[index].shadow().map(|shadow| (shadow + line - from).max(0.0));
         // The seek drops the worker's pending events; the deck keeps the tempo it was last given, sync's included.
         let tempo = DeckEvent::Tempo(self.slots[index].tempo);
-        self.reposition(index, frame, false, shadow, Some(tempo));
+        self.reposition(index, line, false, shadow, Some(tempo));
+    }
+
+    /// Seeks to the first timeline occurrence of source frame `frame`; `invalid_value` when no region holds it.
+    fn seek_source(&mut self, command: &Command, index: usize, frame: f64) -> bool {
+        match self.slots[index].landing(frame) {
+            Some(line) => {
+                self.seek_to(index, line);
+                true
+            }
+            None => {
+                self.outside_edit(command, index);
+                false
+            }
+        }
+    }
+
+    pub(super) fn outside_edit(&mut self, command: &Command, index: usize) {
+        self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "no region of the deck's edit list plays that position", Some(deck_of(index)));
     }
 
     /// Applies a performance event at once: a new epoch at the callback's position that keeps the loop, the pending
     /// events and slip's shadow, so it is heard within one device buffer.
     fn at_once(&mut self, index: usize, event: DeckEvent) {
-        let (frame, shadow) = (self.predicted(index, self.frame()), self.slots[index].shadow());
-        self.reposition(index, frame, true, shadow, Some(event));
+        let (line, shadow) = (self.predicted_line(index, self.frame()), self.slots[index].shadow());
+        self.reposition(index, line, true, shadow, Some(event));
     }
 
-    /// The first beat the deck reaches at or after the render-ahead horizon, and the engine frame it reaches it at.
+    /// The first timeline beat the deck reaches at or after the render-ahead horizon, and the engine frame it reaches
+    /// it at.
     fn next_beat(&self, index: usize) -> (f64, u64) {
         let slot = &self.slots[index];
-        let grid = slot.grid.as_ref().expect("only a gridded deck quantizes");
         let horizon = self.frame() + TARGET_AHEAD as u64 + self.info.granted_frames as u64;
-        let there = self.predicted(index, horizon);
-        let beat = grid.beat(there).ceil();
-        (beat, horizon + ((grid.at(beat) - there) / slot.ratio().max(0.01)).max(0.0).round() as u64)
+        let there = self.predicted_line(index, horizon);
+        let beat = slot.line_beat(there).expect("only a gridded deck quantizes").ceil();
+        let at = slot.at_line_beat(beat).expect("only a gridded deck quantizes");
+        (beat, horizon + ((at - there) / slot.ratio().max(0.01)).max(0.0).round() as u64)
     }
 
     /// Whether the deck moves forward at `frame`, so that a jump can wait for a beat.
@@ -301,24 +389,33 @@ impl Engine {
         slot.transport.playing_at(self.frame()) && !slot.backwards()
     }
 
-    pub(super) fn seek(&mut self, command: &Command, deck: Deck, to: SignedPosition, relative: bool, quantize: Option<bool>) {
+    /// `deck.seek`: a relative offset moves along the timeline; an absolute position is a source position that lands
+    /// on its first timeline occurrence, or with `timeline` a position on the timeline.
+    pub(super) fn seek(&mut self, command: &Command, deck: Deck, to: SignedPosition, relative: bool, quantize: Option<bool>, on_timeline: bool) {
         let Some(index) = self.loaded(command, deck) else { return };
         let slot = &self.slots[index];
         let quantize = quantize.unwrap_or(slot.quantize);
         if (quantize || matches!(to, SignedPosition::Beat(_))) && slot.grid.is_none() {
             return self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "the deck has no beat grid", Some(deck));
         }
-        let now = self.predicted(index, self.frame());
+        let now = self.predicted_line(index, self.frame());
         let target = if relative {
             match to {
                 SignedPosition::Frame(p) => now + p.frame as f64,
                 SignedPosition::Ms(p) => now + p.ms * slot.rate() / 1000.0,
-                SignedPosition::Beat(p) => slot.grid.as_ref().map_or(now, |grid| grid.at(grid.beat(now) + p.beat)),
+                SignedPosition::Beat(p) => slot.line_beat(now).and_then(|beat| slot.at_line_beat(beat + p.beat)).unwrap_or(now),
             }
         } else {
-            match to.absolute().and_then(|position| slot.position_frames(position)) {
-                Some(frame) => frame,
-                None => return self.fail(command, ErrorCode::InvalidValue, "an absolute seek position is never negative".into()),
+            let Some(position) = to.absolute() else {
+                return self.fail(command, ErrorCode::InvalidValue, "an absolute seek position is never negative".into());
+            };
+            match (position, on_timeline) {
+                (Position::Beat(p), true) => slot.at_line_beat(p.beat.get()).expect("checked above"),
+                (position, true) => slot.position_frames(position).expect("frames and ms are positions on any deck"),
+                (position, false) => match slot.position_frames(position).and_then(|frame| slot.landing(frame)) {
+                    Some(line) => line,
+                    None => return self.outside_edit(command, index),
+                },
             }
         };
         self.slots[index].preview = None;
@@ -326,8 +423,8 @@ impl Engine {
             self.seek_to(index, target);
             return self.ack(command);
         }
-        let grid = self.slots[index].grid.clone().expect("checked above");
-        let (here, there) = (grid.beat(now), grid.beat(target));
+        let slot = &self.slots[index];
+        let (here, there) = (slot.line_beat(now).expect("checked above"), slot.line_beat(target).expect("checked above"));
         // An absolute target snaps to the nearest beat; an offset is a whole number of beats.
         let to_beat = |from: f64| if relative { from + (there - here).round() } else { there.round() };
         if self.rolling_forward(index) {
@@ -335,7 +432,8 @@ impl Engine {
             self.deck_event(index, frame, DeckEvent::BeatJump { from: beat, to: to_beat(beat) });
             return self.ack_at(command, frame);
         }
-        self.seek_to(index, grid.at(to_beat(here)));
+        let landing = self.slots[index].at_line_beat(to_beat(here)).expect("checked above");
+        self.seek_to(index, landing);
         self.ack(command);
     }
 
@@ -354,7 +452,7 @@ impl Engine {
                 worker.bend(delta * BEND_MS_PER_TICK * rate / 1000.0);
             }
         } else {
-            let target = self.predicted(index, self.frame()) + delta * SEARCH_MS_PER_TICK * rate / 1000.0;
+            let target = self.predicted_line(index, self.frame()) + delta * SEARCH_MS_PER_TICK * rate / 1000.0;
             self.seek_to(index, target);
         }
         self.ack(command);
@@ -460,11 +558,14 @@ impl Engine {
         if self.slots[index].sync != SyncMode::Phase {
             return;
         }
-        let Some(grid) = self.slots[index].grid.clone() else { return };
+        if self.slots[index].grid.is_none() {
+            return;
+        }
         let playing = self.slots[index].transport.playing_at(frame);
         let consumed = self.slots[index].transport.consumed_at(frame);
         let extra = if playing { next_block(consumed) - consumed } else { 0 };
-        let position = self.predicted(index, frame) + self.slots[index].ratio() * extra as f64;
+        // On the timeline: regions are whole bars, so its beat phase is the source's.
+        let position = self.predicted_line(index, frame) + self.slots[index].ratio() * extra as f64;
         let fraction = if self.slots[index].sync_clock {
             let Some(fraction) = self.clock_fraction(index, frame + extra) else { return };
             fraction
@@ -473,8 +574,10 @@ impl Engine {
             let Some(master_grid) = self.slots[master].grid.clone().filter(|_| self.slots[master].transport.playing_at(frame)) else { return };
             master_grid.beat(self.predicted(master, frame + extra)).rem_euclid(1.0)
         };
-        let target = (grid.beat(position) - fraction).round() + fraction;
-        let landing = grid.at(target.max(0.0)).clamp(0.0, self.slots[index].frames());
+        let slot = &self.slots[index];
+        let beat = slot.line_beat(position).expect("checked above");
+        let target = (beat - fraction).round() + fraction;
+        let landing = slot.at_line_beat(target.max(0.0)).expect("checked above").clamp(0.0, slot.end());
         if (landing - position).abs() <= 2.0 {
             return;
         }
@@ -514,7 +617,9 @@ impl Engine {
             }
             CueAction::Press => {
                 let playing = self.slots[index].transport.playing_at(now);
-                self.seek_to(index, self.slots[index].cue_point);
+                if !self.seek_source(command, index, self.slots[index].cue_point) {
+                    return;
+                }
                 if playing {
                     self.pause_now(index);
                     self.slots[index].preview = None;
@@ -526,7 +631,9 @@ impl Engine {
             CueAction::Release => {
                 if self.slots[index].preview == Some(Preview::Cue) {
                     self.pause_now(index);
-                    self.seek_to(index, self.slots[index].cue_point);
+                    if !self.seek_source(command, index, self.slots[index].cue_point) {
+                        return;
+                    }
                     self.slots[index].preview = None;
                 }
             }
@@ -560,7 +667,12 @@ impl Engine {
         let now = self.frame();
         let slot = &self.slots[index];
         let (playing, hold, quantized, held, preview) = (slot.transport.playing_at(now), slot.slip, slot.quantize && slot.grid.is_some(), slot.held, slot.preview);
-        match (action, slot.hotcues[cue]) {
+        // A hot cue lands on the first timeline occurrence of its source frame.
+        let landing = slot.hotcues[cue].map(|frame| slot.landing(frame));
+        if action == PressAction::Press && landing == Some(None) {
+            return self.outside_edit(command, index);
+        }
+        match (action, landing.flatten()) {
             (PressAction::Press, None) => {
                 self.slots[index].hotcues[cue] = Some(self.predicted(index, now));
                 self.ack(command);
@@ -571,7 +683,7 @@ impl Engine {
                     self.slots[index].held = Some(cue);
                 }
                 if quantized && self.rolling_forward(index) {
-                    let target = self.slots[index].beat(frame);
+                    let target = self.slots[index].line_beat(frame).expect("a quantized deck has a grid");
                     let (beat, at) = self.next_beat(index);
                     self.deck_event(index, at, DeckEvent::HotCue { landing: Landing::Beats { from: beat, to: target }, hold });
                     return self.ack_at(command, at);
@@ -618,12 +730,49 @@ impl Engine {
         self.loop_command(command, deck, at, DeckEvent::LoopSet { beats, start, enable });
     }
 
-    /// A loop command, which a gridless deck refuses.
+    /// A loop command, which a gridless deck refuses, and which with an edit list must leave the loop inside the region
+    /// the playhead is in.
     pub(super) fn loop_command(&mut self, command: &Command, deck: Deck, at: Option<u64>, event: DeckEvent) {
-        if !matches!(event, DeckEvent::LoopClear) && self.gridded(command, deck).is_none() {
-            return;
+        let index = deck.get() as usize - 1;
+        if !matches!(event, DeckEvent::LoopClear) {
+            if self.gridded(command, deck).is_none() {
+                return;
+            }
+            let frame = at.unwrap_or(self.frame());
+            let after = self.loop_after(index, frame, event);
+            let slot = &self.slots[index];
+            if let Some(((start, end), edit)) = after.zip(slot.edit.as_ref()) {
+                if !edit.holds(edit.region_at(self.predicted_line(index, frame)), start, end) {
+                    return self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "a loop must lie inside the region of the edit list the playhead is in", Some(deck));
+                }
+            }
+            if !matches!(event, DeckEvent::LoopRoll { .. } | DeckEvent::LoopActive(_)) {
+                self.slots[index].loop_sent = after;
+            }
+        } else {
+            self.slots[index].loop_sent = None;
         }
         self.deck_event_command(command, deck, at, event, |_| {});
+    }
+
+    /// The loop a loop command leaves, as source frames, when it sets, moves, resizes, activates or rolls one. A roll's
+    /// loop is the one it plays while it is on.
+    fn loop_after(&self, index: usize, frame: u64, event: DeckEvent) -> Option<(f64, f64)> {
+        let slot = &self.slots[index];
+        let grid = slot.grid.as_ref()?;
+        let after = |start: f64, beats: f64| (start, grid.at(grid.beat(start) + beats));
+        let current = slot.loop_sent;
+        match event {
+            DeckEvent::LoopSet { beats, start, .. } => Some(after(start.unwrap_or_else(|| self.predicted(index, frame)), beats)),
+            DeckEvent::LoopActive(true) => current,
+            DeckEvent::LoopResize(factor) => current.map(|(start, end)| after(start, ((grid.beat(end) - grid.beat(start)) * factor).clamp(0.0625, 64.0))),
+            DeckEvent::LoopMove(beats) => current.map(|(start, end)| (grid.at(grid.beat(start) + beats), grid.at(grid.beat(end) + beats))),
+            DeckEvent::LoopRoll { beats, on: true } => {
+                let anchor = grid.beat(self.predicted(index, frame));
+                Some(after(grid.at((anchor / beats).floor() * beats), beats))
+            }
+            _ => current,
+        }
     }
 
     pub(super) fn saved_loop_set(&mut self, command: &Command, deck: Deck, saved: usize, value: Option<SavedLoop>) {
@@ -650,16 +799,26 @@ impl Engine {
         };
         let beats = (slot.beat(end) - slot.beat(start)).clamp(0.0625, 64.0);
         let set = DeckEvent::LoopSet { beats, start: Some(start), enable: true };
+        // With an edit list the loop plays where its start first plays, and must lie inside that region.
+        let landing = match &slot.edit {
+            None => start,
+            Some(edit) => match edit.first(start).filter(|region| edit.holds(*region, start, end)) {
+                Some(region) => edit.timeline(start, region),
+                None => return self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "no region of the deck's edit list holds the saved loop", Some(deck)),
+            },
+        };
         if slot.quantize && self.rolling_forward(index) {
-            let target = slot.beat(start);
+            let target = slot.line_beat(landing).expect("checked above");
             let (beat, at) = self.next_beat(index);
             self.deck_event(index, at, set);
             self.deck_event(index, at, DeckEvent::HotCue { landing: Landing::Beats { from: beat, to: target }, hold: false });
+            self.slots[index].loop_sent = Some((start, end));
             return self.ack_at(command, at);
         }
-        self.seek_to(index, start);
+        self.seek_to(index, landing);
         let now = self.frame();
         self.deck_event(index, now, set);
+        self.slots[index].loop_sent = Some((start, end));
         self.ack(command);
     }
 

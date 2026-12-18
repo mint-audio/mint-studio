@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-suggest-stop-preview"
+description = "Enables the suggest_stop_preview command without any pre-configured scope."
+commands.allow = ["suggest_stop_preview"]
+
+[[permission]]
+identifier = "deny-suggest-stop-preview"
+description = "Denies the suggest_stop_preview command without any pre-configured scope."
+commands.deny = ["suggest_stop_preview"]

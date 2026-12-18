@@ -10,20 +10,19 @@ export type MixerPage = StripPage | DeskPage;
 
 export interface PageSpec {
   readonly id: MixerPage;
-  /** The page bar's text, and its short form for a narrow bar. */
+  /** The page switch's text. */
   readonly label: string;
-  readonly short: string;
-  /** What the page holds, for its accessible name and the hint bar. */
+  /** What the page holds, for its accessible name, the menu and the hint bar. */
   readonly title: string;
 }
 
 export const PAGES: readonly PageSpec[] = [
-  { id: "eq", label: "EQ", short: "EQ", title: "EQ and kills" },
-  { id: "gain", label: "Gain", short: "Gain", title: "Trim, gain and filter" },
-  { id: "route", label: "FX", short: "FX", title: "Effect sends and crossfader assign" },
-  { id: "stems", label: "Stems", short: "Stm", title: "Stem levels and kills" },
-  { id: "pads", label: "Pads", short: "Pads", title: "Pad grid rows" },
-  { id: "master", label: "Master", short: "Mst", title: "Master, headphones, crossfader curve, master effects and recording" },
+  { id: "eq", label: "EQ", title: "EQ, kills and filter" },
+  { id: "gain", label: "Gain", title: "Trim and gain" },
+  { id: "route", label: "FX", title: "Effect sends and crossfader assign" },
+  { id: "stems", label: "Stems", title: "Stem levels and kills" },
+  { id: "pads", label: "Pads", title: "Pad grid rows" },
+  { id: "master", label: "Master", title: "Master, headphones, crossfader curve, master effects and recording" },
 ];
 
 export const isStripPage = (page: MixerPage): page is StripPage => page !== "pads" && page !== "master";
@@ -70,8 +69,14 @@ export type XfadeSide = "left" | "center" | "right";
 
 export const xfadeSide = (value: ControlValue | undefined): XfadeSide => (value === "left" || value === "right" ? value : "center");
 
-/** The strip's short crossfader tag: "XF A", "XF B" or "Thru". */
+/** The strip head's crossfader tag: "XF A", "XF B" or "Thru". */
 export const sideText = (side: XfadeSide): string => (side === "left" ? "XF A" : side === "right" ? "XF B" : "Thru");
+
+/** A channel fader's level in words, to the tenth of a percent the fine step moves it: "Channel A, 100%", "Channel A, 99.9%". */
+export function faderText(letter: string, value: number): string {
+  const tenths = Math.round(value * 1000) / 10;
+  return `Channel ${letter}, ${Number.isInteger(tenths) ? tenths : tenths.toFixed(1)}%`;
+}
 
 /** Where the crossfader is, in words: "centred", "40% toward side B". */
 export function crossfaderText(value: number): string {

@@ -11,8 +11,16 @@ export interface SecondsView {
 
 export const xOf = (view: SecondsView, seconds: number): number => ((seconds - view.from) / (view.to - view.from)) * view.width;
 
-const fontOf = (context: CanvasRenderingContext2D, size: number, weight = 600) =>
-  `${weight} ${size}px ${getComputedStyle(context.canvas).fontFamily || "sans-serif"}`;
+const families = new WeakMap<object, string>();
+/** The canvas's font, its family read once per canvas (a style read inside the frame loop would force a style recalculation). */
+const fontOf = (context: CanvasRenderingContext2D, size: number, weight = 600) => {
+  let family = families.get(context.canvas);
+  if (family === undefined) {
+    family = (context.canvas instanceof HTMLCanvasElement ? getComputedStyle(context.canvas).fontFamily : "") || "sans-serif";
+    families.set(context.canvas, family);
+  }
+  return `${weight} ${size}px ${family}`;
+};
 
 /** A beat line the grid would draw: its x, and whether it starts a bar or a phrase (four bars). */
 export interface GridLine {
@@ -47,21 +55,34 @@ export function gridLines(grid: BeatGrid, view: SecondsView, beatTime: (beat: nu
   return lines;
 }
 
-/** Beat lines, stronger bar lines, strongest phrase lines; bar numbers along the bottom, every bar when there is room, else every 4. */
-export function drawGrid(context: CanvasRenderingContext2D, lines: readonly GridLine[], view: SecondsView, palette: Palette, pxPerBar: number): void {
+/**
+ * Beat lines, stronger bar lines, strongest phrase lines (2 px), all full height so a kick can be checked against them at 1 ms steps; bar
+ * numbers along the bottom on a dark plate (DESIGN.md: downbeat numbers every 4 bars at zoom), every bar when bars are wide, every 16 when
+ * zoomed far out. `labelPx` is the numbers' size (at least the `sm` text size).
+ */
+export function drawGrid(context: CanvasRenderingContext2D, lines: readonly GridLine[], view: SecondsView, palette: Palette, pxPerBar: number, labelPx: number): void {
+  const beat = alpha(palette.text, 0.2);
+  const bar = alpha(palette.text, 0.55);
+  const phrase = alpha(palette.text, 0.85);
   for (const line of lines) {
-    context.fillStyle = line.kind === "phrase" ? alpha(palette.text, 0.38) : line.kind === "bar" ? alpha(palette.text, 0.2) : alpha(palette.text, 0.08);
-    context.fillRect(line.x - 0.5, 0, 1, view.height);
+    context.fillStyle = line.kind === "phrase" ? phrase : line.kind === "bar" ? bar : beat;
+    if (line.kind === "phrase") context.fillRect(line.x - 1, 0, 2, view.height);
+    else context.fillRect(line.x - 0.5, 0, 1, view.height);
   }
-  if (view.height < 24) return;
-  context.font = fontOf(context, 10);
+  if (view.height < labelPx + 8) return;
+  context.font = fontOf(context, labelPx, 700);
   context.textBaseline = "bottom";
   context.textAlign = "left";
-  const every = pxPerBar >= 30 ? 1 : pxPerBar * 4 >= 30 ? 4 : 16;
+  const every = pxPerBar >= labelPx * 3.5 ? 1 : pxPerBar * 4 >= labelPx * 3 ? 4 : 16;
+  const plate = alpha(palette.bg, 0.78);
   for (const line of lines) {
     if (line.kind === "beat" || line.bar < 1 || (line.bar - 1) % every !== 0) continue;
-    context.fillStyle = line.kind === "phrase" ? alpha(palette.text, 0.8) : alpha(palette.muted, 0.7);
-    context.fillText(String(line.bar), line.x + 3, view.height - 2);
+    const text = String(line.bar);
+    const width = context.measureText(text).width + 6;
+    context.fillStyle = plate;
+    context.fillRect(line.x + 1, view.height - labelPx - 4, width, labelPx + 4);
+    context.fillStyle = line.kind === "phrase" ? palette.text : alpha(palette.text, 0.8);
+    context.fillText(text, line.x + 4, view.height - 2);
   }
 }
 
@@ -227,7 +248,10 @@ export interface SectionBlock {
   readonly energy: number;
 }
 
-/** The sections strip: one block per section filled with `accent` by energy (15–60 %), its kind as text or its first letter. */
+/**
+ * The sections strip: one block per section filled with `accent` by energy (15–35 %, the low half of DESIGN.md's 15–60 % so the waveform
+ * stays the loudest thing in the lane), its kind as text or its first letter.
+ */
 export function drawSections(context: CanvasRenderingContext2D, view: SecondsView, blocks: readonly SectionBlock[], palette: Palette): void {
   context.font = fontOf(context, Math.min(10, view.height - 3), 700);
   context.textBaseline = "middle";
@@ -236,7 +260,7 @@ export function drawSections(context: CanvasRenderingContext2D, view: SecondsVie
     const a = Math.round(xOf(view, block.from));
     const b = Math.round(xOf(view, block.to));
     if (b < 0 || a > view.width || b - a < 1) continue;
-    context.fillStyle = alpha(palette.accent, 0.15 + Math.max(0, Math.min(1, block.energy)) * 0.45);
+    context.fillStyle = alpha(palette.accent, 0.15 + Math.max(0, Math.min(1, block.energy)) * 0.2);
     context.fillRect(a, 0, b - a - 1, view.height);
     const room = b - a - 6;
     const full = context.measureText(block.label).width;

@@ -99,7 +99,7 @@ fn port_file_is_private_valid_and_removed_on_exit() {
 fn requests_round_trip_with_ids_and_audit() {
     let app = app();
     let attached = attach(app.dir.path(), &cli()).unwrap();
-    assert_eq!((attached.workspace(), attached.app_version(), attached.registry_revision()), (Workspace::Studio, "0.1.0-test", 1));
+    assert_eq!((attached.workspace(), attached.app_version(), attached.registry_revision()), (Workspace::Studio, "0.1.0-test", mint_studio_control::Registry::shipped().revision()));
     let request = Request { id: Some(RequestId::Text("rate-1".into())), ..Request::new("track.rate", json!({"uids": [T1], "rating": 4})) };
     let response = attached.request(request).unwrap();
     assert_contract(&response);
@@ -289,4 +289,79 @@ fn mcp_attaches_through_the_channel() {
     assert_eq!(replies[0]["result"]["structuredContent"]["decks"][0]["deck"], json!(1));
     assert_eq!(replies[1]["result"]["structuredContent"]["error"]["code"], json!("refused_read_only"));
     assert!(app.fake.state.lock().unwrap().engine_log.is_empty());
+}
+
+#[test]
+fn a_hello_trickled_byte_by_byte_still_meets_the_deadline() {
+    let app = app_with(Fake::new(), |o| o.handshake_timeout = Duration::from_millis(400));
+    let (mut stream, mut reader, _) = raw(app.dir.path());
+    let started = Instant::now();
+    let trickle = thread::spawn(move || {
+        // One byte every 50 ms never trips a per-read timeout of 400 ms.
+        while stream.write_all(b" ").is_ok() && started.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    assert_eq!(read_message(&mut reader), json!({"type": "closing", "reason": "timeout"}));
+    assert!(started.elapsed() < Duration::from_millis(1500), "closed after {:?}", started.elapsed());
+    trickle.join().unwrap();
+}
+
+#[test]
+fn connections_without_a_hello_do_not_take_client_slots() {
+    let app = app();
+    let waiting: Vec<_> = (0..12).map(|_| raw(app.dir.path())).collect();
+    let clients: Vec<_> = (0..8).map(|_| attach(app.dir.path(), &cli()).expect("a slot for a client with the token")).collect();
+    assert!(matches!(attach(app.dir.path(), &cli()), Err(AttachError::Refused(CloseReason::TooManyClients))));
+    drop((waiting, clients));
+}
+
+/// A pid that has exited: a child that ran and was waited for.
+fn dead_pid() -> u32 {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(std::process::Stdio::null()).spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    pid
+}
+
+/// A listener on a free port that answers every connection's first line with `closing {auth_failed}` and counts the
+/// lines it was sent.
+fn imposter() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = heard.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_ok() {
+                log.lock().unwrap().push(line);
+                let _ = (&stream).write_all(b"{\"type\":\"closing\",\"reason\":\"auth_failed\"}\n");
+            }
+        }
+    });
+    (port, heard)
+}
+
+#[test]
+fn a_port_file_of_a_gone_app_is_stale_whoever_holds_its_port() {
+    let (port, heard) = imposter();
+    let dir = tempfile::tempdir().unwrap();
+    let app = app();
+    let mut port_file = read_port_file(&port_file_path(app.dir.path())).unwrap().unwrap();
+    port_file.port = port;
+    port_file.pid = dead_pid();
+    write_port_file(&port_file_path(dir.path()), &port_file).unwrap();
+    assert!(matches!(attach(dir.path(), &cli()), Err(AttachError::NoApp)));
+    assert!(heard.lock().unwrap().is_empty(), "the hello and its token went to a port the gone app no longer holds");
+    let audit = Arc::new(|_: &AuditEntry| {});
+    let fresh = serve_channel(app.exec.clone(), dir.path(), ServeOptions::new(dir.path(), audit.clone())).expect("a stale port file does not block the channel");
+    drop(fresh);
+
+    // A live pid whose port refuses its own token is not that app either.
+    port_file.pid = std::process::id();
+    write_port_file(&port_file_path(dir.path()), &port_file).unwrap();
+    let fresh = serve_channel(app.exec.clone(), dir.path(), ServeOptions::new(dir.path(), audit)).expect("a refusal is not the app that wrote the token");
+    drop(fresh);
 }

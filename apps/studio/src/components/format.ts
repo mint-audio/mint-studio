@@ -51,11 +51,6 @@ export function camelot(key: string | undefined): Camelot | null {
   return minor ? { number: MAJOR_CAMELOT[(pitch + 3) % 12]!, letter: "A" } : { number: MAJOR_CAMELOT[pitch]!, letter: "B" };
 }
 
-export function formatCamelot(key: string | undefined): string {
-  const found = camelot(key);
-  return found ? `${found.number}${found.letter}` : key ?? "";
-}
-
 /** Harmonic mixing: the same key, one step around the wheel, or the relative major/minor. */
 export function keysCompatible(a: string | undefined, b: string | undefined): boolean {
   const x = camelot(a);

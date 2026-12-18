@@ -42,6 +42,8 @@ export class MockAnalysis implements AnalysisBridge {
   private readonly hashes = new Map<string, string>();
   /** Generated waveforms, newest last, so the demo keeps a few in memory and not 2,000. */
   private readonly generated = new Map<string, MixWaveform | StemsWaveform>();
+  /** Tracks whose job has passed the `waveform` stage: their mix waveform is in place before the job finishes (docs/analysis.md). */
+  private readonly written = new Set<string>();
   private readonly queue: Job[] = [];
   private running: Job | null = null;
   private serial = 0;
@@ -146,7 +148,10 @@ export class MockAnalysis implements AnalysisBridge {
         this.emit({ type: "analysis.progress", job_id: job.job_id, stage, fraction: Math.min(1, Math.round((fraction + share * part) * 1000) / 1000) });
       }
       fraction += share;
-      if (stage === "waveform") this.emit({ type: "analysis.waveform", job_id: job.job_id, track_hash: hash });
+      if (stage === "waveform") {
+        this.written.add(hash);
+        this.emit({ type: "analysis.waveform", job_id: job.job_id, track_hash: hash });
+      }
     }
     const result = analysisResultOf(entry, new Date(this.now()).toISOString());
     this.results.set(hash, result);
@@ -155,7 +160,8 @@ export class MockAnalysis implements AnalysisBridge {
       content_hash: hash,
       analysis: {
         bpm: result.bpm, key: result.key ? { tonic: result.key.tonic, mode: result.key.mode } : null, energy: result.energy, loudness_lufs: result.loudness.integrated_lufs,
-        grid_trust: result.grid?.trust ?? null, beats_per_bar: result.grid?.beats_per_bar ?? null, analyzed_at: result.analysed_at, analysis_version: result.analysis_version,
+        grid_trust: result.grid?.trust ?? null, beats_per_bar: result.grid?.beats_per_bar ?? null,
+        downbeat_index: result.grid?.downbeat_index ?? null, analyzed_at: result.analysed_at, analysis_version: result.analysis_version,
       },
     });
     this.emit({ type: "analysis.done", job_id: job.job_id, track_hash: hash, cached: false, seconds: Math.round((entry.durationMs / 60_000) * 1.4 * 10) / 10 });
@@ -236,7 +242,7 @@ export class MockAnalysis implements AnalysisBridge {
     await sleep(this.latencyMs);
     const found = this.mixes.get(trackHash);
     if (found) return found;
-    const entry = this.analysedEntry(trackHash) ?? (this.results.has(trackHash) && this.demo ? entryByHash(trackHash) : undefined);
+    const entry = this.analysedEntry(trackHash) ?? ((this.results.has(trackHash) || this.written.has(trackHash)) && this.demo ? entryByHash(trackHash) : undefined);
     if (!entry) throw new AnalysisError("invalid_input", "No mix waveform for this track yet.");
     return this.remember(`mix/${trackHash}`, () => parseWaveformV2(mockMixWaveformV2(shapeOf(entry), entry.sampleRate)) as MixWaveform);
   }
@@ -246,7 +252,8 @@ export class MockAnalysis implements AnalysisBridge {
     const found = this.stems.get(`${trackHash}/${modelId}`);
     if (found) return found;
     const entry = this.demo ? entryByHash(trackHash) : undefined;
-    if (!entry || !entry.hasStems || modelId !== STEM_MODEL) throw new AnalysisError("stems_not_ready", "No stems waveform for this track and model.");
+    // A deck names a stems entry only once its split is done (the mock host splits on load), so any demo track has one for the model.
+    if (!entry || modelId !== STEM_MODEL) throw new AnalysisError("stems_not_ready", "No stems waveform for this track and model.");
     return this.remember(`stems/${trackHash}`, () => parseWaveformV2(mockStemsWaveformV2(shapeOf(entry), entry.sampleRate)) as StemsWaveform);
   }
 

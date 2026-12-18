@@ -16,11 +16,12 @@ export const HANDLERS: Readonly<Record<string, Handler>> = { ...ENGINE_HANDLERS,
 
 /**
  * Commands the Rust executor runs (docs/control.md, Undo: one stack shared with remote clients), whatever the UI could do itself:
- * undoable ones, jobs, and those whose domain the UI cannot reach (offline render, set compile, scripts, inspect, the job table).
+ * undoable ones, jobs, and those whose domain the UI cannot reach (offline render, set compile, scripts, inspect, the job table, and
+ * files by path, which the webview cannot read or hash).
  */
 const EXECUTOR_ONLY = new Set([
   "app.script", "app.undo", "app.redo", "app.inspect", "app.version", "app.jobs", "app.job.cancel", "crate.build", "set.plan", "set.play", "set.stop",
-  "track.relocate", "export.track", "export.set",
+  "track.relocate", "track.lookup", "track.add", "export.track", "export.set",
 ]);
 
 const STORE_CALLS = new Set(["app:load_track", "app:waveform_zoom"]);

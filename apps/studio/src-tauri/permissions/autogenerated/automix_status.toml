@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automix-status"
+description = "Enables the automix_status command without any pre-configured scope."
+commands.allow = ["automix_status"]
+
+[[permission]]
+identifier = "deny-automix-status"
+description = "Denies the automix_status command without any pre-configured scope."
+commands.deny = ["automix_status"]

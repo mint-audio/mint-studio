@@ -2811,6 +2811,7 @@ dependencies = [
  "jsonschema 0.30.0",
  "mint-studio-analysis",
  "mint-studio-automix",
+ "mint-studio-control",
  "mint-studio-engine",
  "mint-studio-hardware",
  "mint-studio-library",
@@ -2823,6 +2824,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tokio",
+ "ulid",
 ]
 
 [[package]]
@@ -2831,6 +2833,20 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "serde",
+]
+
+[[package]]
+name = "mint-studio-control"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.3.4",
+ "jsonschema 0.30.0",
+ "serde",
+ "serde_json",
+ "ulid",
+ "windows 0.62.2",
 ]
 
 [[package]]

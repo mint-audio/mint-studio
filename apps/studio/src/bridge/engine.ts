@@ -234,11 +234,7 @@ export type EngineEvent =
 
 export type EngineEventName = EngineEvent["event"];
 export type EngineEventOf<Name extends EngineEventName> = Extract<EngineEvent, { event: Name }>;
-export type DeckStateEvent = EngineEventOf<"deck.state">;
-export type ClipStateEvent = EngineEventOf<"clip.state">;
-export type ClockStateEvent = EngineEventOf<"clock.state">;
 export type CuesChangedEvent = EngineEventOf<"deck.cues.changed">;
-export type BeatgridChangedEvent = EngineEventOf<"deck.beatgrid.changed">;
 export type ClipCapturedEvent = EngineEventOf<"clip.captured">;
 
 /** A hot cue or saved loop as `deck.load` takes it. */
@@ -358,8 +354,6 @@ export type EngineCommand = EngineCommandBody & { at?: At; tag?: string };
 
 /** One line of an `export.start` script: a whole command message. */
 export type ScriptedCommand = EngineCommand & { v: 1; seq: number; client: Client };
-
-export type EngineCommandName = EngineCommandBody["cmd"];
 
 export class EngineCommandError extends Error {
   constructor(

@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import type { Peak } from "../../bridge/engine";
-import { meterShare, ZERO_DB_SHARE } from "../../components/LevelMeter";
+import { meterShare, ZERO_DB_SHARE } from "../../components/meterScale";
 import { useFrame } from "../../components/useFrame";
 import { useServices } from "../../services";
 import type { MeterFrame } from "../../state/studio";

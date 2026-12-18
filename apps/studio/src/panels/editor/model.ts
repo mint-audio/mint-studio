@@ -230,3 +230,53 @@ export function insertSource(blocks: readonly Block[], at: number, source: Span)
 
 export const sameRegions = (a: readonly EditRegion[] | null, b: readonly EditRegion[] | null): boolean =>
   a === b || (a !== null && b !== null && a.length === b.length && a.every((region, at) => region.source_beat === b[at]!.source_beat && region.beats === b[at]!.beats));
+
+/** Where source bars `source` play on the timeline: one span per stretch of consecutive source bars, in timeline order. */
+export function sourceSpans(blocks: readonly Block[], source: Span): readonly Span[] {
+  const out: Span[] = [];
+  let at = 0;
+  let sourceEnd = -1;
+  for (const block of blocks) {
+    const from = Math.max(block.start, source.from);
+    const to = Math.min(block.start + block.bars, source.to);
+    if (from < to) {
+      const span = { from: at + from - block.start, to: at + to - block.start };
+      const previous = out[out.length - 1];
+      if (previous && previous.to === span.from && sourceEnd === from) out[out.length - 1] = { from: previous.from, to: span.to };
+      else out.push(span);
+      sourceEnd = to;
+    } else {
+      sourceEnd = -1;
+    }
+    at += block.bars;
+  }
+  return out;
+}
+
+const spanText = (span: Span): string => (span.to - span.from === 1 ? `bar ${span.from + 1}` : `bars ${span.from + 1} to ${span.to}`);
+
+/** Removes source bars `source` from the timeline wherever they play (a source selection made on the ruler). */
+export function removeSource(blocks: readonly Block[], source: Span): Outcome {
+  if (source.to <= source.from) return refuse("Select bars first.");
+  const spans = sourceSpans(blocks, source);
+  const label = spanText(source);
+  if (spans.length === 0) return refuse(`Source ${label} are not in the edit: nothing to remove.`);
+  const next: Block[] = [];
+  for (const block of blocks) {
+    const end = block.start + block.bars;
+    if (source.from > block.start) next.push({ start: block.start, bars: Math.min(end, source.from) - block.start });
+    if (source.to < end) next.push({ start: Math.max(block.start, source.to), bars: end - Math.max(block.start, source.to) });
+  }
+  const where = spans.length === 1 ? `timeline ${spanText(spans[0]!)}` : `${spans.length} places in the timeline`;
+  return done(next, spans[0]!.from, null, `Removed source ${label} (${where})`);
+}
+
+/** Whether the blocks play the whole source once, start to end: an edit that changes nothing. */
+export function unchanged(blocks: readonly Block[], bars: Bars): boolean {
+  let at = 0;
+  for (const block of blocks) {
+    if (block.start !== at) return false;
+    at += block.bars;
+  }
+  return at === bars.count;
+}

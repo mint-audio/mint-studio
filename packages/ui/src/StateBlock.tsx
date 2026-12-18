@@ -12,14 +12,15 @@ export interface StateBlockProps {
   readonly children?: ReactNode;
 }
 
-const ICON: Record<PanelState, string> = { pending: "…", empty: "∅", unavailable: "⊘", failed: "⚠" };
+/** The one glyph per state, for any view that draws a state inline (a waveform lane, a rack row) instead of as a block. */
+export const STATE_ICONS: Readonly<Record<PanelState, string>> = { pending: "…", empty: "∅", unavailable: "⊘", failed: "⚠" };
 
 /** The four states are distinct in shape, icon, wording and role (DESIGN.md, States). */
 export function StateBlock({ kind, title, detail, progress, children }: StateBlockProps) {
   const progressText = progress === undefined ? undefined : `${Math.round(progress)}%`;
   return (
     <div className={`studio-state studio-state-${kind}`} role={kind === "failed" ? "alert" : "status"} data-state={kind}>
-      <span className="studio-state-icon" aria-hidden="true">{ICON[kind]}</span>
+      <span className="studio-state-icon" aria-hidden="true">{STATE_ICONS[kind]}</span>
       <div className="studio-state-body">
         <p className="studio-state-title">{title}{progressText ? ` ${progressText}` : ""}</p>
         {detail ? <p className="studio-state-detail">{detail}</p> : null}

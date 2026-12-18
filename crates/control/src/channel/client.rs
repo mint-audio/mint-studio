@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::framing::{read_frame, write_message, FrameError};
-use super::port_file::{port_file_path, read_port_file, PortFile};
+use super::port_file::{pid_alive, port_file_path, read_port_file, PortFile};
 use super::{ChannelError, ChannelVersion, CloseReason, HelloClient, Message};
 use crate::client::ClientKind;
 use crate::events::{ChannelEvent, EventKind};
@@ -77,16 +77,19 @@ fn connect(port_file: &PortFile, timeout: Duration) -> Option<TcpStream> {
     Some(stream)
 }
 
-/// Whether an app answers the port file's port and token.
+/// Whether the port file's app still runs and welcomes its token. Any refusal means another process holds the port:
+/// the app that wrote the token would accept it.
 pub(super) fn probe(port_file: &PortFile, timeout: Duration) -> bool {
+    if !pid_alive(port_file.pid) {
+        return false;
+    }
     let hello = Hello { kind: ClientKind::Cli, name: "mint-studio probe".into(), allow_write: Some(false), allow_live: false, grants: None };
     match handshake(port_file, &hello, timeout) {
         Ok((stream, _)) => {
             let _ = stream.shutdown(Shutdown::Both);
             true
         }
-        Err(AttachError::Refused(_)) => true,
-        Err(AttachError::NoApp) => false,
+        Err(_) => false,
     }
 }
 
@@ -110,9 +113,10 @@ fn handshake(port_file: &PortFile, hello: &Hello, timeout: Duration) -> Result<(
     }
 }
 
-/// Attaches to the app serving `data_dir`, if one answers within 2 s.
+/// Attaches to the app serving `data_dir`, if one answers within 2 s. A port file whose pid is gone is stale: nothing
+/// is sent to its port.
 pub fn attach(data_dir: &Path, hello: &Hello) -> Result<Attached, AttachError> {
-    let port_file = read_port_file(&port_file_path(data_dir)).ok().flatten().ok_or(AttachError::NoApp)?;
+    let port_file = read_port_file(&port_file_path(data_dir)).ok().flatten().filter(|p| pid_alive(p.pid)).ok_or(AttachError::NoApp)?;
     let (stream, welcome) = handshake(&port_file, hello, ANSWER_TIMEOUT)?;
     let Message::Welcome { app_version, workspace, registry_revision, .. } = welcome else { return Err(AttachError::NoApp) };
     stream.set_read_timeout(None).map_err(|_| AttachError::NoApp)?;

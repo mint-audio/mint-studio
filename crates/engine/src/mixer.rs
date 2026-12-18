@@ -907,9 +907,10 @@ impl Mixer {
             if starved {
                 self.telemetry.starved[index].fetch_add(1, Relaxed);
             }
-            // The end of the track, or its start while playing backwards, pauses the deck.
-            let (position, backwards) = (deck.ring.position(), deck.ring.velocity() < 0.0);
-            if deck.playing && ((!backwards && position >= deck.ring.frames as f64) || (backwards && position <= 0.0)) {
+            // The end of the timeline (the track's, or its edit list's), or its start while playing backwards, pauses the
+            // deck.
+            let (line, backwards) = (deck.ring.line(), deck.ring.velocity() < 0.0);
+            if deck.playing && ((!backwards && line >= deck.ring.end()) || (backwards && line <= 0.0)) {
                 deck.playing = false;
             }
             for side in 0..2 {

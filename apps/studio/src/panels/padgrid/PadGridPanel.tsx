@@ -1,5 +1,5 @@
-import { StateBlock } from "@mint-studio/ui";
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { SegmentedControl, StateBlock } from "@mint-studio/ui";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { QUANTIZE_VALUES, type Quantize } from "../../bridge/engine";
 import { EngineGate } from "../../components/EngineGate";
 import { PanelBody } from "../../components/PanelBody";
@@ -17,26 +17,33 @@ import { PadSettings } from "./PadSettings";
 import { padView } from "./padView";
 import { PresetMenu } from "./PresetMenu";
 
+/** A quantize choice's words; a narrow header keeps only the number of bars ("2" for "2 bars"). */
+function QuantizeText({ value }: { value: Quantize }) {
+  const text = QUANTIZE_LABEL[value];
+  const space = text.indexOf(" ");
+  if (space < 0) return <>{text}</>;
+  return <>{text.slice(0, space)}<span className="pad-quantize-unit">{text.slice(space)}</span></>;
+}
+
 function QuantizeSelector() {
   const actions = usePadActions();
   const value = useStudio((state) => gridQuantize(state.controls));
+  const booth = useWorkspaceMode() === "booth";
   return (
-    <div className="pad-seg pad-quantize" role="radiogroup" aria-label="Launch quantize">
-      {QUANTIZE_VALUES.map((one: Quantize) => (
-        <button
-          key={one}
-          type="button"
-          role="radio"
-          className="pad-seg-item"
-          aria-checked={value === one}
-          data-command="grid.quantize"
-          data-hint={`Launches and stops land on the next ${one === "off" ? "block (no quantize)" : QUANTIZE_LABEL[one].toLowerCase()}`}
-          onClick={() => actions.quantize(one)}
-        >
-          {QUANTIZE_LABEL[one]}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl
+      label="Launch quantize"
+      className="pad-quantize"
+      size={booth ? "booth" : "compact"}
+      command="grid.quantize"
+      value={value}
+      onChange={(one) => actions.quantize(one)}
+      options={QUANTIZE_VALUES.map((one: Quantize) => ({
+        value: one,
+        label: <QuantizeText value={one} />,
+        ariaLabel: QUANTIZE_LABEL[one],
+        hint: `Launches and stops land on the next ${one === "off" ? "block (no quantize)" : QUANTIZE_LABEL[one].toLowerCase()}`,
+      }))}
+    />
   );
 }
 
@@ -48,21 +55,23 @@ function Header({ studio: isStudio, captureAvailable, onSettings }: { studio: bo
   const keys = useStore(view, (state) => state.keys);
   const drawer = useStore(view, (state) => state.drawer);
   const nextKeys = KEY_MAP_MODES[(KEY_MAP_MODES.indexOf(keys) + 1) % KEY_MAP_MODES.length]!;
+  const capturing = useStore(view, (state) => state.capturing);
   return (
     <div className="pad-header">
-      <QuantizeSelector />
       <button type="button" className="pad-tool pad-stop-all" aria-label="Stop all pads" data-command="grid.stop_all" data-hint="Stop all pads · Ctrl+. in the grid" onClick={() => actions.stopAll()}>
         <PadIcon name="stop" size={12} />
         <span>Stop all</span>
       </button>
+      <QuantizeSelector />
       <button
         type="button"
         className="pad-tool pad-capture-tool"
         aria-label="Capture from a deck"
+        aria-pressed={capturing}
         aria-disabled={!captureAvailable || undefined}
         data-hint={captureAvailable ? "Capture from a deck into a pad · Alt+C on a pad" : "Capture from a deck"}
         data-hint-disabled="This engine cannot capture clips"
-        onClick={() => (captureAvailable ? actions.armCapture(true) : undefined)}
+        onClick={() => (captureAvailable ? actions.armCapture(!capturing) : undefined)}
       >
         <PadIcon name="capture" size={16} />
         <span>Capture</span>
@@ -112,6 +121,30 @@ function Header({ studio: isStudio, captureAvailable, onSettings }: { studio: bo
   );
 }
 
+/**
+ * Below this width (in rem) the Studio grid with all its row controls and the clip browser do not fit side by side: the row controls then
+ * fold to the stop alone while the browser is open, so no pad is ever scrolled out of view.
+ */
+const FOLD_BELOW_REM = 47;
+
+/** Whether an element is narrower than `rem` root ems, kept current as it resizes. */
+function useNarrower(ref: RefObject<HTMLElement | null>, rem: number, watch: boolean): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!watch || !element || typeof ResizeObserver === "undefined") return undefined;
+    const measure = () => {
+      const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setNarrow(element.clientWidth < rem * root);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, rem, watch]);
+  return watch && narrow;
+}
+
 /** Where the settings popover sits: beside its pad inside the panel, flipped left when the pad is near the right edge. */
 function anchorStyle(container: HTMLElement | null, pad: HTMLElement | null): CSSProperties {
   if (!container || !pad) return { top: 0, left: 0 };
@@ -140,6 +173,7 @@ export function PadGridPanel() {
   const allEmpty = useStudio((state) => Object.values(state.pads).every((cell) => cell.state === "empty" && !cell.pending));
   const container = useRef<HTMLDivElement>(null);
   const [popoverAt, setPopoverAt] = useState<CSSProperties>({});
+  const folded = useNarrower(container, FOLD_BELOW_REM, drawer);
 
   const padElement = useCallback((pad: PadAt) => container.current?.querySelector<HTMLElement>(`[role=gridcell][data-row="${pad.row}"][data-column="${pad.column}"]`) ?? null, []);
   const openSettings = useCallback((pad: PadAt, focusName: boolean) => {
@@ -166,11 +200,16 @@ export function PadGridPanel() {
           <StateBlock kind="unavailable" title="This engine does not support the pad grid" detail="The pad grid needs engine protocol 1.2 with the pad_grid feature. Update the engine to play clips." />
         ) : (
           <div ref={container} className="pad-layout" data-drawer={drawer || undefined}>
-            <div className="pad-main">
+            <div className="pad-main" data-variant={workspace} data-folded={folded || undefined} data-capturing={capturing || undefined}>
               <Header studio={isStudio} captureAvailable={captureAvailable} onSettings={(pad) => openSettings(pad, false)} />
-              <PadGrid studio={isStudio} onSettings={openSettings} onEmptyPad={onEmptyPad} captureAvailable={captureAvailable} />
-              {capturing ? <CaptureStrip /> : allEmpty ? (
-                <p className="pad-empty-note" role="status"><PadIcon name="clips" size={16} /><span><strong>All 64 pads are empty.</strong> Drop a clip or capture from a deck.</span></p>
+              <PadGrid studio={isStudio} onSettings={openSettings} onEmptyPad={onEmptyPad} captureAvailable={captureAvailable} folded={folded} />
+              {capturing ? <CaptureStrip /> : null}
+              {allEmpty && !capturing ? (
+                <p className="pad-empty-note" role="status">
+                  <span className="visually-hidden">All 64 pads are empty. Drop a clip or capture from a deck.</span>
+                  <strong aria-hidden="true">All pads empty</strong>
+                  <span aria-hidden="true">Drop a clip or capture</span>
+                </p>
               ) : null}
             </div>
             {drawer ? <ClipDrawer /> : null}

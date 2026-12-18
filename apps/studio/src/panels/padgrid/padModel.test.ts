@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_PAD, type PadCell } from "../../state/pads";
 import {
-  beatsText, blinkOn, clipPeaks, countdownText, gridColumns, keyForPad, moveCursor, padForKey, padLook, padName, passBeat, passFraction,
+  barsPlayed, beatsText, blinkOn, captureName, clipPeaks, countdownText, fitBars, gridColumns, keyForPad, moveCursor, nameLines, padForKey, padLook, padName, passBeat,
+  passFraction,
 } from "./padModel";
 
 const playing: PadCell = { ...EMPTY_PAD, state: "playing", mode: "loop", beats: 8, followTempo: true, positionBeats: 2, atBeat: null };
@@ -61,6 +62,37 @@ describe("pad model", () => {
     expect(moveCursor({ row: 3, col: 4 }, "End", true, columns)).toEqual({ row: 8, col: 8 });
     expect(moveCursor({ row: 3, col: 4 }, "Home", true, columns)).toEqual({ row: 1, col: 1 });
     expect(gridColumns(true)).toContain("gain");
+  });
+
+  it("keeps Home and End on the row's pads, never its controls", () => {
+    const columns = gridColumns(true);
+    expect(moveCursor({ row: 4, col: 6 }, "Home", false, columns)).toEqual({ row: 4, col: 1 });
+    expect(moveCursor({ row: 4, col: "gain" }, "End", false, columns)).toEqual({ row: 4, col: 8 });
+  });
+
+  it("counts the bars a capture can take before the playhead, as the engine does", () => {
+    expect(barsPlayed({ beat: 9.5, timelineBeat: null, downbeat: 1, beatsPerBar: 4 })).toBe(2);
+    expect(barsPlayed({ beat: 0.5, timelineBeat: null, downbeat: 1, beatsPerBar: 4 })).toBe(0);
+    expect(barsPlayed({ beat: 40, timelineBeat: 12.2, downbeat: 0, beatsPerBar: 4 })).toBe(3);
+    expect(barsPlayed({ beat: null, timelineBeat: null, downbeat: 0, beatsPerBar: 4 })).toBeNull();
+    expect(fitBars(3)).toBe(2);
+    expect(fitBars(0)).toBeNull();
+  });
+
+  it("names captures by their stems and splits names so near-twins stay apart", () => {
+    expect(captureName(["voice"], "Slow Night Bus")).toBe("Vox · Slow Night Bus");
+    expect(captureName(["bass", "drums"], "X")).toBe("Drums+Bass · X");
+    expect(captureName(["voice", "drums", "bass"], "X")).toBe("No Music · X");
+    expect(captureName("mix", "X")).toBe("Full · X");
+    expect(nameLines("Vocal chop – hey")).toEqual(["Vocal chop", "hey"]);
+    expect(nameLines("Vox · Slow Night Bus")).toEqual(["Vox", "Slow Night Bus"]);
+    expect(nameLines("Four-floor kick 124")).toBeNull();
+  });
+
+  it("folds the row controls to the stop alone beside the clip browser", () => {
+    const folded = gridColumns(true, true);
+    expect(folded).toEqual(["stop", 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(moveCursor({ row: 2, col: 1 }, "ArrowLeft", false, folded)).toEqual({ row: 2, col: "stop" });
   });
 
   it("cuts a captured clip's regions out of the track's waveform", () => {

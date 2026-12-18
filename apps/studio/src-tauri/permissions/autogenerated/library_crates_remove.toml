@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-crates-remove"
+description = "Enables the library_crates_remove command without any pre-configured scope."
+commands.allow = ["library_crates_remove"]
+
+[[permission]]
+identifier = "deny-library-crates-remove"
+description = "Denies the library_crates_remove command without any pre-configured scope."
+commands.deny = ["library_crates_remove"]

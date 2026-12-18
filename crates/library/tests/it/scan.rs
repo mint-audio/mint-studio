@@ -180,6 +180,33 @@ fn a_moved_file_is_relinked_by_hash() {
 }
 
 #[test]
+fn a_source_size_without_a_path_still_relinks_a_moved_file() {
+    let t = open();
+    let bare = |id: &str, token: &str, size: u64| {
+        let mut track = source(id, &format!("Title {id}"), "Fictional Artist");
+        track.content_change_token = Some(token.into());
+        track.file_size = Some(size);
+        ScanItem { track, file: None }
+    };
+    let s = t.lib.scan_start(&ScanStart { plugin_id: LOCAL.into(), full: false }).unwrap();
+    t.lib.scan_page(&page(&s.job, vec![bare("old/a.mp3", "1-4321", 4321)], Some("w1"))).unwrap();
+    let a = located(&t.lib, "old/a.mp3");
+    assert!(a.locations[0].file.is_none(), "no path, no file facts reported");
+    t.lib.tracks_set_content_hash(&SetContentHash { uid: a.uid.clone(), content_hash: hash(1) }).unwrap();
+
+    let s = t.lib.scan_start(&ScanStart { plugin_id: LOCAL.into(), full: true }).unwrap();
+    t.lib.scan_page(&page(&s.job, vec![bare("new/a.mp3", "2-4321", 4321)], Some("w2"))).unwrap();
+    let job = t.lib.hash_start(&HashStart::default()).unwrap().job;
+    let next = t.lib.hash_next(&HashNext { job: job.clone(), limit: 10 }).unwrap();
+    let items: Vec<(&str, Option<&str>, bool)> = next.items.iter().map(|i| (i.track_id.as_str(), i.path.as_deref(), i.relink)).collect();
+    assert_eq!(items, [("new/a.mp3", None, true)]);
+    let r = t.lib.hash_result(&HashResult { job, track: next.items[0].track.clone(), content_hash: Some(hash(1)), error: None }).unwrap();
+    assert_eq!((r.uid.as_str(), r.relinked), (a.uid.as_str(), true));
+    let ids: Vec<String> = located(&t.lib, "new/a.mp3").locations.into_iter().map(|l| l.track_id).collect();
+    assert_eq!(ids, ["new/a.mp3"]);
+}
+
+#[test]
 fn an_offline_source_marks_its_locations_unavailable() {
     let t = open();
     let remote = t.lib.tracks_ensure(&EnsureTrack { plugin_id: REMOTE.into(), track: source("r1", "Cloud", "Band"), file: None }).unwrap();

@@ -62,7 +62,7 @@ function libraryTrack(entry: CatalogEntry, now: number, tags: ReadonlyMap<string
     analysis: entry.analysed
       ? {
           bpm: entry.bpm, key: entry.key, energy: entry.energy, loudness_lufs: entry.lufs, grid_trust: entry.bpm === null ? null : entry.gridTrust,
-          beats_per_bar: entry.bpm === null ? null : 4, analyzed_at: new Date(Date.parse(added) + HOUR).toISOString(), analysis_version: 1,
+          beats_per_bar: entry.bpm === null ? null : 4, downbeat_index: entry.bpm === null ? null : 0, analyzed_at: new Date(Date.parse(added) + HOUR).toISOString(), analysis_version: 1,
         }
       : null,
     user: { rating: entry.rating, colour: entry.colour, comment: entry.comment, tags: entry.tags.map((name) => tags.get(name)!).filter(Boolean) },

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-cues-for-deck"
+description = "Enables the library_cues_for_deck command without any pre-configured scope."
+commands.allow = ["library_cues_for_deck"]
+
+[[permission]]
+identifier = "deny-library-cues-for-deck"
+description = "Denies the library_cues_for_deck command without any pre-configured scope."
+commands.deny = ["library_cues_for_deck"]

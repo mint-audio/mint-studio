@@ -7,6 +7,8 @@ pub mod channel;
 mod client;
 mod events;
 mod executor;
+#[cfg(feature = "headless")]
+pub mod headless;
 mod jobs;
 pub mod mcp;
 mod protocol;

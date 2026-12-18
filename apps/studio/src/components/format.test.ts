@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { camelot, formatCamelot, formatTempo, keysCompatible, ratioSemitones, shiftKey } from "./format";
+import { camelot, formatTempo, keysCompatible, ratioSemitones, shiftKey } from "./format";
 
 describe("keys", () => {
   it("reads Camelot and musical names to the same wheel position", () => {
     expect(camelot("8A")).toEqual({ number: 8, letter: "A" });
     expect(camelot("08b")).toEqual({ number: 8, letter: "B" });
-    expect(formatCamelot("Am")).toBe("8A");
-    expect(formatCamelot("C")).toBe("8B");
-    expect(formatCamelot("F#m")).toBe("11A");
-    expect(formatCamelot("Bb")).toBe("6B");
-    expect(formatCamelot("E minor")).toBe("9A");
+    expect(camelot("Am")).toEqual({ number: 8, letter: "A" });
+    expect(camelot("C")).toEqual({ number: 8, letter: "B" });
+    expect(camelot("F#m")).toEqual({ number: 11, letter: "A" });
+    expect(camelot("Bb")).toEqual({ number: 6, letter: "B" });
+    expect(camelot("E minor")).toEqual({ number: 9, letter: "A" });
     expect(camelot("not a key")).toBeNull();
   });
 

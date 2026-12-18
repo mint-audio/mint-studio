@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "../bridge/control";
-import { bindingLabel, isMac, KEY_BINDINGS, type KeyBinding } from "../commands/keymap";
-import { allowedIn, shortcutLabel } from "../commands/registry";
+import { isMac, KEY_BINDINGS, type KeyBinding } from "../commands/keymap";
+import { allowedIn } from "../commands/registry";
 import { Icon } from "../components/Icon";
+import { helpRows, type HelpRow } from "./helpRows";
 
 /** Help sheet groups, by the command id's namespace. */
 const GROUPS: readonly { readonly title: string; readonly namespaces: readonly string[] }[] = [
@@ -12,85 +13,87 @@ const GROUPS: readonly { readonly title: string; readonly namespaces: readonly s
   { title: "View", namespaces: ["view", "app"] },
 ];
 
+const POINTER: readonly HelpRow[] = [
+  { id: "esc", keys: "Esc", label: "Close a sheet or menu" },
+  { id: "double", keys: "Double-click", label: "Reset a knob or fader" },
+  { id: "shift-drag", keys: "Shift drag", label: "Fine adjust a knob or fader" },
+  { id: "shift-click", keys: "Shift click", label: "Clear a hot cue; solo a stem" },
+  { id: "hold", keys: "Hold", label: "Confirm eject, load or quit while a deck is audible" },
+];
+
 const namespace = (binding: KeyBinding) => binding.spec.id.split(".")[0] ?? "";
 
+/** Marks the control that opens the sheet, so a press on it toggles the sheet rather than closing and reopening it. */
+export const HELP_TRIGGER = "data-help-trigger";
+
 /**
- * Every default key of the command registry for the workspace on screen, grouped by what it acts on. In Studio a sheet over the desk;
- * in Booth a popover that blocks nothing (no dialogs in Booth). Esc, the close button or (in Booth) a click outside close it and return
- * focus to where it was.
+ * Every default key of the command registry for the workspace on screen, grouped by what it acts on, in balanced columns. A popover
+ * under the top bar in both workspaces: never modal, nothing behind it is dimmed or blocked. Esc, Close or a click outside close it and
+ * focus returns to where it was. The key list is one focusable region, so a keyboard scrolls it.
  */
 export function HelpSheet({ onClose, workspace }: { onClose: () => void; workspace: Workspace }) {
-  const close = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // Read on the first render, before the list takes focus.
+  const [trigger] = useState(() => document.activeElement as HTMLElement | null);
   const mac = isMac();
   const booth = workspace === "booth";
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    close.current?.focus();
+    list.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
       }
     };
-    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) onClose(); };
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!root.current?.contains(target) && !target?.closest?.(`[${HELP_TRIGGER}]`)) onClose();
+    };
     window.addEventListener("keydown", onKey);
-    if (booth) window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("pointerdown", onPointer);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onPointer);
-      before?.focus();
     };
-  }, [booth, onClose]);
+  }, [onClose]);
+  useEffect(() => () => {
+    const lost = document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
+    if (lost && trigger?.isConnected) trigger.focus();
+  }, [trigger]);
   const bindings = KEY_BINDINGS.filter((binding) => allowedIn(binding.spec, workspace));
-  const body = (
-    <>
+  const groups = [
+    ...GROUPS.map((group) => ({ title: group.title, rows: helpRows(bindings.filter((binding) => group.namespaces.includes(namespace(binding))), mac) })),
+    { title: "Pointer", rows: POINTER },
+  ].filter((group) => group.rows.length > 0);
+  return (
+    <section ref={root} className="sheet help-popover" aria-labelledby="help-title">
       <header className="sheet-head">
         <h2 id="help-title">Keyboard shortcuts{booth ? " · Booth" : ""}</h2>
-        <button ref={close} type="button" className="studio-button studio-button-ghost icon-button" aria-label="Close" onClick={onClose}><Icon name="x" size={18} /></button>
+        <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Close" onClick={onClose}><Icon name="x" size={18} /></button>
       </header>
       <p className="sheet-note">
         Keys are physical: the same hands on any keyboard layout. They work anywhere except in a text field. Hold Cue or a hot cue to preview;
         release to return. <kbd>{mac ? "Cmd" : "Ctrl"} K</kbd> finds every other command by name.
       </p>
-      <div className="keymap">
-        {GROUPS.map((group) => {
-          const rows = bindings.filter((binding) => group.namespaces.includes(namespace(binding)));
-          if (rows.length === 0) return null;
+      <div ref={list} className="keymap" tabIndex={0} role="region" aria-label="Shortcut list">
+        {groups.map((group) => {
           const id = `keys-${group.title.replace(/\W+/g, "-").toLowerCase()}`;
           return (
             <section key={group.title} className="keymap-group" aria-labelledby={id}>
               <h3 id={id}>{group.title}</h3>
               <dl>
-                {rows.map((binding) => (
-                  <div key={`${binding.spec.id}-${binding.shortcut.code}-${(binding.shortcut.mods ?? []).join("")}`}>
-                    <dt><kbd>{shortcutLabel(binding.shortcut, mac)}</kbd></dt>
-                    <dd>{bindingLabel(binding)}</dd>
+                {group.rows.map((row) => (
+                  <div key={row.id} className="keymap-row">
+                    <dt><kbd>{row.keys}</kbd></dt>
+                    <dd>{row.label}</dd>
                   </div>
                 ))}
               </dl>
             </section>
           );
         })}
-        <section className="keymap-group" aria-labelledby="keys-pointer">
-          <h3 id="keys-pointer">Pointer</h3>
-          <dl>
-            <div><dt><kbd>Esc</kbd></dt><dd>Close a sheet or menu</dd></div>
-            <div><dt><kbd>Double-click</kbd></dt><dd>Reset a knob or fader</dd></div>
-            <div><dt><kbd>Shift drag</kbd></dt><dd>Fine adjust a knob or fader</dd></div>
-            <div><dt><kbd>Shift click</kbd></dt><dd>Clear a hot cue; solo a stem</dd></div>
-            <div><dt><kbd>Hold</kbd></dt><dd>Confirm eject, load or quit while a deck is audible</dd></div>
-          </dl>
-        </section>
       </div>
-    </>
-  );
-  if (booth) {
-    return <section ref={root} className="sheet help-popover" aria-labelledby="help-title">{body}</section>;
-  }
-  return (
-    <div className="scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section ref={root} className="sheet" role="dialog" aria-modal="true" aria-labelledby="help-title">{body}</section>
-    </div>
+    </section>
   );
 }

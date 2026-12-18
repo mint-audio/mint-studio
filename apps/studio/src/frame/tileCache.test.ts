@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LaneBudget, TILE_WIDTH, TileCache, TILES_PER_LANE_FRAME, zoomFor, type TileKey, type TileSurface } from "./tileCache";
+import { LaneBudget, TILE_WIDTH, TileCache, TILES_PER_LANE_FRAME, type TileKey, type TileSurface } from "./tileCache";
 
 /** A surface whose 2D context records nothing: the cache's bookkeeping is under test, not pixels. */
 const surface = (width: number, height: number) =>
@@ -46,10 +46,5 @@ describe("TileCache", () => {
     expect(repainted).toBe(true);
     cache.forget("t");
     expect(cache.count).toBe(0);
-  });
-
-  it("zooms in powers of two", () => {
-    expect(zoomFor(8, 800, 100)).toBe(1);
-    expect(zoomFor(32, 800, 100)).toBe(4);
   });
 });

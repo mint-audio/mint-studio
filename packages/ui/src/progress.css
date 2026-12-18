@@ -1,0 +1,29 @@
+/* Progress bars and rings. Indeterminate motion stops under reduced motion and becomes a static partial fill. */
+.studio-progressbar { display: grid; gap: var(--studio-space-1); min-width: 0; --progress-tone: var(--studio-accent); }
+.studio-progressbar[data-tone="danger"], .studio-progressring[data-tone="danger"] { --progress-tone: var(--studio-danger); }
+.studio-progressbar[data-tone="muted"], .studio-progressring[data-tone="muted"] { --progress-tone: var(--studio-muted); }
+.studio-progressbar-caption { display: flex; justify-content: space-between; gap: var(--studio-space-2); font: 400 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font); }
+.studio-progressbar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--studio-text); }
+.studio-progressbar-value { flex: none; color: var(--studio-muted); font-variant-numeric: tabular-nums; }
+.studio-progressbar-track { position: relative; height: 0.375rem; overflow: hidden; background: color-mix(in srgb, var(--studio-bg) 70%, var(--studio-elevated)); border-radius: var(--studio-radius-pill); }
+.studio-progressbar[data-size="thin"] .studio-progressbar-track { height: 0.1875rem; }
+.studio-progressbar-fill { height: 100%; background: var(--progress-tone); border-radius: inherit; transition: width var(--studio-motion-base) var(--studio-ease); }
+.studio-progressbar-track[data-indeterminate] .studio-progressbar-fill { width: 35%; animation: studio-progress-slide 1.2s var(--studio-ease) infinite; }
+@keyframes studio-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+.studio-progressring { position: relative; display: inline-grid; place-items: center; flex: none; --progress-tone: var(--studio-accent); }
+.studio-progressring svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.studio-progressring circle { fill: none; stroke-width: 4; }
+.studio-progressring-track { stroke: color-mix(in srgb, var(--studio-line) 70%, transparent); }
+.studio-progressring-fill { stroke: var(--progress-tone); stroke-linecap: round; transition: stroke-dasharray var(--studio-motion-base) var(--studio-ease); }
+.studio-progressring[data-indeterminate] svg { animation: studio-ring-spin 1s linear infinite; }
+@keyframes studio-ring-spin { to { transform: rotate(270deg); } }
+.studio-progressring-value { position: absolute; font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); }
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-progressbar-track[data-indeterminate] .studio-progressbar-fill { animation: none; width: 100%; opacity: 0.35; }
+  .studio-progressring[data-indeterminate] svg { animation: none; }
+}
+:root[data-reduced-motion="true"] .studio-progressbar-track[data-indeterminate] .studio-progressbar-fill { animation: none; width: 100%; opacity: 0.35; }
+:root[data-reduced-motion="true"] .studio-progressring[data-indeterminate] svg { animation: none; }
+@media (forced-colors: active) { .studio-progressbar-fill { background: Highlight; } .studio-progressring-fill { stroke: Highlight; } }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-club-export"
+description = "Enables the library_club_export command without any pre-configured scope."
+commands.allow = ["library_club_export"]
+
+[[permission]]
+identifier = "deny-library-club-export"
+description = "Denies the library_club_export command without any pre-configured scope."
+commands.deny = ["library_club_export"]

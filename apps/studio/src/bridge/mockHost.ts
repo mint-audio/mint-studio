@@ -29,7 +29,7 @@ const INITIAL_PLUGINS: readonly PluginInfo[] = [
   },
   {
     id: LOCAL_ID, version: "0.1.0", name: "Local files", description: "Songs from folders you choose.", extensionPoints: ["source"],
-    permissions: { network: [], folders: ["user-selected", "plugin-data"], keychain: [] }, lifecycle: "ready", capabilities: ["browse", "search", "metadata", "resolve"],
+    permissions: { network: [], folders: ["user-selected", "plugin-data"], keychain: [] }, lifecycle: "ready", capabilities: ["browse", "search", "metadata", "resolve", "index", "locate"],
   },
   {
     id: "example-effects", version: "0.3.2", name: "Example effects pack", description: "Echo and filter units.", extensionPoints: ["effect"],
@@ -91,7 +91,7 @@ export class MockHost implements HostBridge {
   private readonly stemListeners = new Set<(event: StemJobEvent) => void>();
   private readonly cached = new Set<string>();
   /** What `waveform` draws for each prepared track hash. */
-  private readonly shapes = new Map<string, { seconds: number; bpm: number; firstBeat: number }>();
+  private readonly shapes = new Map<string, { seconds: number; bpm: number | null; firstBeat: number }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly entries = new Map<string, Map<string, CatalogEntry>>(
     [LOCAL_ID, MINT_ID].map((id) => [id, new Map(sourceEntries(id).map((entry) => [entry.track_id, entry]))]),
@@ -208,14 +208,15 @@ export class MockHost implements HostBridge {
     }
     this.cached.add(track.id);
     const seconds = entry ? entry.durationMs / 1000 : track.durationSec ?? 180;
-    // A beatless track still gets the host's nominal grid (PreparedTrack requires one), marked untrusted.
-    const bpm = entry?.bpm ?? track.bpm ?? 120;
+    // A beatless track (no tempo known) has no grid, as analysis gives `grid: null`: the deck loads gridless.
+    const bpm = entry ? entry.bpm : track.bpm ?? null;
     const firstBeat = entry?.firstBeat ?? FIRST_BEAT;
     this.shapes.set(stems.track_hash, { seconds, bpm, firstBeat });
-    const beats = entry && entry.bpm !== null ? gridBeats(entry) : Array.from({ length: Math.ceil((seconds * bpm) / 60) }, (_, at) => firstBeat + (at * 60) / bpm);
+    const beats = entry ? gridBeats(entry) : bpm === null ? [] : Array.from({ length: Math.ceil((seconds * bpm) / 60) }, (_, at) => firstBeat + (at * 60) / bpm);
     return {
-      track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: seconds, beat_grid: { beats, bpm, downbeat_index: 0, beats_per_bar: 4 }, job_id,
-      grid_trust: entry ? (entry.bpm === null ? 0 : entry.gridTrust) : null,
+      track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: seconds, job_id,
+      beat_grid: bpm === null ? null : { beats, bpm, downbeat_index: 0, beats_per_bar: 4 },
+      grid_trust: entry && bpm !== null ? entry.gridTrust : null,
     };
   }
 
@@ -229,7 +230,7 @@ export class MockHost implements HostBridge {
     const shape = this.shapes.get(stems.track_hash);
     if (!shape) throw new HostError("not_found", "stems", "Waveform", "The stems of this track are not split yet.");
     const entry = entryByHash(stems.track_hash);
-    return parseWaveform(entry ? mockWaveform(stems.track_hash, entry.durationMs / 1000, entry.bpm ?? shape.bpm, entry.firstBeat, entry.sung) : mockWaveform(stems.track_hash, shape.seconds, shape.bpm, shape.firstBeat));
+    return parseWaveform(entry ? mockWaveform(stems.track_hash, entry.durationMs / 1000, entry.bpm, entry.firstBeat, entry.sung) : mockWaveform(stems.track_hash, shape.seconds, shape.bpm, shape.firstBeat));
   }
 
   async accelerators(): Promise<readonly Accelerator[]> {

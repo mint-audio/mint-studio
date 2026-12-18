@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-engine-reconnect"
+description = "Enables the engine_reconnect command without any pre-configured scope."
+commands.allow = ["engine_reconnect"]
+
+[[permission]]
+identifier = "deny-engine-reconnect"
+description = "Denies the engine_reconnect command without any pre-configured scope."
+commands.deny = ["engine_reconnect"]

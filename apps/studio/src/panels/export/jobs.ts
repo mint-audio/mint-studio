@@ -24,6 +24,8 @@ export class JobTracker<K extends LibraryJobKind> {
   /** The library's job uid, learnt from the first `library.job` of this kind after the start. */
   private job: Uid | null = null;
   private awaiting = false;
+  /** The hint bar's voice of the window that started the job: says how it ended, wherever the DJ is looking. */
+  private say: ((text: string) => void) | null = null;
 
   constructor(private readonly services: Services, private readonly kind: K, private readonly title: string) {
     services.library.subscribe((event) => this.onEvent(event));
@@ -34,9 +36,13 @@ export class JobTracker<K extends LibraryJobKind> {
     return phase === "starting" || phase === "running";
   }
 
-  /** Runs the registry command that starts the job; its refusal (`target_invalid`, `no_space`, `busy`, …) ends it as failed. */
-  async start(command: string, params: Readonly<Record<string, unknown>>): Promise<void> {
+  /**
+   * Runs the registry command that starts the job; its refusal (`target_invalid`, `no_space`, `busy`, …) ends it as failed. `say` posts
+   * the outcome to the hint bar ("Export for club finished: 36 copied, 14 warnings").
+   */
+  async start(command: string, params: Readonly<Record<string, unknown>>, say: (text: string) => void): Promise<void> {
     if (this.busy) return;
+    this.say = say;
     this.job = null;
     this.awaiting = true;
     this.view.set({ phase: "starting" });
@@ -44,7 +50,9 @@ export class JobTracker<K extends LibraryJobKind> {
     if (!response.ok) {
       if (this.awaiting || this.busy) {
         this.awaiting = false;
-        this.view.set({ phase: "failed", code: response.error.domain_code ?? response.error.code, message: response.error.message });
+        const code = response.error.domain_code ?? response.error.code;
+        this.view.set({ phase: "failed", code, message: response.error.message });
+        this.say?.(`${this.title} refused: ${code}`);
       }
       return;
     }
@@ -80,6 +88,7 @@ export class JobTracker<K extends LibraryJobKind> {
     if (event.state === "failed") {
       this.view.set({ phase: "failed", code: event.error?.code ?? "io_failed", message: event.error?.message ?? "The job failed." });
       this.services.studio.announce(`${this.title} failed: ${event.error?.code ?? "io_failed"}`);
+      this.say?.(`${this.title} failed: ${event.error?.code ?? "io_failed"}`);
       return;
     }
     this.finish(event.state, event.done, event.total, event.report ?? null);
@@ -89,14 +98,41 @@ export class JobTracker<K extends LibraryJobKind> {
     const current = this.view.get();
     if (current.phase === "finished" && current.report?.state !== "failed") return;
     this.view.set({ phase: "finished", state, done, total, report: path ? { state: "pending" } : null });
-    this.services.studio.announce(`${this.title} ${state === "done" ? "finished" : "cancelled"}`);
-    if (!path) return;
+    const ended = `${this.title} ${state === "done" ? "finished" : "cancelled"}`;
+    this.services.studio.announce(ended);
+    if (!path) {
+      this.say?.(ended);
+      return;
+    }
     this.services.library.reportRead(path).then(
-      (report) => this.view.update((view) => (view.phase === "finished" ? { ...view, report: { state: "ready", report: report as ReportOf<K>, path } } : view)),
-      (error: unknown) => this.view.update((view) => (view.phase === "finished"
-        ? { ...view, report: { state: "failed", message: error instanceof Error ? error.message : String(error) } } : view)),
+      (report) => {
+        this.view.update((view) => (view.phase === "finished" ? { ...view, report: { state: "ready", report: report as ReportOf<K>, path } } : view));
+        this.say?.(`${ended}: ${reportSummary(report as ReportOf<K>)}`);
+      },
+      (error: unknown) => {
+        this.view.update((view) => (view.phase === "finished"
+          ? { ...view, report: { state: "failed", message: error instanceof Error ? error.message : String(error) } } : view));
+        this.say?.(`${ended}; its report could not be read`);
+      },
     );
   }
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** A finished job's report in one line for the hint bar: what was done, then what needs a look. */
+export function reportSummary(report: ExportReport | RekordboxReport): string {
+  if ("totals" in report) {
+    const { copied, rendered, skipped } = report.totals;
+    const warnings = report.items.reduce((sum, item) => sum + item.warnings.length, 0) + report.warnings.length;
+    return [`${copied} copied`, rendered > 0 ? `${rendered} rendered` : null, skipped > 0 ? `${skipped} skipped` : null, count(warnings, "warning")]
+      .filter((part) => part !== null).join(", ");
+  }
+  const { counts } = report;
+  const warnings = count(report.warnings.length, "warning");
+  return report.direction === "import"
+    ? `${counts.tracks_created} added, ${counts.tracks_matched} updated, ${warnings}`
+    : `${count(counts.tracks, "track")}, ${count(counts.playlists, "playlist")}, ${warnings}`;
 }
 
 const trackers = new WeakMap<Services, Map<LibraryJobKind, JobTracker<LibraryJobKind>>>();

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-job-cancel"
+description = "Enables the library_job_cancel command without any pre-configured scope."
+commands.allow = ["library_job_cancel"]
+
+[[permission]]
+identifier = "deny-library-job-cancel"
+description = "Denies the library_job_cancel command without any pre-configured scope."
+commands.deny = ["library_job_cancel"]

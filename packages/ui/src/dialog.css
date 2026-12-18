@@ -1,0 +1,28 @@
+/* Dialogs and sheets (Studio only): elevation 2 over a scrim, above toasts (which are inert behind it). */
+.studio-dialog-host { position: fixed; inset: 0; z-index: 960; display: grid; place-items: center; }
+.studio-dialog-host[data-variant="sheet"] { place-items: stretch end; }
+.studio-dialog-scrim { position: absolute; inset: 0; background: var(--studio-scrim); animation: studio-scrim-in var(--studio-motion-slow) var(--studio-ease); }
+@keyframes studio-scrim-in { from { opacity: 0; } }
+.studio-dialog {
+  position: relative; display: flex; flex-direction: column; box-sizing: border-box; max-height: calc(100vh - 4rem); min-height: 0;
+  color: var(--studio-text); background: var(--studio-surface); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-surface);
+  box-shadow: var(--studio-elevation-2); font: 400 var(--studio-text-md)/var(--studio-text-md-line) var(--studio-font);
+  animation: studio-dialog-in var(--studio-motion-slow) var(--studio-ease);
+}
+.studio-dialog:focus-visible { outline: var(--studio-focus-ring); outline-offset: var(--studio-focus-ring-offset); }
+.studio-dialog[data-width="narrow"] { width: min(26rem, calc(100vw - 2rem)); }
+.studio-dialog[data-width="regular"] { width: min(36rem, calc(100vw - 2rem)); }
+.studio-dialog[data-width="wide"] { width: min(52rem, calc(100vw - 2rem)); }
+.studio-dialog[data-variant="sheet"] { height: 100vh; max-height: none; border-width: 0 0 0 1px; border-radius: var(--studio-radius-surface) 0 0 var(--studio-radius-surface); animation-name: studio-sheet-in; }
+@keyframes studio-dialog-in { from { opacity: 0; transform: translateY(6px) scale(0.99); } }
+@keyframes studio-sheet-in { from { transform: translateX(2rem); opacity: 0; } }
+.studio-dialog-header { display: flex; align-items: flex-start; gap: var(--studio-space-3); padding: var(--studio-space-4) var(--studio-space-4) var(--studio-space-3) var(--studio-space-6); border-bottom: 1px solid color-mix(in srgb, var(--studio-line) 60%, transparent); }
+.studio-dialog-heading { flex: 1; min-width: 0; padding-top: var(--studio-space-1); }
+.studio-dialog-title { margin: 0; font: 600 var(--studio-text-lg)/var(--studio-text-lg-line) var(--studio-font-heading); }
+.studio-dialog-description { margin: var(--studio-space-1) 0 0; font-size: var(--studio-text-sm); line-height: var(--studio-text-sm-line); color: var(--studio-muted); }
+.studio-dialog-close { flex: none; }
+.studio-dialog-body { flex: 1; min-height: 0; overflow: auto; padding: var(--studio-space-4) var(--studio-space-6); }
+.studio-dialog-footer { display: flex; justify-content: flex-end; gap: var(--studio-space-control-gap); padding: var(--studio-space-3) var(--studio-space-6) var(--studio-space-4); border-top: 1px solid color-mix(in srgb, var(--studio-line) 60%, transparent); }
+@media (prefers-reduced-motion: reduce) { .studio-dialog, .studio-dialog-scrim { animation: none; } }
+:root[data-reduced-motion="true"] :is(.studio-dialog, .studio-dialog-scrim) { animation: none; }
+@media (forced-colors: active) { .studio-dialog { border: 1px solid CanvasText; } }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-tags-create-category"
+description = "Enables the library_tags_create_category command without any pre-configured scope."
+commands.allow = ["library_tags_create_category"]
+
+[[permission]]
+identifier = "deny-library-tags-create-category"
+description = "Denies the library_tags_create_category command without any pre-configured scope."
+commands.deny = ["library_tags_create_category"]

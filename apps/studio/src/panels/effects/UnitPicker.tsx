@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { FxUnit } from "../../bridge/engine";
+import { Icon } from "../../components/Icon";
 
 interface Choice {
   readonly id: string | null;
@@ -133,7 +134,12 @@ export function UnitPicker({ slot, catalog, unitId, unit, onChoose, booth = fals
               onFocus={() => setActive(index)}
             >
               <span className="fx-picker-option-name">{choice.name}</span>
-              {choice.release ? <span className="fx-tag" title="Supports echo out">Echo out</span> : null}
+              {choice.release ? (
+                <span className="fx-picker-release" title="Has echo out: the deck can pause on the beat while this effect's tail rings on">
+                  <Icon name="wave" size={14} />
+                  <span className="visually-hidden">, has echo out</span>
+                </span>
+              ) : null}
               {choice.id === unitId ? <svg className="fx-picker-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" /></svg> : null}
             </li>
           ))}

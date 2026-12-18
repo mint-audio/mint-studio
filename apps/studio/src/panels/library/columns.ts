@@ -19,14 +19,14 @@ export interface ColumnSpec {
 }
 
 export const COLUMNS: readonly ColumnSpec[] = [
-  { id: "status", label: "Stems and analysis", short: "", sort: null, width: 40, min: 40, align: "center", fixed: true },
+  { id: "status", label: "Art, stems and analysis", short: "", sort: null, width: 40, min: 40, align: "center", fixed: true },
   { id: "title", label: "Title", sort: "title", width: 200, min: 120, fixed: true },
   { id: "artist", label: "Artist", sort: "artist", width: 150, min: 90 },
   { id: "album", label: "Album", sort: "album", width: 160, min: 80 },
   { id: "genre", label: "Genre", sort: "genre", width: 120, min: 70 },
   { id: "label", label: "Label", sort: "label", width: 130, min: 70 },
   { id: "year", label: "Year", sort: "year", width: 56, min: 48, align: "end" },
-  { id: "bpm", label: "BPM", sort: "bpm", width: 64, min: 52, align: "end" },
+  { id: "bpm", label: "BPM", sort: "bpm", width: 76, min: 60, align: "end" },
   { id: "key", label: "Key", sort: "key", width: 72, min: 56 },
   { id: "time", label: "Time", sort: "duration_s", width: 60, min: 52, align: "end" },
   { id: "energy", label: "Energy", sort: "energy", width: 76, min: 60 },
@@ -58,7 +58,7 @@ export const DEFAULT_COLUMNS: readonly ColumnState[] = STUDIO_DEFAULT.map((id) =
  * title on the tall Booth rows, and the rating is one large button.
  */
 export const BOOTH_COLUMNS: readonly ColumnState[] = [
-  { id: "status", width: 52 }, { id: "title", width: 240 }, { id: "bpm", width: 72 }, { id: "key", width: 84 }, { id: "time", width: 68 }, { id: "rating", width: 84 },
+  { id: "status", width: 52 }, { id: "title", width: 240 }, { id: "bpm", width: 96 }, { id: "key", width: 92 }, { id: "time", width: 68 }, { id: "rating", width: 84 },
 ];
 
 /** Keeps a saved column set usable: known ids once each, the fixed ones present, widths at least the minimum. */

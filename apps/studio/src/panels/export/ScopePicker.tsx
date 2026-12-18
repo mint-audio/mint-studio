@@ -1,4 +1,4 @@
-import { StateBlock } from "@mint-studio/ui";
+import { SegmentedControl, StateBlock } from "@mint-studio/ui";
 import { useEffect, useMemo, useState } from "react";
 import { LibraryError, type CrateNode, type Uid } from "../../bridge/library";
 import { Icon } from "../../components/Icon";
@@ -51,7 +51,6 @@ const KIND_ICON = { folder: "folder", crate: "list", smart: "bolt" } as const;
 const KIND_LABEL = { folder: "Folder", crate: "Crate", smart: "Smart crate" } as const;
 
 interface ScopePickerProps {
-  readonly name: string;
   readonly legend: string;
   readonly choice: ScopeChoice;
   readonly nodes: readonly Uid[];
@@ -62,7 +61,7 @@ interface ScopePickerProps {
 }
 
 /** Everything, ticked crates and folders, or the tracks selected in the library. */
-export function ScopePicker({ name, legend, choice, nodes, onChange, allowTracks, disabled = false }: ScopePickerProps) {
+export function ScopePicker({ legend, choice, nodes, onChange, allowTracks, disabled = false }: ScopePickerProps) {
   const { view } = useServices();
   const selected = useStore(view, (state) => state.selection.tracks);
   const [tree, retry] = useCrateTree();
@@ -78,22 +77,22 @@ export function ScopePicker({ name, legend, choice, nodes, onChange, allowTracks
   return (
     <fieldset className="export-scope" disabled={disabled}>
       <legend className="section-label">{legend}</legend>
-      <div className="export-segments" role="radiogroup" aria-label={legend}>
-        <label className="export-segment">
-          <input type="radio" name={name} checked={choice === "all"} onChange={() => onChange("all", nodes)} />
-          <span>Whole library</span>
-        </label>
-        <label className="export-segment">
-          <input type="radio" name={name} checked={choice === "nodes"} onChange={() => onChange("nodes", nodes)} />
-          <span>Crates and folders{nodes.length > 0 ? ` (${nodes.length})` : ""}</span>
-        </label>
-        {allowTracks ? (
-          <label className="export-segment" title={selected.length === 0 ? "Select tracks in the library first" : undefined}>
-            <input type="radio" name={name} checked={choice === "tracks"} disabled={selected.length === 0 && choice !== "tracks"} onChange={() => onChange("tracks", nodes)} />
-            <span>Selected tracks ({selected.length})</span>
-          </label>
-        ) : null}
-      </div>
+      <SegmentedControl<ScopeChoice>
+        label={legend}
+        disabled={disabled}
+        value={choice}
+        onChange={(next) => onChange(next, nodes)}
+        options={[
+          { value: "all", label: "Whole library" },
+          { value: "nodes", label: `Crates and folders${nodes.length > 0 ? ` (${nodes.length})` : ""}` },
+          ...(allowTracks ? [{
+            value: "tracks" as const,
+            label: `Selected tracks (${selected.length})`,
+            disabled: selected.length === 0 && choice !== "tracks",
+            disabledReason: "Select tracks in the library first",
+          }] : []),
+        ]}
+      />
       {allowTracks ? null : <p className="export-note">rekordbox XML exports the whole collection or chosen crates and folders with their playlists.</p>}
       {choice === "nodes" ? (
         tree.state === "pending" ? (

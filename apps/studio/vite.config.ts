@@ -9,6 +9,8 @@ export default defineConfig({
   build: { target: "es2022", sourcemap: false },
   test: {
     environment: "jsdom",
+    // One jsdom per worker, a fresh context per file: environment setup stops dominating the run and loaded workers stop timing out.
+    pool: "vmThreads",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "../../packages/*/src/**/*.test.{ts,tsx}"],

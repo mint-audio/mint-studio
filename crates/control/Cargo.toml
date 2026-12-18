@@ -9,7 +9,17 @@ description = "The command registry, executor, control channel and MCP server ev
 [lib]
 name = "mint_studio_control"
 
+[features]
+# The in-process backend over the library, analysis, stems, automix and the offline engine (`headless`), for the
+# `mint` CLI and `mint mcp` with no app running. The app shell brings its own live backend and leaves it off.
+headless = ["dep:mint-studio-library", "dep:mint-studio-analysis", "dep:mint-studio-stems", "dep:mint-studio-automix", "dep:mint-studio-engine"]
+
 [dependencies]
+mint-studio-analysis = { path = "../analysis", optional = true }
+mint-studio-automix = { path = "../automix", optional = true }
+mint-studio-engine = { path = "../engine", optional = true }
+mint-studio-library = { path = "../library", optional = true }
+mint-studio-stems = { path = "../stems", optional = true }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 getrandom = "0.3"

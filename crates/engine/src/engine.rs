@@ -7,6 +7,7 @@
 mod capture;
 mod clock;
 mod deck;
+mod edit;
 mod grid;
 mod mixing;
 mod pads;
@@ -17,6 +18,7 @@ use crate::backend::{BackendError, Device, Null, OutputBackend, Render, RenderFa
 use crate::cache::{self, LoadError, Stems};
 use crate::clock::Key;
 use crate::controls::Kind;
+use crate::edit::{self as timeline, EditList};
 use crate::fx::Registry;
 use crate::mixer::{Applied, Deck as RtDeck, Garbage, Mixer, Msg, Op, Outcome, Rack, Rings, Telemetry, DECKS, FX_SLOTS, QUEUE_SLOTS, RACKS};
 use crate::pads::{Report, ROWS};
@@ -48,10 +50,11 @@ const CLOCK_BPM: f64 = 120.0;
 
 /// What this engine implements of protocol 1.2 (`hello.features`). Commands and controls of the features missing here
 /// answer `unsupported_command`.
-pub(crate) const FEATURES: [Feature; 16] = [
+pub(crate) const FEATURES: [Feature; 17] = [
     Feature::Clock,
     Feature::PadGrid,
     Feature::ClipCapture,
+    Feature::EditList,
     Feature::OutputNone,
     Feature::Gridless,
     Feature::MixLoad,
@@ -224,7 +227,12 @@ struct Slot {
     tempo: f64,
     pitch: f64,
     keylock: bool,
-    /// Where the deck was last sent, until the callback reports a position of this epoch.
+    /// The edit list the deck plays, on its grid; none plays the track.
+    edit: Option<Arc<EditList>>,
+    /// The loop as the deck's commands leave it, in source frames, ahead of the worker publishing it: what a loop
+    /// command on a deck with an edit list is checked against.
+    loop_sent: Option<(f64, f64)>,
+    /// Where on the timeline the deck was last sent, until the callback reports a position of this epoch.
     target: f64,
     waiting: Option<Waiting>,
     starved_seen: u64,
@@ -270,6 +278,8 @@ impl Slot {
             tempo: 1.0,
             pitch: 0.0,
             keylock: true,
+            edit: None,
+            loop_sent: None,
             target: 0.0,
             waiting: None,
             starved_seen: 0,
@@ -307,13 +317,32 @@ impl Slot {
         self.worker.as_ref().map_or(0.0, |w| w.stems.frames as f64)
     }
 
+    /// The timeline's length: the edit list's, or the track's.
+    fn end(&self) -> f64 {
+        self.edit.as_ref().map_or(self.frames(), |edit| edit.frames())
+    }
+
+    /// Whether the callback has published a position of this epoch.
+    fn published(&self) -> Option<&DeckWorker> {
+        self.worker.as_ref().filter(|worker| worker.shared.position_epoch.load(Relaxed) == self.epoch)
+    }
+
     /// The source frame the callback is at, as far as the callback has published it.
     fn position(&self) -> f64 {
-        match &self.worker {
-            Some(worker) if worker.shared.position_epoch.load(Relaxed) == self.epoch => worker.shared.position().min(worker.stems.frames as f64),
-            _ => self.target,
+        match self.published() {
+            Some(worker) => worker.shared.position().min(worker.stems.frames as f64),
+            None => timeline::source(self.edit.as_deref(), self.target).0,
         }
     }
+
+    /// Where the callback is on the timeline, as far as it has published it.
+    fn line(&self) -> f64 {
+        match self.published() {
+            Some(worker) => worker.shared.line().min(self.end()),
+            None => self.target,
+        }
+    }
+
 
     /// The tempo ratio being played right now.
     fn ratio(&self) -> f64 {
@@ -325,9 +354,9 @@ impl Slot {
         self.worker.as_ref().map_or(1.0, |w| w.shared.velocity())
     }
 
-    /// Slip's shadow playhead as the callback last published it.
+    /// Slip's shadow playhead on the timeline, as the callback last published it.
     fn shadow(&self) -> Option<f64> {
-        self.worker.as_ref().filter(|w| w.shared.position_epoch.load(Relaxed) == self.epoch).and_then(|w| w.shared.shadow())
+        self.published().and_then(|w| w.shared.shadow())
     }
 
     fn beat(&self, position: f64) -> f64 {
@@ -678,9 +707,6 @@ impl Engine {
                     (None, Some(mix)) => Source::Mix(mix.clone()),
                     (None, None) => return self.fail(command, ErrorCode::InvalidValue, "deck.load takes `stems` or `mix`".into()),
                 };
-                if edit.is_some() {
-                    return self.refuse(command, "deck.load with an edit list");
-                }
                 let spec = deck::LoadSpec {
                     index: deck.get() as usize - 1,
                     source,
@@ -691,6 +717,7 @@ impl Engine {
                     cue_point: *cue_point,
                     hot_cues: hot_cues.clone().unwrap_or_default(),
                     saved_loops: saved_loops.clone().unwrap_or_default(),
+                    edit: edit.clone(),
                 };
                 self.load(command, spec)
             }
@@ -698,7 +725,7 @@ impl Engine {
             CommandBody::DeckPlay { deck } => self.play(command, *deck, at),
             CommandBody::DeckPause { deck } => self.pause(command, *deck, at),
             CommandBody::DeckCue { deck, action } => self.cue_key(command, *deck, *action),
-            CommandBody::DeckSeek { deck, to, relative, quantize, .. } => self.seek(command, *deck, *to, relative.unwrap_or(false), *quantize),
+            CommandBody::DeckSeek { deck, to, relative, quantize, timeline } => self.seek(command, *deck, *to, relative.unwrap_or(false), *quantize, timeline.unwrap_or(false)),
             CommandBody::DeckJog { deck, delta, mode } => self.jog(command, *deck, *delta, *mode),
             CommandBody::DeckTempo { deck, ratio, bpm, ramp } => self.tempo(command, *deck, ratio.map(TempoRatio::get), bpm.map(Bpm::get), *ramp, at),
             CommandBody::DeckKeylock { deck, on } => self.deck_event_command(command, *deck, at, DeckEvent::Keylock(*on), |slot| slot.keylock = *on),
@@ -723,6 +750,7 @@ impl Engine {
             CommandBody::DeckHotcueTrigger { deck, index, action } => self.hotcue_trigger(command, *deck, index.get() as usize - 1, *action),
             CommandBody::DeckHotcueClear { deck, index } => self.hotcue_clear(command, *deck, index.get() as usize - 1),
             CommandBody::DeckQuantize { deck, on } => self.quantize(command, *deck, *on),
+            CommandBody::DeckEditSet { deck, regions } => self.edit_set(command, *deck, regions.as_deref()),
             CommandBody::DeckSlip { deck, on } => self.slip(command, *deck, at, *on),
             CommandBody::DeckReverse { deck, on } => self.reverse(command, *deck, at, *on, false),
             CommandBody::DeckCensor { deck, on } => self.reverse(command, *deck, at, *on, true),
@@ -1011,7 +1039,12 @@ impl Engine {
             Some(ControlValue::Number(db)) => *db,
             _ => 0.0,
         };
-        let shadow_beat = slot.shadow().and_then(|shadow| slot.grid.as_ref().map(|grid| non_negative(grid.beat(shadow))));
+        let shadow_beat = slot.shadow().and_then(|shadow| slot.grid.as_ref().map(|grid| non_negative(grid.beat(timeline::source(slot.edit.as_deref(), shadow).0))));
+        let edit = slot.edit.as_ref().zip(slot.grid.as_ref()).map(|(edit, grid)| {
+            let line = slot.line();
+            let region = edit.region_at(line);
+            EditState { region: region as u64, timeline_beat: non_negative(timeline::timeline_beat(Some(edit), grid, timeline::source(Some(edit), line).0, region)), timeline_beats: Positive::try_from(edit.beats() as u64).expect("an edit list has whole bars") }
+        });
         EventBody::DeckState {
             deck: deck_of(index),
             epoch: slot.epoch,
@@ -1033,7 +1066,7 @@ impl Engine {
             reverse: Some(slot.reverse),
             trim_db: Some(TrimDb::try_from(trim).expect("trim was validated")),
             slip: Some(SlipState { on: slot.slip, shadow_beat }),
-            edit: Some(None),
+            edit: Some(edit),
         }
     }
 

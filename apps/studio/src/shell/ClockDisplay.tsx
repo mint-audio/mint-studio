@@ -30,10 +30,13 @@ export function ClockDisplay() {
   const source = clock
     ? clock.source === "internal" ? "Internal" : clock.masterDeck ? `Deck ${DECK_LETTER[clock.masterDeck]}${clock.pinned ? " · pinned" : ""}` : "Free running"
     : master ? `Deck ${DECK_LETTER[master]}` : "No master";
+  const following = clock
+    ? clock.source === "internal" ? "its own tempo" : clock.masterDeck ? `Deck ${DECK_LETTER[clock.masterDeck]}${clock.pinned ? " (pinned)" : ""}` : "no deck: free running"
+    : master ? `Deck ${DECK_LETTER[master]}` : "no deck yet";
   const tapWhy = !connected ? "The audio engine is off" : !hasClock ? "This engine has no master clock" : null;
   return (
     <div className="clock" role="group" aria-label="Master clock">
-      <div className="clock-tempo" data-hint={`Master tempo, following ${source.toLowerCase()}`}>
+      <div className="clock-tempo" data-hint={`Master tempo, following ${following}`}>
         <span className="clock-bpm">{bpm === null ? "–.–" : bpm.toFixed(2)}</span>
         <span className="clock-unit">BPM</span>
       </div>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hardware-learn-assign"
+description = "Enables the hardware_learn_assign command without any pre-configured scope."
+commands.allow = ["hardware_learn_assign"]
+
+[[permission]]
+identifier = "deny-hardware-learn-assign"
+description = "Denies the hardware_learn_assign command without any pre-configured scope."
+commands.deny = ["hardware_learn_assign"]

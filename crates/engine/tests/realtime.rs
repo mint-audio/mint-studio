@@ -1,7 +1,8 @@
 //! The audio callback never allocates or frees (docs/engine-protocol.md, Real-time rules): a counting allocator watches
 //! every call of the render function while a deck plays through deck and master effects, the clock follows it and
 //! then runs on its own, pads are loaded, launched, re-stretched to a new tempo, switched and stopped, and a slot is
-//! released to ring out. A second test measures what one callback costs under a full load.
+//! released to ring out, while the deck plays through the joins of an edit list that is set, cleared and set again. A
+//! second test measures what one callback costs under a full load, with every deck playing an edit list.
 use mint_studio_engine::backend::{BackendError, Device, OutputBackend, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
 use mint_studio_engine::protocol::{EventBody, Host, OutputMode, PadState};
 use mint_studio_engine::{Engine, EngineConfig};
@@ -169,9 +170,12 @@ fn rig(name: &str) -> (Rig, std::path::PathBuf) {
     (Rig { engine, device, block: vec![0.0; 512], loudest: 0.0, events: Vec::new() }, dir)
 }
 
+/// One-bar regions out of order, so that a join comes every two seconds.
+const EDIT: &str = r#"[{"source_beat":0,"beats":4},{"source_beat":12,"beats":4},{"source_beat":4,"beats":4},{"source_beat":16,"beats":4},{"source_beat":8,"beats":4}]"#;
+
 fn load_deck(rig: &mut Rig, deck: u8) {
     let beats: Vec<f64> = (0..24).map(|i| i as f64 * 0.5).collect();
-    rig.engine.handle_text(&command(deck as u64, &format!(r#""cmd":"deck.load","deck":{deck},"track":{{"plugin_id":"p","track_id":"t"}},"stems":{{"track_hash":"{HASH}","model_id":"demo"}},"beat_grid":{{"beats":{beats:?},"bpm":120,"downbeat_index":0}},"prepare":true"#)));
+    rig.engine.handle_text(&command(deck as u64, &format!(r#""cmd":"deck.load","deck":{deck},"track":{{"plugin_id":"p","track_id":"t"}},"stems":{{"track_hash":"{HASH}","model_id":"demo"}},"beat_grid":{{"beats":{beats:?},"bpm":120,"downbeat_index":0}},"edit":{EDIT},"prepare":true"#)));
 }
 
 #[test]
@@ -189,8 +193,11 @@ fn the_callback_neither_allocates_nor_frees() {
     for (seq, step) in units.chain(master).enumerate() {
         rig.engine.handle_text(&command(40 + seq as u64, &step));
     }
+    let edit = format!(r#""cmd":"deck.edit.set","deck":1,"regions":{EDIT}"#);
     let script = [
         r#""cmd":"deck.play","deck":1"#,
+        r#""cmd":"deck.edit.set","deck":1,"regions":null"#,
+        edit.as_str(),
         r#""cmd":"deck.fx.mix","deck":1,"slot":1,"mix":0.6"#,
         r#""cmd":"deck.fx.on","deck":1,"slot":1,"on":true"#,
         r#""cmd":"deck.fx.on","deck":1,"slot":3,"on":true"#,
@@ -225,8 +232,8 @@ fn the_callback_neither_allocates_nor_frees() {
     assert_eq!(CALLS.load(Relaxed), 0, "the callback allocated or freed");
 }
 
-/// The cost of one 256-frame callback on this machine with four decks playing, all eight rows playing and four effect
-/// units on. It prints the numbers (run with `--nocapture`) and holds the mean well inside the buffer's 5.3 ms.
+/// The cost of one 256-frame callback on this machine with four decks playing edit lists, all eight rows playing and
+/// four effect units on. It prints the numbers (run with `--nocapture`) and holds the mean well inside the buffer's 5.3 ms.
 #[test]
 fn callback_cost_with_four_decks_eight_rows_and_four_effects() {
     let (mut rig, dir) = rig("callback-cost");
@@ -269,6 +276,6 @@ fn callback_cost_with_four_decks_eight_rows_and_four_effects() {
     let micros = |d: Duration| d.as_secs_f64() * 1e6;
     let mean = costs.iter().map(|d| micros(*d)).sum::<f64>() / costs.len() as f64;
     let (median, p99, worst) = (micros(costs[costs.len() / 2]), micros(costs[costs.len() * 99 / 100]), micros(costs[costs.len() - 1]));
-    println!("callback cost per 256-frame buffer, 4 decks + 8 rows + 4 fx, {} buffers: mean {mean:.1} us, median {median:.1} us, p99 {p99:.1} us, worst {worst:.1} us", costs.len());
+    println!("callback cost per 256-frame buffer, 4 decks with edit lists + 8 rows + 4 fx, {} buffers: mean {mean:.1} us, median {median:.1} us, p99 {p99:.1} us, worst {worst:.1} us", costs.len());
     assert!(mean < micros(period) / 4.0, "the callback takes {mean:.1} us of a {:.0} us buffer", micros(period));
 }

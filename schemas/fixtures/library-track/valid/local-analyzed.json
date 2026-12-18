@@ -29,6 +29,7 @@
     "year": 2024,
     "label": "Fictional Records",
     "duration_ms": 372000,
+    "artwork_embedded": true,
     "extra": {
       "remixer": "Example Remixer",
       "track_number": 3

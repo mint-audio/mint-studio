@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptySlot, IDLE_TRANSPORT, type DeckSlot } from "../../state/decks";
-import { analysisKeyName, beatsLabel, deckTimes, endLevel, heardKey, keyMatchShift } from "./deckModel";
+import { analysisKeyName, beatsLabel, cueColourName, cueColourPaint, deckTimes, effectiveRange, endLevel, heardKey, keyMatchShift } from "./deckModel";
 
 const playing = (change: Partial<DeckSlot["transport"]> = {}, slot: Partial<DeckSlot> = {}): DeckSlot => ({
   ...emptySlot(), stage: "ready", ...slot,
@@ -59,5 +59,24 @@ describe("remaining time and the end warning", () => {
   it("writes beat sizes as DJs read them", () => {
     expect(beatsLabel(0.0625)).toBe("1/16");
     expect(beatsLabel(4)).toBe("4");
+  });
+});
+
+describe("cue colours", () => {
+  it("stores the eight named track colours as the schema's RGB and paints them from the theme", () => {
+    expect(cueColourName("#FFA500")).toBe("orange");
+    expect(cueColourPaint("#ffa500")).toBe("var(--track-orange)");
+    expect(cueColourName("#123456")).toBeNull();
+    expect(cueColourPaint("#123456")).toBe("#123456");
+    expect(cueColourPaint(null)).toBeNull();
+  });
+});
+
+describe("tempo range", () => {
+  it("keeps the chosen range, and widens it while the tempo lies outside", () => {
+    expect(effectiveRange(0.08, 1.05)).toBe(0.08);
+    expect(effectiveRange(0.08, 1 - 0.157)).toBe(0.16);
+    expect(effectiveRange(0.08, 1.3)).toBe(0.5);
+    expect(effectiveRange(0.16, 1.02)).toBe(0.16);
   });
 });

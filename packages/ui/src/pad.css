@@ -1,0 +1,53 @@
+/* Pads (DESIGN.md, Pad grid: pad states). Sizes are fixed per size so state changes never move anything. */
+.studio-pad {
+  --pad-tone: var(--studio-elevated);
+  --pad-progress: 0;
+  position: relative; display: grid; box-sizing: border-box; min-width: 2.75rem; min-height: 2.75rem; padding: var(--studio-space-1) 6px;
+  color: var(--studio-text); background: color-mix(in srgb, var(--pad-tone) 35%, var(--studio-surface));
+  border: 1px solid color-mix(in srgb, var(--pad-tone) 55%, var(--studio-line)); border-radius: calc(var(--studio-radius-control) * 0.75);
+  font: 600 var(--studio-text-xs)/var(--studio-text-xs-line) var(--studio-font); cursor: pointer; user-select: none; touch-action: none; overflow: hidden;
+  transition: background var(--studio-motion-fast) var(--studio-ease), border-color var(--studio-motion-fast) var(--studio-ease);
+}
+.studio-pad[data-size="booth"] { min-width: var(--studio-target-pad); min-height: var(--studio-target-pad); font-size: var(--studio-text-sm); line-height: var(--studio-text-sm-line); }
+.studio-pad:hover { background: color-mix(in srgb, var(--pad-tone) 48%, var(--studio-surface)); }
+.studio-pad:active { transform: translateY(1px); }
+.studio-pad:focus-visible { outline: var(--studio-focus-ring); outline-offset: var(--studio-focus-ring-offset); }
+
+.studio-pad[data-state="empty"] { display: grid; place-items: center; color: var(--studio-muted); background: transparent; border: 1px dashed var(--studio-line); }
+.studio-pad[data-state="empty"]:hover { background: var(--studio-hover); color: var(--studio-text); }
+.studio-pad-plus { display: grid; place-items: center; }
+
+.studio-pad-face { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; gap: 1px; }
+.studio-pad-top { display: flex; justify-content: space-between; align-items: center; min-height: 12px; color: color-mix(in srgb, currentColor 75%, transparent); }
+.studio-pad-label { align-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-pad-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: color-mix(in srgb, currentColor 70%, transparent); font-variant-numeric: tabular-nums; }
+
+/* Queued and stopping: an accent outline that blinks with the phase (or at 2 Hz on its own). */
+.studio-pad[data-blink]::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--studio-accent); border-radius: inherit; pointer-events: none; }
+.studio-pad[data-blink="off"]::after { opacity: 0; }
+.studio-pad[data-blink="auto"]::after { animation: studio-pad-blink 500ms steps(1, end) infinite; }
+@keyframes studio-pad-blink { 50% { opacity: 0; } }
+.studio-pad[data-state="queued"] .studio-pad-state { color: var(--studio-accent); }
+
+.studio-pad[data-state="playing"], .studio-pad[data-state="stopping"] { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
+.studio-pad[data-state="stopping"][data-blink]::after { border-color: var(--studio-ink); inset: 3px; }
+.studio-pad-ring { position: absolute; inset: 2px; width: calc(100% - 4px); height: calc(100% - 4px); pointer-events: none; overflow: visible; }
+.studio-pad-ring rect { fill: none; stroke: var(--studio-ink); stroke-width: 3px; vector-effect: non-scaling-stroke; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--pad-progress) * 100); stroke-linecap: round; }
+
+.studio-pad[data-state="pending"] { cursor: progress; background: var(--studio-surface); border-color: var(--studio-line); }
+.studio-pad-pending { display: grid; align-content: center; gap: var(--studio-space-1); min-width: 0; }
+.studio-pad-pending .studio-skeleton { height: 0.375rem; }
+.studio-pad-word { color: var(--studio-muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.studio-pad[data-state="failed"] { border: 2px solid var(--studio-danger); background: color-mix(in srgb, var(--studio-danger) 10%, var(--studio-surface)); }
+.studio-pad[data-state="failed"] .studio-pad-state { color: var(--studio-danger); }
+
+.studio-pad[data-target] { box-shadow: 0 0 0 2px var(--studio-accent-soft), 0 0 12px color-mix(in srgb, var(--studio-accent) 40%, transparent); border-color: var(--studio-accent); }
+
+@media (prefers-reduced-motion: reduce) { .studio-pad[data-blink]::after { animation: none; opacity: 1; } }
+:root[data-reduced-motion="true"] .studio-pad[data-blink]::after { animation: none; opacity: 1; }
+@media (forced-colors: active) {
+  .studio-pad { border: 1px solid CanvasText; }
+  .studio-pad[data-state="playing"], .studio-pad[data-state="stopping"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .studio-pad[data-blink]::after { border-color: Highlight; }
+}

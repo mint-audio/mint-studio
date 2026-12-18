@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analysis-waveform-stems"
+description = "Enables the analysis_waveform_stems command without any pre-configured scope."
+commands.allow = ["analysis_waveform_stems"]
+
+[[permission]]
+identifier = "deny-analysis-waveform-stems"
+description = "Denies the analysis_waveform_stems command without any pre-configured scope."
+commands.deny = ["analysis_waveform_stems"]

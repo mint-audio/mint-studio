@@ -121,3 +121,22 @@ fn every_params_bundle_stands_alone() {
             .unwrap_or_else(|e| panic!("{} bundle does not compile alone: {e}", spec.id));
     }
 }
+
+#[test]
+fn paths_may_point_into_arrays_but_only_at_declared_members() {
+    let with_paths = |paths: Value| {
+        let mut entry = command("view.one", json!([{"code": "KeyU", "key": "U"}]));
+        entry["params"] = json!({"type": "object", "additionalProperties": false, "properties": {
+            "map": {"type": "array", "items": {"type": "object", "properties": {"to": {"type": "string"}}}}
+        }});
+        entry["paths"] = paths;
+        Registry::load(&minimal_with(json!([entry])))
+    };
+    assert!(with_paths(json!([{"param": "map/*/to", "access": "read"}])).is_ok());
+    for missing in ["map/*/from", "map/to", "other"] {
+        let error = with_paths(json!([{"param": missing, "access": "read"}])).unwrap_err();
+        assert!(error.0.contains("not a param"), "{missing}: {}", error.0);
+    }
+    let import = Registry::shipped().get("library.import_rekordbox").unwrap();
+    assert!(import.paths.iter().any(|p| p.param == "path_map/*/to"));
+}

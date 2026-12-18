@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ServicesProvider } from "../services";
+import type { LibraryEvent } from "../bridge/library";
 import { testServices } from "../testServices";
 import { describeControl, HintBar } from "./HintBar";
 import { HintProvider, ShellHints, useHint } from "./hints";
@@ -13,9 +14,10 @@ function Speaker() {
   return <button type="button" onClick={() => say("Hold to eject deck A")}>Eject</button>;
 }
 
-function mount(workspace: "studio" | "booth" = "studio", decks: 2 | 4 = 2) {
+function mount(workspace: "studio" | "booth" = "studio", decks: 2 | 4 = 2, before?: (services: ReturnType<typeof testServices>) => void) {
   const services = testServices();
   disposers.push(services.dispose);
+  before?.(services);
   services.studio.start();
   render(
     <ServicesProvider services={services}>
@@ -72,5 +74,29 @@ describe("HintBar", () => {
     Object.assign(window, { innerWidth: 1680, innerHeight: 1050 });
     mount("booth", 2);
     expect(screen.queryByText(/Window too small/)).toBeNull();
+  });
+
+  it("names a scan by its source's display name and keeps the percentage whole", async () => {
+    const listeners: ((event: LibraryEvent) => void)[] = [];
+    mount("studio", 2, (services) => {
+      const subscribe = services.library.subscribe.bind(services.library);
+      services.library.subscribe = (listener) => {
+        listeners.push(listener);
+        return subscribe(listener);
+      };
+    });
+    const source = "org.mint.source.local-files";
+    act(() => listeners.forEach((listener) => listener({ type: "library.job", job: "job-1", kind: "scan", source, state: "running", done: 7, total: 100 })));
+    const job = await screen.findByRole("status", { name: "1 job running: Scanning Local files 7%" });
+    expect(job).not.toHaveTextContent("org.mint");
+    expect(job.querySelector(".hint-job-percent")).toHaveTextContent("7%");
+  });
+
+  it("shows the output device with its latency, details in the tooltip", async () => {
+    const services = mount();
+    await waitFor(() => expect(services.studio.state.get().output).not.toBeNull());
+    const output = await screen.findByLabelText(/^Output: /);
+    expect(output).toHaveTextContent(/ · \d+\.\d ms/);
+    expect(output.getAttribute("title")).toMatch(/kHz · \d+ frames/);
   });
 });

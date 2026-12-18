@@ -3,9 +3,10 @@ import { GRID_SURE } from "../../bridge/analysis";
 import { primaryLocation, type LibraryTrack, type Rating, type TagCatalog, type TrackColour } from "../../bridge/library";
 import { formatTime } from "../../components/format";
 import { Icon } from "../../components/Icon";
-import { ClockIcon } from "./icons";
+import { ClockIcon, StemsIcon } from "./icons";
 import type { RowJob } from "./jobs";
 import { FIT_WORDS, keyText, type KeyFit, type KeyNotation } from "./keys";
+import { parseKey } from "./search";
 
 export const COLOUR_NAME: Readonly<Record<TrackColour, string>> = {
   pink: "Pink", red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", aqua: "Aqua", blue: "Blue", purple: "Purple",
@@ -29,7 +30,24 @@ export function statusWords(track: LibraryTrack, analysis: RowJob | undefined, s
   return "Not analysed";
 }
 
-/** The art-and-status cell: one icon per state, never colour alone, with its words for screen readers and the tooltip. */
+/** A stable small number from text, for the generated art tile. */
+const hashOf = (text: string): number => {
+  let hash = 0;
+  for (let at = 0; at < text.length; at += 1) hash = (hash * 31 + text.charCodeAt(at)) | 0;
+  return Math.abs(hash);
+};
+
+/** The tile a track without artwork gets: its initial on one of six theme-derived fills, the same for every track of the album. */
+export function ArtTile({ track }: { track: LibraryTrack }) {
+  const seed = track.meta.album || track.meta.artist || track.meta.title;
+  const initial = [...(track.meta.title.trim() || "?")][0]!.toUpperCase();
+  return <span className="lib-art-tile" data-hue={hashOf(seed) % 6} aria-hidden="true">{initial}</span>;
+}
+
+/**
+ * The art-and-status cell: the source's artwork (or a generated tile), with the state as a corner badge (one icon per state, never
+ * colour alone) and its words for screen readers and the tooltip. A track with nothing to report has no badge.
+ */
 export function StatusCell({ track, analysis, stems }: { track: LibraryTrack; analysis: RowJob | undefined; stems: RowJob | undefined }) {
   const words = statusWords(track, analysis, stems);
   const missing = track.flags.missing || primaryLocation(track).status === "missing";
@@ -37,18 +55,24 @@ export function StatusCell({ track, analysis, stems }: { track: LibraryTrack; an
   const queued = stems?.state === "queued" || analysis?.state === "queued";
   const failed = stems?.state === "failed" || analysis?.state === "failed";
   const kind = missing ? "missing" : running ? "running" : queued ? "queued" : failed ? "failed" : track.flags.has_stems ? "stems" : track.analysis ? "analysed" : "raw";
+  const artwork = track.meta.artwork;
   return (
-    <span className="lib-status" data-kind={kind} title={words}>
-      {running ? (
-        <svg className="lib-ring" viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="10" cy="10" r="8" pathLength="100" />
-          <circle cx="10" cy="10" r="8" pathLength="100" className="lib-ring-fill" style={{ strokeDasharray: `${Math.round(running.fraction * 100)} 100` }} />
-        </svg>
-      ) : kind === "missing" || kind === "failed" ? <Icon name="warning" size={16} />
-        : kind === "stems" ? <Icon name="stems" size={16} />
-        : kind === "analysed" ? <Icon name="wave" size={16} />
-        : kind === "queued" ? <ClockIcon />
-        : <span className="lib-status-raw" aria-hidden="true" />}
+    <span className="lib-art" title={words}>
+      <ArtTile track={track} />
+      {artwork ? <img className="lib-art-image" src={artwork} alt="" loading="lazy" decoding="async" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+      {kind === "raw" ? null : (
+        <span className="lib-status" data-kind={kind}>
+          {running ? (
+            <svg className="lib-ring" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="8" pathLength="100" />
+              <circle cx="10" cy="10" r="8" pathLength="100" className="lib-ring-fill" style={{ strokeDasharray: `${Math.round(running.fraction * 100)} 100` }} />
+            </svg>
+          ) : kind === "missing" || kind === "failed" ? <Icon name="warning" size={10} />
+            : kind === "stems" ? <StemsIcon size={10} />
+            : kind === "analysed" ? <Icon name="wave" size={10} />
+            : <ClockIcon />}
+        </span>
+      )}
       <span className="visually-hidden">{words}</span>
     </span>
   );
@@ -65,9 +89,16 @@ export function AnalysisBadge({ track, job }: { track: LibraryTrack; job: RowJob
   return <span className="lib-badge" data-kind="ok">Analysed</span>;
 }
 
+/** Words for a value read from the file's tags (the library has not analysed the track): the tooltip and what screen readers hear. */
+export const TAG_WORDS = "from the file's tags, not analysed";
+
 export function KeyCell({ track, notation, fit, against }: { track: LibraryTrack; notation: KeyNotation; fit: KeyFit | null; against: string | null }) {
   const text = keyText(track.meta.key, notation);
-  if (!text) return <span className="lib-dim">{track.meta.key_hint ? <span title="From the file's tags, not analysed">{track.meta.key_hint}?</span> : null}</span>;
+  if (!text) {
+    const hint = track.meta.key_hint ? keyText(parseKey(track.meta.key_hint), notation) || track.meta.key_hint : "";
+    if (!hint) return <span className="lib-key" />;
+    return <span className="lib-key" data-source="tags" title={`Key ${hint}, ${TAG_WORDS}`}>{hint}<span className="visually-hidden">, {TAG_WORDS}</span></span>;
+  }
   return (
     <span className="lib-key" data-fit={fit ?? undefined} title={fit && against ? `Fits ${against}: ${FIT_WORDS[fit]}` : undefined}>
       {fit ? <span className="lib-fit" aria-hidden="true">{fit === "same" ? "=" : fit === "relative" ? "⇅" : "±"}</span> : null}
@@ -78,7 +109,11 @@ export function KeyCell({ track, notation, fit, against }: { track: LibraryTrack
 }
 
 export function BpmCell({ track, near }: { track: LibraryTrack; near: boolean }) {
-  if (track.meta.bpm === null) return <span className="lib-dim" title={track.meta.bpm_hint ? "From the file's tags, not analysed" : undefined}>{track.meta.bpm_hint ? `${track.meta.bpm_hint}?` : ""}</span>;
+  if (track.meta.bpm === null) {
+    const hint = track.meta.bpm_hint;
+    if (!hint) return <span className="lib-bpm" />;
+    return <span className="lib-bpm" data-source="tags" title={`${hint} BPM, ${TAG_WORDS}`}>{hint}<span className="visually-hidden"> BPM, {TAG_WORDS}</span></span>;
+  }
   const bpm = track.meta.bpm;
   return (
     <span className="lib-bpm" data-near={near || undefined}>

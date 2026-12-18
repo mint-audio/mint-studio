@@ -88,6 +88,15 @@ impl Picks {
         self.any(|kind, chosen| if kind == Pick::Folder { real.starts_with(chosen) } else { real == chosen })
     }
 
+    /// What the UI's commands may name, as the control executor's grants: files and folders chosen to read, and files
+    /// chosen to save with the folders (to write into).
+    pub fn granted(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let chosen = self.chosen.lock().expect("picks lock");
+        let read = chosen.iter().filter(|(kind, _)| *kind != Pick::Save).map(|(_, p)| p.clone()).collect();
+        let write = chosen.iter().filter(|(kind, _)| *kind != Pick::File).map(|(_, p)| p.clone()).collect();
+        (read, write)
+    }
+
     /// The folders chosen this session.
     pub fn folders(&self) -> Vec<PathBuf> {
         self.chosen.lock().expect("picks lock").iter().filter(|(kind, _)| *kind == Pick::Folder).map(|(_, p)| p.clone()).collect()

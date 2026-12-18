@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::client::probe;
-use super::framing::{read_frame, write_message, FrameError};
+use super::framing::{read_frame, read_frame_by, write_message, FrameError};
 use super::port_file::{new_token, port_file_path, read_port_file, write_port_file, PortFile};
 use super::{ChannelError, ChannelVersion, CloseReason, HelloClient, Message, MAX_CLIENTS};
 use crate::client::{Client, ClientKind, PathAccess};
@@ -51,13 +51,40 @@ impl ServeOptions {
     }
 }
 
+/// Most connections still waiting for their `hello`; each is closed at the handshake deadline.
+const MAX_HANDSHAKES: usize = 32;
+
 type Writer = Arc<Mutex<TcpStream>>;
+
+/// One taken slot of a connection count, given back on drop.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl<'a> Slot<'a> {
+    /// A slot of `count` when fewer than `max` are taken.
+    fn take(count: &'a AtomicUsize, max: usize) -> Option<Slot<'a>> {
+        if count.fetch_add(1, Ordering::SeqCst) < max {
+            Some(Slot(count))
+        } else {
+            count.fetch_sub(1, Ordering::SeqCst);
+            None
+        }
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 struct Shared {
     exec: Arc<Executor>,
     options: ServeOptions,
     token: String,
+    /// Connections past their handshake (at most `MAX_CLIENTS`).
     active: AtomicUsize,
+    /// Connections still in their handshake (at most `MAX_HANDSHAKES`).
+    handshaking: AtomicUsize,
     stopping: AtomicBool,
     connections: Mutex<Vec<Writer>>,
 }
@@ -128,6 +155,7 @@ pub fn serve_channel(exec: Arc<Executor>, data_dir: &Path, options: ServeOptions
         options,
         token,
         active: AtomicUsize::new(0),
+        handshaking: AtomicUsize::new(0),
         stopping: AtomicBool::new(false),
         connections: Mutex::new(Vec::new()),
     });
@@ -143,17 +171,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         }
         let Ok(stream) = stream else { continue };
         let conn_shared = shared.clone();
-        let _ = thread::Builder::new().name("control connection".into()).spawn(move || {
-            let count = conn_shared.active.fetch_add(1, Ordering::SeqCst) + 1;
-            if count > MAX_CLIENTS {
-                let mut stream = stream;
-                let _ = write_message(&mut stream, &Message::Closing { reason: CloseReason::TooManyClients });
-                let _ = stream.shutdown(Shutdown::Both);
-            } else {
-                serve_connection(stream, &conn_shared);
-            }
-            conn_shared.active.fetch_sub(1, Ordering::SeqCst);
-        });
+        let _ = thread::Builder::new().name("control connection".into()).spawn(move || serve_connection(stream, &conn_shared));
     }
 }
 
@@ -173,13 +191,18 @@ fn send(writer: &Writer, message: &Message) -> bool {
     write_message(&mut *writer.lock().expect("writer lock"), message).is_ok()
 }
 
+/// Only authenticated connections count toward `MAX_CLIENTS`: a peer without the token holds a handshake slot for at
+/// most the handshake timeout, however slowly it sends.
 fn serve_connection(stream: TcpStream, shared: &Arc<Shared>) {
+    let deadline = Instant::now() + shared.options.handshake_timeout;
     let Ok(read_half) = stream.try_clone() else { return };
     let writer: Writer = Arc::new(Mutex::new(stream));
+    let Some(handshake) = Slot::take(&shared.handshaking, MAX_HANDSHAKES) else {
+        return close(&writer, CloseReason::TooManyClients);
+    };
     let mut reader = BufReader::new(read_half);
-    let _ = reader.get_ref().set_read_timeout(Some(shared.options.handshake_timeout));
 
-    let client = match read_frame(&mut reader) {
+    let client = match read_frame_by(&mut reader, deadline) {
         Ok(line) => match Message::parse(&line) {
             Ok(Message::Hello { channel, token, client, allow_write, allow_live, grants }) => {
                 if !token_matches(&token, &shared.token) {
@@ -195,6 +218,10 @@ fn serve_connection(stream: TcpStream, shared: &Arc<Shared>) {
         Err(FrameError::TooLarge) => return close(&writer, CloseReason::MessageTooLarge),
         Err(FrameError::Timeout) => return close(&writer, CloseReason::Timeout),
         Err(FrameError::Eof | FrameError::Io) => return,
+    };
+    drop(handshake);
+    let Some(_active) = Slot::take(&shared.active, MAX_CLIENTS) else {
+        return close(&writer, CloseReason::TooManyClients);
     };
     let welcome = Message::Welcome {
         app_version: shared.exec.version().to_owned(),

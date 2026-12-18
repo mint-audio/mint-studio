@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-crates-add"
+description = "Enables the library_crates_add command without any pre-configured scope."
+commands.allow = ["library_crates_add"]
+
+[[permission]]
+identifier = "deny-library-crates-add"
+description = "Denies the library_crates_add command without any pre-configured scope."
+commands.deny = ["library_crates_add"]

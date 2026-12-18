@@ -71,6 +71,11 @@ export interface SlotModel {
 }
 
 const ALL_STEMS: readonly StemName[] = STEM_NAMES;
+/**
+ * The wet share a slot takes when an effect goes into a dry slot or a dry slot is switched on. The engine starts every slot at mix 0
+ * (docs/engine-protocol.md, control catalog), where On would be silent.
+ */
+export const AUDIBLE_MIX = 0.5;
 const NO_UNITS: readonly FxUnit[] = [];
 
 /** What a slot shows and the registry commands it runs (`fx.deck.*`, `fx.master.*`), with the slot's refusal kept for its line. */
@@ -119,8 +124,14 @@ export function useFxSlot(target: SlotTarget): SlotModel {
     canRelease,
     error,
     releasing: released && playing,
-    chooseUnit: (unit) => run(`${group}.unit`, unitParams(unit, mixOnly ? ALL_STEMS : stems)),
-    setOn: (next) => run(`${group}.on`, { ...where, on: next }),
+    chooseUnit: async (unit) => {
+      const ok = await run(`${group}.unit`, unitParams(unit, mixOnly ? ALL_STEMS : stems));
+      return ok && unit !== null && mix === 0 ? run(`${group}.mix`, { ...where, mix: AUDIBLE_MIX }) : ok;
+    },
+    setOn: async (next) => {
+      if (next && mix === 0 && !(await run(`${group}.mix`, { ...where, mix: AUDIBLE_MIX }))) return false;
+      return run(`${group}.on`, { ...where, on: next });
+    },
     setMix: (next) => run(`${group}.mix`, { ...where, mix: next }),
     setParam: (param, value) => run(`${group}.param`, { ...where, param, value }),
     setStems: (next) => run(`${group}.unit`, unitParams(held.unit, next)),

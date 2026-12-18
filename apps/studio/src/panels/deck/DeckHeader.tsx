@@ -1,12 +1,18 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import type { DeckId } from "../../bridge/engine";
-import { DECK_LETTER, formatClock, formatTempo, keysCompatible } from "../../components/format";
+import { DECK_LETTER, formatTempo, formatTime, keysCompatible } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useFrame } from "../../components/useFrame";
 import { useServices, useStudio } from "../../services";
 import { masterDeck, type DeckSlot } from "../../state/studio";
-import { deckKey, deckTimes, endLevel, heardKey, type EndLevel } from "./deckModel";
+import { dbText, deckKey, deckTimes, endLevel, heardKey, type EndLevel } from "./deckModel";
 import type { DeckAnalysis, Loadable, StoredTrack } from "./useDeckData";
+
+/** Whole seconds and tenths apart, so the tenths can sit smaller beside the readout. */
+const clockParts = (seconds: number): readonly [string, string] => {
+  const tenths = Math.max(0, Math.floor(seconds * 10));
+  return [formatTime(tenths / 10), `.${tenths % 10}`];
+};
 
 /**
  * Remaining (large) and elapsed time, written every frame from `Studio.livePosition`, and the end warning: the level goes on the deck's
@@ -15,6 +21,7 @@ import type { DeckAnalysis, Loadable, StoredTrack } from "./useDeckData";
 function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement | null> }) {
   const { studio } = useServices();
   const remaining = useRef<HTMLSpanElement>(null);
+  const tenths = useRef<HTMLSpanElement>(null);
   const elapsed = useRef<HTMLSpanElement>(null);
   const label = useRef<HTMLSpanElement>(null);
   const live = useRef<HTMLSpanElement>(null);
@@ -23,9 +30,10 @@ function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement |
 
   useFrame(() => {
     const slot = studio.state.get().decks[deck];
-    if (!remaining.current || !elapsed.current || !label.current) return;
+    if (!remaining.current || !tenths.current || !elapsed.current || !label.current) return;
     if (slot.stage !== "ready") {
-      remaining.current.textContent = "−0:00.0";
+      remaining.current.textContent = "−0:00";
+      tenths.current.textContent = ".0";
       elapsed.current.textContent = "0:00.0";
       label.current.textContent = "";
       if (root.current) delete root.current.dataset.end;
@@ -34,8 +42,10 @@ function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement |
     }
     const times = deckTimes(slot, studio.livePosition(deck));
     const level = endLevel(slot, times.remaining);
-    remaining.current.textContent = `−${formatClock(times.remaining)}`;
-    elapsed.current.textContent = formatClock(times.elapsed);
+    const [whole, tenth] = clockParts(times.remaining);
+    remaining.current.textContent = `−${whole}`;
+    tenths.current.textContent = tenth;
+    elapsed.current.textContent = clockParts(times.elapsed).join("");
     label.current.textContent = level ? `END ${level}` : "";
     if (root.current) {
       if (level) root.current.dataset.end = String(level);
@@ -49,15 +59,15 @@ function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement |
   });
 
   return (
-    <div className="deck-time" data-hint={`Remaining and elapsed time, deck ${letter}`}>
-      <span className="deck-label">Remain</span>
+    <div className="deck-box deck-time" data-hint={`Remaining and elapsed time, deck ${letter}`}>
+      <span className="deck-box-head">
+        <span className="deck-label">Remain</span>
+        <span ref={label} className="deck-end-label" />
+      </span>
+      <span className="deck-sub deck-elapsed-line"><span className="deck-label">Elapsed</span> <span ref={elapsed} className="deck-elapsed">0:00.0</span></span>
       <span className="deck-remain-box">
         <Icon name="warning" size={16} className="deck-end-icon" />
-        <span ref={remaining} className="deck-remaining deck-readout">−0:00.0</span>
-      </span>
-      <span className="deck-time-foot">
-        <span ref={elapsed} className="deck-elapsed">0:00.0</span>
-        <span ref={label} className="deck-end-label" />
+        <span className="deck-readout deck-remaining"><span ref={remaining}>−0:00</span><span ref={tenths} className="deck-tenths">.0</span></span>
       </span>
       <span ref={live} className="visually-hidden" aria-live="assertive" />
     </div>
@@ -67,65 +77,111 @@ function DeckClock({ deck, root }: { deck: DeckId; root: RefObject<HTMLElement |
 function Artwork({ stored, title }: { stored: Loadable<StoredTrack>; title: string | null }) {
   const art = stored.state === "ready" ? stored.value.track?.meta.artwork : undefined;
   const [broken, setBroken] = useState<string | null>(null);
-  const initials = (title ?? "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
   if (art && broken !== art) {
     return <img className="deck-art" src={art} alt={title ? `Cover of ${title}` : ""} onError={() => setBroken(art)} />;
   }
-  return <span className="deck-art deck-art-blank" aria-hidden="true">{initials || <Icon name="wave" size={18} />}</span>;
+  return <span className="deck-art deck-art-blank" aria-hidden="true"><Icon name="wave" size={18} /></span>;
 }
 
-/** Deck letter, artwork, title and artist, badges and status, key (heard, with the match to the master deck), BPM, time, then `actions` (gain, eject). */
-export function DeckHeader({ deck, slot, analysis, stored, root, status, actions }: {
-  deck: DeckId; slot: DeckSlot; analysis: DeckAnalysis; stored: Loadable<StoredTrack>; root: RefObject<HTMLElement | null>; status: ReactNode; actions: ReactNode;
+/** Deck letter on the artwork, then the title and the artist, each on its own line with the header's full width. */
+export function DeckIdent({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot; stored: Loadable<StoredTrack> }) {
+  return (
+    <div className="deck-ident">
+      <div className="deck-id">
+        <Artwork stored={stored} title={slot.track?.title ?? null} />
+        <span className="deck-chip" data-deck={deck} aria-hidden="true">{DECK_LETTER[deck]}</span>
+      </div>
+      <div className="deck-meta">
+        <p className="deck-title" title={slot.track?.title} data-empty={slot.track ? undefined : true}>{slot.track?.title ?? `Deck ${DECK_LETTER[deck]}`}</p>
+        <p className="deck-artist" title={slot.track?.artist}>{slot.track?.artist ?? "Empty"}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The reserved status line under the readouts (DESIGN.md, Booth rules: Fixed positions): master and sync state, the edit list, a missing
+ * grid, the gain, then the deck's status (`status`). Badges truncate with the whole text in their tooltip; the line never wraps or moves.
+ */
+export function DeckStatusLine({ deck, slot, gain, status }: { deck: DeckId; slot: DeckSlot; gain: ReactNode; status: ReactNode }) {
+  const ready = slot.stage === "ready";
+  const { transport } = slot;
+  const sync = transport.sync === "off" ? null : `${transport.sync === "phase" ? "Phase" : "Tempo"} sync${transport.syncLocked ? "" : " (not locked)"}`;
+  return (
+    <p className="deck-statusline" aria-label={`Status, deck ${DECK_LETTER[deck]}`}>
+      {ready && transport.master ? <span className="deck-badge deck-badge-on" title={`Deck ${DECK_LETTER[deck]} leads the master clock`}>Master</span> : null}
+      {ready && sync ? <span className="deck-badge" data-on={transport.syncLocked || undefined} title={`${sync} to the master clock`}>{sync}</span> : null}
+      {ready && slot.edit ? <span className="deck-badge" title={`Edit list: ${slot.edit.name}`}>Edit: {slot.edit.name}</span> : null}
+      {ready && !slot.grid ? <span className="deck-badge" title="No beat grid: beat features are off">No grid</span> : null}
+      {gain}
+      {status}
+    </p>
+  );
+}
+
+/**
+ * The trim on the status line, and the analysis' auto-gain: "Gain −1.0 dB auto" when the trim is the auto-gain, else
+ * "Gain 0.0 dB (auto −1.0)" (the trim knob and auto-gain are on the mixer; the command palette applies auto-gain too).
+ */
+export function GainBadge({ slot, analysis }: { slot: DeckSlot; analysis: DeckAnalysis }) {
+  if (slot.stage !== "ready") return null;
+  const measured = analysis.state === "ready" ? analysis.result.loudness.gain_db : null;
+  const auto = measured === null ? null : Math.max(-24, Math.min(24, measured));
+  const trim = slot.transport.trimDb;
+  const [text, spoken] = auto === null
+    ? [`Gain ${dbText(trim)}`, `Gain ${dbText(trim)}, no loudness measured`]
+    : Math.abs(auto - trim) < 0.05
+      ? [`Gain ${dbText(trim)} auto`, `Gain ${dbText(trim)}, auto-gain`]
+      : [`Gain ${dbText(trim)} (auto ${dbText(auto).replace(" dB", "")})`, `Gain ${dbText(trim)}, auto-gain would be ${dbText(auto)}`];
+  const isAuto = auto !== null && Math.abs(auto - trim) < 0.05;
+  return <span className="deck-badge deck-badge-gain" data-on={isAuto || undefined} title={spoken} aria-label={spoken}>{text}</span>;
+}
+
+/**
+ * The key heard now with its match to the master deck, the BPM (with "edited" when the library holds a grid edit), `tempo` (Booth: the
+ * tempo percent button beside the BPM; Studio shows the percent in the BPM box and the button on its fader) and the time.
+ */
+export function DeckReadouts({ deck, slot, analysis, root, edited, tempo, percentInBox }: {
+  deck: DeckId; slot: DeckSlot; analysis: DeckAnalysis; root: RefObject<HTMLElement | null>; edited: boolean; tempo: ReactNode; percentInBox: boolean;
 }) {
+  const ready = slot.stage === "ready";
+  const { transport } = slot;
+  const letter = DECK_LETTER[deck];
+  return (
+    <div className="deck-readouts">
+      <DeckKeyBox deck={deck} slot={slot} analysis={analysis} />
+      <div className="deck-box deck-bpm" data-hint={`Tempo of deck ${letter}${edited ? ": the grid was edited" : ""}`}>
+        <span className="deck-label">BPM</span>
+        <span className="deck-sub">
+          {edited ? <span className="deck-edited" title="This track's grid was edited and saved in the library">edited</span> : null}
+          {percentInBox ? <span className="deck-num">{ready ? formatTempo(transport.tempoRatio) : "\u00a0"}</span> : null}
+        </span>
+        <span className="deck-readout">{ready && transport.bpm !== null ? transport.bpm.toFixed(1) : "—"}</span>
+      </div>
+      {tempo}
+      <DeckClock deck={deck} root={root} />
+    </div>
+  );
+}
+
+/** The key heard on the deck (after pitch and, without key lock, tempo), and how it sits against the master deck's. */
+export function DeckKeyBox({ deck, slot, analysis }: { deck: DeckId; slot: DeckSlot; analysis: DeckAnalysis }) {
   const master = useStudio(masterDeck);
   const masterSlot = useStudio((state) => (master === null ? null : state.decks[master]));
   const masterAnalysis = useStudio((state) => (master === null ? null : state.decks[master].analysis));
   const ready = slot.stage === "ready";
-  const result = analysis.state === "ready" ? analysis.result : null;
-  const key = ready ? deckKey(slot, result) : null;
+  const key = ready ? deckKey(slot, analysis.state === "ready" ? analysis.result : null) : null;
   const heard = ready ? heardKey(slot, key) : null;
   const original = key ? heardKey({ ...slot, transport: { ...slot.transport, pitchSemitones: 0, keylock: true } }, key) : null;
   const masterHeard = masterSlot && master !== deck && masterSlot.stage === "ready" ? heardKey(masterSlot, deckKey(masterSlot, masterAnalysis)) : null;
   const match = heard && masterHeard ? keysCompatible(heard, masterHeard) : null;
-  const { transport } = slot;
-  const letter = DECK_LETTER[deck];
-  const syncText = transport.sync === "off" ? null : `${transport.sync === "phase" ? "Phase" : "Tempo"} sync${transport.syncLocked ? "" : " (not locked)"}`;
-  const keyPending = ready && !key && analysis.state === "pending";
-
+  const pending = ready && !key && analysis.state === "pending";
+  const sub = match === true ? "match" : match === false ? "clash" : heard && original && heard !== original ? `from ${original}` : "\u00a0";
   return (
-    <header className="deck-head">
-      <div className="deck-id">
-        <span className="deck-chip deck-chip-lg" data-deck={deck} aria-hidden="true">{letter}</span>
-        <Artwork stored={stored} title={slot.track?.title ?? null} />
-      </div>
-      <div className="deck-meta">
-        <p className="deck-title" title={slot.track?.title}>{slot.track?.title ?? "No song loaded"}</p>
-        <p className="deck-subline">
-          <span className="deck-artist" title={slot.track?.artist}>{slot.track?.artist ?? "Drop a song here or load one from the library"}</span>
-          {transport.master ? <span className="deck-badge deck-badge-on">Master</span> : null}
-          {syncText ? <span className="deck-badge" data-on={transport.syncLocked || undefined}>{syncText}</span> : null}
-          {slot.edit ? <span className="deck-badge" title={`Edit list: ${slot.edit.name}`}>Edit: {slot.edit.name}</span> : null}
-          {ready && !slot.grid ? <span className="deck-badge">No grid</span> : null}
-          {status}
-        </p>
-      </div>
-      <div className="deck-readouts">
-        <div className="deck-box deck-key" data-match={match === null ? undefined : String(match)} data-hint={`Key heard on deck ${letter}`}>
-          <span className="deck-label">Key</span>
-          <span className="deck-value">{heard ?? (keyPending ? "…" : "—")}</span>
-          <span className="deck-sub">
-            {match === true ? <><Icon name="check" size={12} /> match</> : match === false ? "clash" : heard && original && heard !== original ? `from ${original}` : "\u00a0"}
-          </span>
-        </div>
-        <div className="deck-box deck-bpm" data-hint={`Tempo of deck ${letter}`}>
-          <span className="deck-label">BPM</span>
-          <span className="deck-value deck-readout">{ready && transport.bpm !== null ? transport.bpm.toFixed(1) : "—"}</span>
-          <span className="deck-sub">{ready ? formatTempo(transport.tempoRatio) : "\u00a0"}</span>
-        </div>
-        <DeckClock deck={deck} root={root} />
-        {actions}
-      </div>
-    </header>
+    <div className="deck-box deck-key" data-match={match === null ? undefined : String(match)} data-hint={`Key heard on deck ${DECK_LETTER[deck]}`}>
+      <span className="deck-label">Key</span>
+      <span className="deck-value">{heard ?? (pending ? "…" : "—")}</span>
+      <span className="deck-sub">{match === true ? <Icon name="check" size={12} /> : match === false ? <Icon name="x" size={12} /> : null}{sub}</span>
+    </div>
   );
 }

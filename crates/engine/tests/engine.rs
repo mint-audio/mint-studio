@@ -226,7 +226,7 @@ fn commands_the_engine_cannot_do_yet_say_so() {
     engine.handle_text(&command(10, r#""cmd":"deck.play","deck":2"#));
     engine.handle_text("not json");
     engine.handle_text(&command(11, r#""cmd":"deck.scratch","deck":1,"on":true"#));
-    engine.handle_text(&command(14, r#""cmd":"deck.edit.set","deck":1,"regions":null"#));
+    engine.handle_text(&command(14, r#""cmd":"output.calibrate","action":"start""#));
     let events = engine.poll();
     let errors: Vec<_> = events.iter().filter_map(|e| if let EventBody::Error { code, seq, .. } = &e.body { Some((*code, *seq)) } else { None }).collect();
     let unsupported = |seq| (ErrorCode::UnsupportedCommand, Some(seq));
@@ -289,6 +289,13 @@ fn the_control_catalog_matches_the_shipped_catalog() {
     let mut engine = engine(&cache, RATE);
     engine.handle_text(&command(1, r#""cmd":"hello","protocol":{"major":1,"minor":2}"#));
     let features: Vec<String> = engine.poll().into_iter().find_map(|e| if let EventBody::Hello { features: Some(features), .. } = e.body { Some(features.iter().map(|f| serde_json::to_value(f).unwrap().as_str().unwrap().to_owned()).collect()) } else { None }).expect("hello lists features");
+    // The engine serves every feature of protocol 1.2, as the event schema lists them.
+    let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas/engine-event.schema.json")).unwrap()).unwrap();
+    let mut every: Vec<String> = schema["$defs"]["feature"]["enum"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_owned()).collect();
+    let mut served_features = features.clone();
+    every.sort();
+    served_features.sort();
+    assert_eq!(served_features, every, "hello lists every 1.2 feature once");
     let patterns: Vec<String> = ["deck", "mixer", "record", "clock", "clip", "row", "column", "grid", "fx"].iter().flat_map(|root| (1..=5).map(move |n| format!("\"{root}{}\"", ".*".repeat(n)))).collect();
     engine.handle_text(&command(1, &format!(r#""cmd":"state.subscribe","id":"all","paths":[{}],"rate_hz":10"#, patterns.join(","))));
     let events = engine.poll();

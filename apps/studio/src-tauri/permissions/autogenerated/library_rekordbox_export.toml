@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-rekordbox-export"
+description = "Enables the library_rekordbox_export command without any pre-configured scope."
+commands.allow = ["library_rekordbox_export"]
+
+[[permission]]
+identifier = "deny-library-rekordbox-export"
+description = "Denies the library_rekordbox_export command without any pre-configured scope."
+commands.deny = ["library_rekordbox_export"]

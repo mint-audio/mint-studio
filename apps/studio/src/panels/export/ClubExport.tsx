@@ -1,7 +1,8 @@
-import { StateBlock } from "@mint-studio/ui";
+import { SegmentedControl, StateBlock } from "@mint-studio/ui";
 import { useState } from "react";
 import { Icon } from "../../components/Icon";
 import { useServices, useStore } from "../../services";
+import { useHint } from "../../shell/hints";
 import { exportForm, scopeOf, type ExportForm } from "./exportForm";
 import { jobTracker } from "./jobs";
 import { JobStatus } from "./JobStatus";
@@ -19,6 +20,7 @@ export function ClubExport() {
   const formStore = exportForm(services);
   const form = useStore(formStore, (state) => state.club);
   const selection = useStore(view, (state) => state.selection.tracks);
+  const say = useHint();
   const tracker = jobTracker(services, "club_export");
   const job = useStore(tracker.view, (state) => state);
   const [pickProblem, setPickProblem] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export function ClubExport() {
     if (!form.target || !scope) return;
     void tracker.start("export.club", {
       target: form.target, scope, profile: form.profile, render_edits: form.renderEdits, skip_unsupported: form.skipUnsupported,
-    });
+    }, say);
   };
 
   return (
@@ -63,15 +65,13 @@ export function ClubExport() {
         </p>
       </div>
 
-      <ScopePicker name="club-scope" legend="What to export" choice={form.scope} nodes={form.nodes} allowTracks disabled={busy}
+      <ScopePicker legend="What to export" choice={form.scope} nodes={form.nodes} allowTracks disabled={busy}
         onChange={(choice, nodes) => set({ scope: choice, nodes })} />
 
       <fieldset className="export-options" disabled={busy}>
         <legend className="section-label">Player profile</legend>
-        <div className="export-segments" role="radiogroup" aria-label="Player profile">
-          <label className="export-segment"><input type="radio" name="club-profile" checked={form.profile === "cdj-safe"} onChange={() => set({ profile: "cdj-safe" })} /><span>CDJ-safe</span></label>
-          <label className="export-segment"><input type="radio" name="club-profile" checked={form.profile === "any"} onChange={() => set({ profile: "any" })} /><span>Any player</span></label>
-        </div>
+        <SegmentedControl label="Player profile" disabled={busy} value={form.profile} onChange={(profile) => set({ profile })}
+          options={[{ value: "cdj-safe", label: "CDJ-safe" }, { value: "any", label: "Any player" }]} />
         <p className="export-note">{form.profile === "cdj-safe"
           ? "Checks formats and sample rates against what CDJs play: MP3, AAC, WAV and AIFF at 44.1 or 48 kHz pass; others are flagged."
           : "Copies everything as it is and checks nothing."}</p>

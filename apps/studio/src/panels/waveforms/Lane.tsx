@@ -1,14 +1,16 @@
-import { useEffect, useId, useRef, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { STATE_ICONS, type PanelState } from "@mint-studio/ui";
+import { useEffect, useId, useRef, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
 import type { DeckId } from "../../bridge/engine";
 import type { MixWaveform, StemsWaveform } from "../../bridge/waveformV2";
 import { DECK_LETTER } from "../../components/format";
 import { alpha, type Palette } from "../../components/palette";
 import { TRACK_MIME, type DraggedTrack } from "../../components/trackDrag";
 import { useFrame } from "../../components/useFrame";
-import { fitCanvas } from "../../components/waveDraw";
+import { fitCanvasTo } from "../../components/waveDraw";
 import {
   drawFlags, drawGhost, drawGrid, drawHatch, drawPlayhead, drawSections, drawSpan, drawTriangles, gridLines, xOf, type FlagBox, type SecondsView,
 } from "../../components/waveOverlay";
+import { useCssSize } from "../../components/waveSize";
 import { blitTiles, drawPlaceholder, paintOverview, painterFor, waveColours, type WaveColours } from "../../components/waveTiles";
 import { LaneBudget, TileCache } from "../../frame/tileCache";
 import { useServices, useStudio } from "../../services";
@@ -16,17 +18,24 @@ import { deckAudible } from "../../shell/audible";
 import { useHint } from "../../shell/hints";
 import type { DeckSlot } from "../../state/decks";
 import { LaneMenu } from "./LaneMenu";
-import { useLaneWaveforms, useStoredCues, type StemsEntry, type WaveEntry } from "./laneData";
+import { useLaneWaveforms, useStoredCues, type StemsEntry, type WaveEntry } from "../../components/laneData";
 import {
   COLOUR_LABEL, PLAYHEAD, SECTION_LABEL, beatOf, beatTime, describePosition, endWarningSpans, flagLabel, jumpBeats, laneCues, laneWindow, loopHolds,
-  loopSpans, memoryCues, regionSpans, remainingSeconds, sectionSpans, snapCue, END_WARNING_SECONDS, type ColourMode, type LaneCue,
-} from "./laneModel";
+  loopSpans, memoryCues, regionSpans, remainingSeconds, sectionSpans, snapCue, END_WARNING_SECONDS, type ColourMode, type LaneCue, type LaneRows,
+} from "../../components/laneModel";
 
 /** Every lane of the window paints into one tile cache (DESIGN.md, Canvas performance: 96 MB per window). */
 const tiles = new TileCache();
 const SEEK_EVERY_MS = 50;
 /** Height of the sections strip above the overview (DESIGN.md, Waveforms). */
 export const SECTIONS_HEIGHT = 14;
+
+/** The `sm` text size (0.875 rem) in CSS pixels, read once: bar numbers are drawn at least this large. */
+let smallText: number | null = null;
+function smallTextPx(): number {
+  smallText ??= Math.round((parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) * 0.875);
+  return smallText;
+}
 
 const paletteRevisions = new WeakMap<Palette, number>();
 let paletteSerial = 0;
@@ -67,8 +76,8 @@ export interface LaneProps {
   readonly mode: ColourMode | undefined;
   readonly onMode: (mode: ColourMode) => void;
   readonly onZoom: (direction: -1 | 1) => void;
-  /** Grid rows of the detail view, the overview and the rail (CSS `grid-row`), set by the panel's layout. */
-  readonly rows: { readonly detail: string; readonly overview: string; readonly rail: string; readonly tag: string | null };
+  /** Grid rows of the detail view, the overview and the rail (CSS `grid-row`), set by the panel's layout; no overview for a strip. */
+  readonly rows: LaneRows;
 }
 
 type Drag =
@@ -79,7 +88,7 @@ const ready = <T,>(entry: WaveEntry<T> | StemsEntry | null): T | null => (entry?
 
 /** One deck's lane: the scrolling detail view (tiles plus overlay), its sections strip and overview, its lane menu and its status. */
 export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, onZoom, rows }: LaneProps) {
-  const { studio, library, commands } = useServices();
+  const { studio, library, commands, view: viewStore } = useServices();
   const hint = useHint();
   const letter = DECK_LETTER[deck]!;
   const describedBy = useId();
@@ -94,6 +103,8 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
   const overviewImage = useRef<{ key: string; surface: OffscreenCanvas | HTMLCanvasElement } | null>(null);
   const shadow = useRef<{ transport: DeckSlot["transport"] | null; at: number }>({ transport: null, at: 0 });
   const described = useRef("");
+  const detailSize = useCssSize(detail);
+  const overviewSize = useCssSize(overview);
 
   const slot = useStudio((state) => state.decks[deck]);
   const hash = slot.transport.stems?.track_hash ?? null;
@@ -106,6 +117,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
   const title = slot.track?.title ?? null;
   const live = slot.stage === "ready";
 
+  const labelPx = smallTextPx();
   const cueColour = (cue: LaneCue) => cue.colour ?? palette.cues[(cue.index - 1) % palette.cues.length] ?? palette.accent;
 
   useFrame((now) => {
@@ -117,9 +129,9 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     const held = drag.current;
     const position = held?.kind === "scrub" ? held.to : studio.livePosition(deck);
     const range = laneWindow(position, beats, referenceBpm(), current.transport.tempoRatio);
-    const inputs = [current, range.from, element.clientWidth, element.clientHeight, palette, shown, mix, stems, stored, held?.to, beats];
+    const inputs = [current, range.from, detailSize.width, detailSize.height, palette, shown, mix, stems, stored, held?.to, beats];
     if (inputs.every((value, at) => value === lastDetail.current[at])) return;
-    const { width, height, ctx } = fitCanvas(element);
+    const { width, height, ctx } = fitCanvasTo(element, detailSize.width, detailSize.height);
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     const view: SecondsView = { from: range.from, to: range.to, width, height };
@@ -150,7 +162,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     const grid = current.grid;
     if (grid) {
       const pxPerBar = (width / (view.to - view.from)) * ((60 / grid.bpm) * (grid.beats_per_bar ?? 4));
-      drawGrid(ctx, gridLines(grid, view, (beat) => beatTime(grid, beat), (seconds) => beatOf(grid, seconds)), view, palette, pxPerBar);
+      drawGrid(ctx, gridLines(grid, view, (beat) => beatTime(grid, beat), (seconds) => beatOf(grid, seconds)), view, palette, pxPerBar, labelPx);
     }
     for (const region of regionSpans(current.edit?.regions, grid, current.transport.edit?.region ?? null)) {
       drawSpan(ctx, view, region.from, region.to, palette.muted, { fill: region.current ? 0.08 : 0.03, edge: 0.7, dashed: true, label: `R${region.number}`, labelAt: "bottom" }, palette);
@@ -190,10 +202,10 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     const remaining = remainingSeconds(current, position, duration);
     const warn = current.transport.playing && remaining <= END_WARNING_SECONDS && !loopHolds(current, position);
     const span = laneWindow(position, beats, referenceBpm(), current.transport.tempoRatio);
-    const inputs = [current, Math.round((position / Math.max(1, duration)) * element.clientWidth * 2), element.clientWidth, element.clientHeight, palette, shown, mix, stems, stored, warn, beats, result];
+    const inputs = [current, Math.round((position / Math.max(1, duration)) * overviewSize.width * 2), overviewSize.width, overviewSize.height, palette, shown, mix, stems, stored, warn, beats, result];
     if (inputs.every((value, at) => value === lastOverview.current[at])) return;
     lastOverview.current = inputs;
-    const { width, height, ctx } = fitCanvas(element);
+    const { width, height, ctx } = fitCanvasTo(element, overviewSize.width, overviewSize.height);
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     if (current.stage !== "ready" || duration <= 0) {
@@ -353,6 +365,10 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     described.current = "";
   }, [slot.stage, hash]);
 
+  const retry = slot.stage === "failed"
+    ? { label: "Retry loading", run: () => void studio.retryLoad(deck) }
+    : live && hash && mix?.state === "failed" ? { label: "Retry the waveform", run: () => source.ensureMix(hash, slot.trackUid, true) } : null;
+
   const duration = slot.transport.durationFrames / slot.transport.sampleRate;
   const name = `Deck ${letter} waveform${title ? `, ${title}` : ""}`;
   const keys = booth ? "Drag to scrub. Left and Right jump 4 beats, Shift 16, Alt 1. Plus and Minus zoom." :
@@ -360,18 +376,18 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
 
   return (
     <div className="wave-lane" role="group" aria-label={`Deck ${letter} lane`} data-deck={deck} data-stage={slot.stage}>
-      <div className="wave-rail" style={{ gridRow: rows.rail } as CSSProperties} onDragOver={onDragOver} onDrop={onDrop}>
-        <LaneMenu deck={deck} mode={shown} chosen={mode} stems={stems} live={live} onMode={onMode} />
+      <div className="wave-rail" data-strip={rows.strip ? "true" : undefined} style={{ gridRow: rows.rail } as CSSProperties} onDragOver={onDragOver} onDrop={onDrop}>
+        <LaneMenu deck={deck} mode={shown} chosen={mode} stems={stems} live={live} booth={booth} retry={retry} onMode={onMode} />
       </div>
-      <div className="wave-detail" style={{ gridRow: rows.detail } as CSSProperties} onDragOver={onDragOver} onDrop={onDrop}>
+      <div className="wave-detail" data-strip={rows.strip ? "true" : undefined} style={{ gridRow: rows.detail } as CSSProperties} onDragOver={onDragOver} onDrop={onDrop}>
         <canvas ref={detail} className="wave-canvas" aria-hidden="true" />
         <div
           ref={slider}
           className="wave-surface"
           role="slider"
-          tabIndex={0}
+          tabIndex={live ? 0 : -1}
           aria-label={name}
-          aria-describedby={describedBy}
+          aria-describedby={live ? describedBy : undefined}
           aria-valuemin={0}
           aria-valuemax={Math.floor(duration)}
           aria-valuenow={0}
@@ -384,19 +400,23 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onKeyDown={onKeyDown}
-          onFocus={() => void commands.run("view.deck.focus", { deck })}
+          onFocus={() => {
+            // The deck becomes the focused one (zoom, effects, palette), but DOM focus stays here: `view.deck.focus` would move it to the deck.
+            if (viewStore.get().focusDeck !== deck) viewStore.update((state) => ({ ...state, focusDeck: deck }));
+          }}
         />
-        <span id={describedBy} className="visually-hidden">{keys}</span>
+        {live ? <span id={describedBy} className="visually-hidden">{keys}</span> : null}
         {live ? <span className="wave-legend" aria-hidden="true">{COLOUR_LABEL[shown]}</span> : null}
         {live && !slot.grid ? <span className="wave-badge">No grid</span> : null}
-        <LaneStatus deck={deck} slot={slot} mix={mix} onRetryWave={() => hash && source.ensureMix(hash, slot.trackUid, true)} />
+        <LaneStatus deck={deck} slot={slot} mix={mix} retry={retry} />
       </div>
       {rows.tag ? <span className="wave-tag deck-chip" data-deck={deck} style={{ gridRow: rows.tag } as CSSProperties} aria-hidden="true">{letter}</span> : null}
       <canvas
         ref={overview}
         className="wave-overview"
+        hidden={rows.overview === null}
         data-seekable={!booth && live && !slot.transport.playing ? "true" : undefined}
-        style={{ gridRow: rows.overview } as CSSProperties}
+        style={rows.overview === null ? undefined : ({ gridRow: rows.overview } as CSSProperties)}
         aria-hidden="true"
         onPointerDown={onOverviewClick}
       />
@@ -405,12 +425,13 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
 }
 
 /** The lane's words: why it has nothing to draw, or that its waveform failed (the grid still draws), in the four distinct states. */
-function LaneStatus({ deck, slot, mix, onRetryWave }: { deck: DeckId; slot: DeckSlot; mix: WaveEntry<MixWaveform> | null; onRetryWave: () => void }) {
-  const { studio } = useServices();
+function LaneStatus({ deck, slot, mix, retry }: {
+  deck: DeckId; slot: DeckSlot; mix: WaveEntry<MixWaveform> | null; retry: { readonly label: string; readonly run: () => void } | null;
+}) {
   const letter = DECK_LETTER[deck];
   const song = slot.track?.title ? `“${slot.track.title}”` : "the song";
   if (slot.stage === "empty") {
-    return <Status kind="empty" title={`Deck ${letter} is empty`} detail="Drop a song here or load one from the library" />;
+    return <Status kind="empty" title={`Deck ${letter} is empty`} detail="Drop a track here, or select one in the library and press Enter." />;
   }
   if (slot.stage === "preparing") {
     const percent = slot.splitStage === "split" ? Math.round(slot.splitFraction * 100) : null;
@@ -419,9 +440,7 @@ function LaneStatus({ deck, slot, mix, onRetryWave }: { deck: DeckId; slot: Deck
   if (slot.stage === "loading") return <Status kind="pending" title={`Loading ${song}`} progress={null} />;
   if (slot.stage === "failed") {
     return (
-      <Status kind="failed" title={`${slot.failure?.component ?? "Deck"} could not load ${song}`} detail={slot.failure?.message}>
-        <button type="button" className="studio-button wave-status-action" onClick={() => void studio.retryLoad(deck)}>Retry</button>
-      </Status>
+      <Status kind="failed" title={`${slot.failure?.component ?? "Deck"} could not load ${song}`} detail={slot.failure?.message} retry={retry} />
     );
   }
   if (!mix || mix.state === "ready") return null;
@@ -431,20 +450,21 @@ function LaneStatus({ deck, slot, mix, onRetryWave }: { deck: DeckId; slot: Deck
   }
   if (mix.state === "unavailable") return <Status kind="unavailable" title="No waveform" detail={mix.reason} />;
   return (
-    <Status kind="failed" corner title={`Waveform failed (${mix.code})`} detail={`${mix.message} The beat grid still works.`}>
-      <button type="button" className="studio-button wave-status-action" onClick={onRetryWave}>Retry</button>
-    </Status>
+    <Status kind="failed" corner title={`Waveform failed (${mix.code})`} detail={`${mix.message} The beat grid still works.`} retry={retry} />
   );
 }
 
-const STATUS_ICON = { pending: "…", empty: "∅", unavailable: "⊘", failed: "⚠" } as const;
-
-function Status({ kind, title, detail, progress, corner, children }: {
-  kind: keyof typeof STATUS_ICON; title: string; detail?: string | undefined; progress?: number | null; corner?: boolean; children?: ReactNode;
+/**
+ * A lane status. A failure offers Retry as a button; a lane too short for a 32 px button (four Studio lanes) says to retry from the lane
+ * menu instead, which always offers it (CSS container query on the detail view).
+ */
+function Status({ kind, title, detail, progress, corner, retry }: {
+  kind: PanelState; title: string; detail?: string | undefined; progress?: number | null; corner?: boolean;
+  retry?: { readonly label: string; readonly run: () => void } | null;
 }) {
   return (
     <div className="wave-status" data-state={kind} data-corner={corner ? "true" : undefined} role={kind === "failed" ? "alert" : "status"}>
-      <span className="wave-status-icon" aria-hidden="true">{STATUS_ICON[kind]}</span>
+      <span className="wave-status-icon" aria-hidden="true">{STATE_ICONS[kind]}</span>
       <span className="wave-status-text">
         <span className="wave-status-title">{title}</span>
         {detail ? <span className="wave-status-detail">{detail}</span> : null}
@@ -454,7 +474,12 @@ function Status({ kind, title, detail, progress, corner, children }: {
           ? <span className="studio-skeleton wave-status-bar" aria-hidden="true" />
           : <span className="wave-status-bar wave-status-progress" role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></span>
       ) : null}
-      {children}
+      {retry ? (
+        <>
+          <button type="button" className="studio-button wave-status-action" onClick={retry.run}>Retry</button>
+          <span className="wave-status-menu-note">{retry.label} from the lane menu</span>
+        </>
+      ) : null}
     </div>
   );
 }

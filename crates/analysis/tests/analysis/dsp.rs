@@ -85,8 +85,8 @@ fn chord_progressions_in_a_minor_and_f_major_are_keyed_correctly() {
         assert_eq!((key.tonic, key.mode), (tonic, mode), "{key:?}");
         assert!(key.confidence > 0.0 && key.confidence <= 0.85, "{key:?}");
     }
-    // At 48 kHz too.
-    let result = analyse(progression(&a_minor, 2.0, 33.0, 48_000), 48_000);
+    // At 48 kHz too: 32 s is 375 × 4096 frames, a whole number of resampler chunks.
+    let result = analyse(progression(&a_minor, 2.0, 32.0, 48_000), 48_000);
     let key = result.key.unwrap();
     assert_eq!((key.tonic, key.mode), (9, Mode::Minor));
 }

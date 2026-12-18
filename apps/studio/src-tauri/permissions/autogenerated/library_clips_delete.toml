@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-clips-delete"
+description = "Enables the library_clips_delete command without any pre-configured scope."
+commands.allow = ["library_clips_delete"]
+
+[[permission]]
+identifier = "deny-library-clips-delete"
+description = "Denies the library_clips_delete command without any pre-configured scope."
+commands.deny = ["library_clips_delete"]

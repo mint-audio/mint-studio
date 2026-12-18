@@ -33,10 +33,12 @@ export interface LibraryUi {
   readonly node: LibraryNode;
   readonly search: string;
   readonly tags: Readonly<Record<Uid, TagMode>>;
-  /** Facet filters: key compatible with the master deck, tempo near it, and colours. */
+  /** Facet filters: key compatible with the master deck, tempo near it, colours, and chosen facet values (whole BPMs, Camelot keys). */
   readonly keyFits: boolean;
   readonly bpmNear: boolean;
   readonly colours: readonly TrackColour[];
+  readonly bpms: readonly number[];
+  readonly keys: readonly string[];
   /** Empty: the view's natural order (relevance with text, crate order in a crate, newest first otherwise). */
   readonly sort: readonly SortKey[];
   readonly columns: readonly ColumnState[];
@@ -51,7 +53,7 @@ export interface LibraryUi {
 }
 
 const initial = (): LibraryUi => ({
-  node: { kind: "all" }, search: "", tags: {}, keyFits: false, bpmNear: false, colours: [], sort: [], columns: DEFAULT_COLUMNS, keyNotation: "camelot",
+  node: { kind: "all" }, search: "", tags: {}, keyFits: false, bpmNear: false, colours: [], bpms: [], keys: [], sort: [], columns: DEFAULT_COLUMNS, keyNotation: "camelot",
   rail: { open: true, scope: "view", direction: "any", bold: "club" }, editing: null, expanded: [], selected: [], active: 0, scrollTop: 0,
 });
 
@@ -114,5 +116,8 @@ export function libraryUi(documents: DocumentStore): Store<LibraryUi> {
   }
   return store;
 }
+
+/** Every filter off (search text, tag chips, facets), as one change. */
+export const NO_FILTERS = { search: "", tags: {}, keyFits: false, bpmNear: false, colours: [], bpms: [], keys: [] } as const satisfies Partial<LibraryUi>;
 
 export const sameNode = (a: LibraryNode, b: LibraryNode): boolean => JSON.stringify(a) === JSON.stringify(b);

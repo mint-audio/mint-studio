@@ -12,7 +12,7 @@
         "id": { "$ref": "#/$defs/id" },
         "ok": { "const": true },
         "command": { "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/command_id" },
-        "result": { "description": "The command's result; {} when it has none; for dry_run {dry_run: true, calls}." },
+        "result": { "description": "The command's result; {} when it has none; for dry_run {dry_run: true, calls, params, lines?}." },
         "undo": { "type": "boolean", "description": "true when the command was pushed on the app's undo stack." },
         "job": { "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/jobId" },
         "ran": { "enum": ["headless", "attached"] }

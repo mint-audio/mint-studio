@@ -188,6 +188,10 @@ pub struct Meta {
     pub key: Option<Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artwork: Option<String>,
+    /// The cover is inside the audio file's tags: fetch it with the primary location's source
+    /// (plugin-api `track.artwork`). Excludes `artwork`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub artwork_embedded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bpm_hint: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

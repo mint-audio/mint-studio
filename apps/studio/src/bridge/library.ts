@@ -54,6 +54,8 @@ export interface AnalysisSummary {
   readonly loudness_lufs: number | null;
   readonly grid_trust: number | null;
   readonly beats_per_bar: number | null;
+  /** Index into the grid's beats of the first downbeat; null exactly when `beats_per_bar` is null. */
+  readonly downbeat_index: number | null;
   readonly analyzed_at: IsoDateTime;
   readonly analysis_version: number;
 }

@@ -19,7 +19,7 @@ const plugin = (own?: number) => (host: Host): Handlers => ({
   },
   "library.search": () => ({ tracks: [rich] }),
   "library.list": () => ({ nodes: [{ id: "t1", kind: "track", title: "Tone", track: rich }, { id: "f", kind: "folder", title: "Folder" }] }),
-  "library.scan": () => ({ tracks: [rich], watermark: "w-1" }),
+  "library.scan": ({ cursor, limit }) => (limit === 1 && !cursor ? { tracks: [rich], next: "c-1" } : { tracks: limit === 1 ? [] : [rich], watermark: "w-1" }),
 });
 
 test("a host at revision 1 gets revision 1", async () => {
@@ -30,6 +30,8 @@ test("a host at revision 1 gets revision 1", async () => {
     assert.equal(h.apiRevision, 1);
     assert.deepEqual(await h.call("track.get", { id: "t1" }), rich);
     assert.deepEqual(await h.call("library.scan", { limit: 10 }), { tracks: [rich], watermark: "w-1" });
+    assert.deepEqual(await h.call("library.scan", { limit: 1 }), { tracks: [rich], next: "c-1" }, "a page before the last carries its cursor");
+    assert.deepEqual(await h.call("library.scan", { cursor: "c-1", limit: 1 }), { tracks: [], watermark: "w-1" });
     assert.deepEqual(h.notifications, [{ method: "library.changed", params: { node: "n", added: ["t1"] } }]);
   } finally {
     await h.close();

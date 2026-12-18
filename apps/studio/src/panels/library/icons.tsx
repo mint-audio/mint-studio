@@ -24,3 +24,12 @@ export function ClockIcon() {
     </svg>
   );
 }
+
+/** Stems ready: four upright bars of different heights (four stems), so it never reads as a drag handle. */
+export function StemsIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeLinecap="round" style={{ strokeWidth: "calc(var(--studio-icon-weight) * 1.4)" }}>
+      <path d="M5 9v6M9.67 5v14M14.33 8v8M19 10.5v3" />
+    </svg>
+  );
+}

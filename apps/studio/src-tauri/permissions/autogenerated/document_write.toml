@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-write"
+description = "Enables the document_write command without any pre-configured scope."
+commands.allow = ["document_write"]
+
+[[permission]]
+identifier = "deny-document-write"
+description = "Denies the document_write command without any pre-configured scope."
+commands.deny = ["document_write"]

@@ -460,7 +460,7 @@ export class Studio {
       const v12 = this.state.get().features.length > 0;
       const gain = this.has("trim") ? analysis?.loudness.gain_db : null;
       await this.engine.send({
-        cmd: "deck.load", deck, track: prepared.track, stems: prepared.stems, beat_grid: grid, prepare: true,
+        cmd: "deck.load", deck, track: prepared.track, stems: prepared.stems, ...(grid ? { beat_grid: grid } : {}), prepare: true,
         ...(gain !== null && gain !== undefined ? { gain_db: Math.max(-24, Math.min(24, gain)) } : {}),
         ...(v12 && stored ? {
           ...(stored.cue_point ? { cue_point: stored.cue_point } : {}),

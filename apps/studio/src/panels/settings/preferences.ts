@@ -3,7 +3,7 @@ import { QUANTIZE_VALUES, type Quantize } from "../../bridge/engine";
 import { Store } from "../../state/store";
 import type { DocumentStore } from "../../storage/documentStore";
 import type { ProfileController } from "../../workspace/profiles";
-import { COLOUR_MODES, type ColourMode } from "../waveforms/laneModel";
+import { COLOUR_MODES, type ColourMode } from "../../components/laneModel";
 import type { KeyChord } from "./keys";
 
 /** `auto`: three-band until stems exist, then stems (DESIGN.md, Waveforms). */

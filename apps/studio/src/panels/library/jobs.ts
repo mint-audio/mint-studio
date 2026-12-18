@@ -1,4 +1,4 @@
-import type { AnalysisBridge } from "../../bridge/analysis";
+import type { AnalysisBridge, AnalysisEvent } from "../../bridge/analysis";
 import type { HostBridge } from "../../bridge/host";
 import type { Uid } from "../../bridge/library";
 import { Store } from "../../state/store";
@@ -12,6 +12,8 @@ export type RowJob =
 export interface RowJobs {
   readonly analysis: Readonly<Record<Uid, RowJob>>;
   readonly stems: Readonly<Record<Uid, RowJob>>;
+  /** Deck-priority analysis jobs running now (a deck analysing the track it loaded), whoever started them. */
+  readonly deckJobs: number;
 }
 
 const STAGE_WORDS: Readonly<Record<string, string>> = {
@@ -24,12 +26,14 @@ const STAGE_WORDS: Readonly<Record<string, string>> = {
  * the panel, so a workspace switch keeps the progress (jobs keep running, DESIGN.md, Switching).
  */
 export class JobTracker {
-  readonly state = new Store<RowJobs>({ analysis: {}, stems: {} });
+  readonly state = new Store<RowJobs>({ analysis: {}, stems: {}, deckJobs: 0 });
   private readonly analysisJobs = new Map<string, Uid>();
+  private readonly deckJobs = new Set<string>();
   private readonly stemJobs = new Map<string, Uid>();
 
   constructor(analysis: AnalysisBridge, host: HostBridge) {
     analysis.subscribe((event) => {
+      this.followDeckJob(event);
       const uid = this.analysisJobs.get(event.job_id);
       if (!uid) return;
       switch (event.type) {
@@ -63,6 +67,13 @@ export class JobTracker {
     });
   }
 
+  private followDeckJob(event: AnalysisEvent): void {
+    const before = this.deckJobs.size;
+    if (event.type === "analysis.started" && event.priority === "deck") this.deckJobs.add(event.job_id);
+    else if (event.type === "analysis.done" || event.type === "analysis.failed" || event.type === "analysis.cancelled") this.deckJobs.delete(event.job_id);
+    if (this.deckJobs.size !== before) this.state.update((all) => ({ ...all, deckJobs: this.deckJobs.size }));
+  }
+
   /** Jobs the analysis queue accepted (`analysis.run`'s answer). */
   analysing(jobs: readonly { readonly job_id: string; readonly track: Uid }[]): void {
     for (const job of jobs) {
@@ -87,7 +98,7 @@ export class JobTracker {
     this.put("stems", track, null);
   }
 
-  private put(kind: keyof RowJobs, uid: Uid, job: RowJob | null): void {
+  private put(kind: "analysis" | "stems", uid: Uid, job: RowJob | null): void {
     this.state.update((all) => {
       const next = { ...all[kind] };
       if (job) next[uid] = job;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-edits-put"
+description = "Enables the library_edits_put command without any pre-configured scope."
+commands.allow = ["library_edits_put"]
+
+[[permission]]
+identifier = "deny-library-edits-put"
+description = "Denies the library_edits_put command without any pre-configured scope."
+commands.deny = ["library_edits_put"]

@@ -8,7 +8,7 @@ import { PanelBody } from "../../components/PanelBody";
 import { useServices, useStore, useStudio } from "../../services";
 import { FX_SLOTS, MASTER_FX_SLOTS } from "../../state/fx";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
-import { boothFocusStore, type ShownSlot } from "./boothFocus";
+import { boothDeck, boothFocusStore, type ShownSlot } from "./boothFocus";
 import { BoothDetail, BoothRow, StudioSlot } from "./FxSlot";
 import { slotKey, useFxSlot, type SlotModel, type SlotTarget } from "./useFxSlot";
 
@@ -96,7 +96,7 @@ const sameShown = (a: ShownSlot, b: SlotTarget) => a.kind === b.kind && a.slot =
 function BoothStrip({ deck }: { deck: DeckId }) {
   const { view } = useServices();
   const focus = boothFocusStore(view);
-  const shown = useStore(focus, (state) => state[deck]);
+  const shown = useStore(focus, (state) => state.shown[deck]);
   const master = useStudio((state) => state.features.includes("fx_master"));
   const models: readonly SlotModel[] = [
     useFxSlot({ kind: "deck", deck, slot: 1 }),
@@ -108,7 +108,10 @@ function BoothStrip({ deck }: { deck: DeckId }) {
   ];
   const rows = master ? models : models.slice(0, 4);
   const current = rows.find((model) => sameShown(shown, model.target)) ?? rows[0]!;
-  const show = (target: SlotTarget) => focus.update((state) => ({ ...state, [deck]: target.kind === "deck" ? { kind: "deck", slot: target.slot } : { kind: "master", slot: target.slot } }));
+  const show = (target: SlotTarget) => focus.update((state) => ({
+    ...state,
+    shown: { ...state.shown, [deck]: target.kind === "deck" ? { kind: "deck", slot: target.slot } : { kind: "master", slot: target.slot } },
+  }));
   return (
     <div className="fx-booth-body">
       <div className="fx-rows">
@@ -120,13 +123,24 @@ function BoothStrip({ deck }: { deck: DeckId }) {
   );
 }
 
-/** Booth: deck chips choose whose slots show (the focused deck); the strip keeps targets at 44 px and positions fixed. */
+const ALL_DECKS: readonly DeckId[] = [1, 2, 3, 4];
+
+/**
+ * Booth: deck chips choose whose slots show and focus that deck; until one is chosen the strip follows the master deck. Loading or playing
+ * another deck never moves it, so the FX a DJ reaches for stay on the deck they were on. Targets stay 44 px and positions fixed.
+ */
 function BoothEffects() {
   const { view } = useServices();
+  const focus = boothFocusStore(view);
   const decks = useVisibleDecks();
-  const focusDeck = useStore(view, (state) => state.focusDeck);
-  const deck: DeckId = focusDeck !== null && decks.includes(focusDeck) ? focusDeck : decks.includes(1) ? 1 : decks[0]!;
-  const choose = (one: DeckId) => view.update((state) => ({ ...state, focusDeck: one }));
+  const chosen = useStore(focus, (state) => state.deck);
+  const master = useStudio((state) => state.clock?.masterDeck ?? null);
+  const playing = useStudio((state) => ALL_DECKS.filter((one) => state.decks[one].transport.playing).join());
+  const deck = boothDeck(chosen, master, ALL_DECKS.filter((one) => playing.includes(String(one))), decks);
+  const choose = (one: DeckId) => {
+    focus.update((state) => ({ ...state, deck: one }));
+    view.update((state) => ({ ...state, focusDeck: one }));
+  };
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
@@ -147,11 +161,12 @@ function BoothEffects() {
             data-deck={one}
             aria-checked={one === deck}
             tabIndex={one === deck ? 0 : -1}
-            aria-label={`Deck ${DECK_LETTER[one]}`}
-            data-hint={`Show deck ${DECK_LETTER[one]}'s effects`}
+            aria-label={`Deck ${DECK_LETTER[one]}${one === master ? ", master" : ""}`}
+            data-hint={`Show deck ${DECK_LETTER[one]}'s effects${chosen === null && one === deck ? " (following the master deck)" : ""}`}
             onClick={() => choose(one)}
           >
             {DECK_LETTER[one]}
+            {one === master ? <span className="fx-deck-master" aria-hidden="true">M</span> : null}
           </button>
         ))}
       </div>

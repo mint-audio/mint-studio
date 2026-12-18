@@ -103,6 +103,13 @@ export function SourceTree(props: SourceTreeProps) {
   const focusable = items.filter((item) => item.type !== "heading");
   const selectedId = focusable.find((item) => { const of = nodeOf(item); return of !== null && sameNode(of, node); })?.id ?? "all";
   const [focus, setFocus] = useState<string>(selectedId);
+  // The focused row follows a selection made elsewhere (a new crate, "Show in library") and the row being renamed.
+  const [followed, setFollowed] = useState({ selectedId, renaming });
+  if (followed.selectedId !== selectedId || followed.renaming !== renaming) {
+    setFollowed({ selectedId, renaming });
+    if (renaming && followed.renaming !== renaming) setFocus(`crate-${renaming}`);
+    else if (followed.selectedId !== selectedId) setFocus(selectedId);
+  }
   const [over, setOver] = useState<string | null>(null);
   const [holding, setHolding] = useState<string | null>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -166,9 +173,11 @@ export function SourceTree(props: SourceTreeProps) {
       case "End": return go(focusable.length - 1);
       case "ArrowRight":
         event.preventDefault();
+        // Closed: open it. Open: its first child. A leaf: nothing (WAI-ARIA tree pattern).
         if (crate?.node.kind === "folder" && !expanded.includes(crate.node.uid)) return toggle(crate.node.uid, true);
         if (focused.type === "history" && !historyOpen) return setHistoryOpen(true);
-        return go(at + 1);
+        if ((crate?.hasChildren && expanded.includes(crate.node.uid)) || (focused.type === "history" && focusable[at + 1]?.type === "session")) return go(at + 1);
+        return undefined;
       case "ArrowLeft":
         event.preventDefault();
         if (crate?.node.kind === "folder" && expanded.includes(crate.node.uid)) return toggle(crate.node.uid, false);
@@ -246,7 +255,7 @@ export function SourceTree(props: SourceTreeProps) {
   };
 
   const row = (item: TreeItem): ReactNode => {
-    if (item.type === "heading") return <div key={item.id} className="lib-tree-heading section-label" role="presentation">{item.label}</div>;
+    if (item.type === "heading") return null;
     const of = nodeOf(item);
     const selected = of !== null && sameNode(of, node);
     const common = {
@@ -260,11 +269,10 @@ export function SourceTree(props: SourceTreeProps) {
       case "source": {
         const words = lifecycleWords(item.plugin, item.auth);
         return (
-          <div key={item.id} {...common} aria-level={2} className="lib-tree-item" data-status={words.replace(/\s/g, "-")}>
+          <div key={item.id} {...common} aria-label={`${item.plugin.name}, ${words}`} aria-level={2} className="lib-tree-item" data-status={words.replace(/\s/g, "-")}>
             <span className="lib-tree-dot" aria-hidden="true" />
             <span className="lib-tree-name">{item.plugin.name}</span>
-            <span className="lib-tree-meta">{words === "ready" ? "" : words}</span>
-            <span className="visually-hidden">, {words}</span>
+            <span className="lib-tree-meta" aria-hidden="true">{words === "ready" ? "" : words}</span>
           </div>
         );
       }
@@ -277,6 +285,7 @@ export function SourceTree(props: SourceTreeProps) {
           <div
             key={item.id}
             {...common}
+            aria-label={`${item.node.name}, ${kindWords}, ${item.node.count.toLocaleString()} ${item.node.count === 1 ? "track" : "tracks"}`}
             aria-level={item.depth + 2}
             aria-expanded={open}
             className="lib-tree-item studio-hold"
@@ -308,18 +317,17 @@ export function SourceTree(props: SourceTreeProps) {
                 container.current?.focus({ preventScroll: true });
               }} />
             ) : <span className="lib-tree-name" title={item.node.name}>{item.node.name}</span>}
-            <span className="lib-tree-meta">{item.node.count.toLocaleString()}</span>
-            <span className="visually-hidden">, {kindWords}, {item.node.count} tracks</span>
+            <span className="lib-tree-meta" aria-hidden="true">{item.node.count.toLocaleString()}</span>
             {holding === item.id ? <HoldRing /> : null}
           </div>
         );
       }
       case "clips":
         return (
-          <div key={item.id} {...common} aria-level={1} className="lib-tree-item">
+          <div key={item.id} {...common} aria-label={item.count === null ? "Clips" : `Clips, ${item.count} ${item.count === 1 ? "clip" : "clips"}`} aria-level={1} className="lib-tree-item">
             <Icon name="record" size={13} />
             <span className="lib-tree-name">Clips</span>
-            <span className="lib-tree-meta">{item.count === null ? "" : item.count}</span>
+            <span className="lib-tree-meta" aria-hidden="true">{item.count === null ? "" : item.count}</span>
           </div>
         );
       case "history":
@@ -333,9 +341,10 @@ export function SourceTree(props: SourceTreeProps) {
       case "session": {
         const date = new Date(item.session.started_at);
         return (
-          <div key={item.id} {...common} aria-level={2} className="lib-tree-item" style={{ paddingInlineStart: "calc(var(--studio-space-2) + 0.875rem)" }}>
+          <div key={item.id} {...common} aria-level={2} className="lib-tree-item" style={{ paddingInlineStart: "calc(var(--studio-space-2) + 0.875rem)" }}
+            aria-label={`${item.session.name}, ${date.toLocaleDateString(undefined, { month: "long", day: "numeric" })}, ${item.session.plays} ${item.session.plays === 1 ? "play" : "plays"}`}>
             <span className="lib-tree-name" title={item.session.name}>{item.session.name}</span>
-            <span className="lib-tree-meta">{date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · {item.session.plays}</span>
+            <span className="lib-tree-meta" aria-hidden="true">{date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · {item.session.plays}</span>
           </div>
         );
       }
@@ -353,7 +362,12 @@ export function SourceTree(props: SourceTreeProps) {
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
     >
-      {items.map(row)}
+      {sections(items).map((section) => (
+        <div key={section.id} role="group" aria-label={section.label} className="lib-tree-section">
+          <div className="lib-tree-heading section-label" aria-hidden="true">{section.label}</div>
+          {section.items.map(row)}
+        </div>
+      ))}
       {tree.kind === "pending" ? <div className="lib-tree-skeleton" role="status" aria-label="Loading crates"><span className="studio-skeleton studio-skeleton-line" /><span className="studio-skeleton studio-skeleton-line" /></div> : null}
       {tree.kind === "failed" ? (
         <div className="lib-tree-failed" role="alert">
@@ -363,6 +377,16 @@ export function SourceTree(props: SourceTreeProps) {
       ) : null}
     </div>
   );
+}
+
+/** The tree's rows under their headings (Sources, Library), each heading a named group rather than a row. */
+function sections(items: readonly TreeItem[]): readonly { readonly id: string; readonly label: string; readonly items: readonly TreeItem[] }[] {
+  const out: { id: string; label: string; items: TreeItem[] }[] = [];
+  for (const item of items) {
+    if (item.type === "heading") out.push({ id: item.id, label: item.label, items: [] });
+    else out[out.length - 1]?.items.push(item);
+  }
+  return out;
 }
 
 function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {

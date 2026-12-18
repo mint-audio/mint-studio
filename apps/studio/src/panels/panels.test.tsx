@@ -62,6 +62,7 @@ describe("performance", () => {
   it("deck: an empty hot cue pad sets a cue where the deck is, and the marker is kept", async () => {
     const services = setup();
     services.studio.start();
+    services.commands.start();
     await waitFor(() => expect(services.studio.state.get().connection).toBe("connected"));
     const { tracks } = await services.host.search("org.mint.source.local-files", "");
     await services.studio.loadTrack(1, "org.mint.source.local-files", tracks[0]!);

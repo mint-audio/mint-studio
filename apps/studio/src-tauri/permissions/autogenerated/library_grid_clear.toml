@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-grid-clear"
+description = "Enables the library_grid_clear command without any pre-configured scope."
+commands.allow = ["library_grid_clear"]
+
+[[permission]]
+identifier = "deny-library-grid-clear"
+description = "Denies the library_grid_clear command without any pre-configured scope."
+commands.deny = ["library_grid_clear"]

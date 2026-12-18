@@ -116,6 +116,16 @@ impl Engine {
         None
     }
 
+    /// Whether the deck plays an edit list, which only `deck.beatgrid.shift` keeps valid; the others answer
+    /// `invalid_value` until the list is cleared.
+    fn edited(&mut self, command: &Command, deck: Deck) -> bool {
+        let edited = self.slots[deck.get() as usize - 1].edit.is_some();
+        if edited {
+            self.error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "only deck.beatgrid.shift edits the grid of a deck with an edit list; clear the list first", Some(deck));
+        }
+        edited
+    }
+
     pub(super) fn beatgrid_shift(&mut self, command: &Command, deck: Deck, ms: f64) {
         let Some(index) = self.gridded(command, deck) else { return };
         let mut spec = self.slots[index].spec.clone().expect("a gridded deck has its grid");
@@ -128,6 +138,9 @@ impl Engine {
     }
 
     pub(super) fn beatgrid_set_bpm(&mut self, command: &Command, deck: Deck, bpm: f64) {
+        if self.edited(command, deck) {
+            return;
+        }
         let Some(index) = self.loaded(command, deck) else { return };
         let playhead = self.slots[index].seconds(self.predicted(index, self.frame()));
         let anchor = self.anchor(index, playhead, false);
@@ -135,6 +148,9 @@ impl Engine {
     }
 
     pub(super) fn beatgrid_set_downbeat(&mut self, command: &Command, deck: Deck, position: Option<Position>) {
+        if self.edited(command, deck) {
+            return;
+        }
         let Some(index) = self.gridded(command, deck) else { return };
         let frame = match position {
             Some(position) => match self.slots[index].position_frames(position) {
@@ -151,6 +167,9 @@ impl Engine {
     }
 
     pub(super) fn beatgrid_tap(&mut self, command: &Command, deck: Deck) {
+        if self.edited(command, deck) {
+            return;
+        }
         let Some(index) = self.loaded(command, deck) else { return };
         let (now, rate) = (self.frame(), self.rate as f64);
         let slot = &mut self.slots[index];
@@ -165,6 +184,9 @@ impl Engine {
     }
 
     pub(super) fn beatgrid_scale(&mut self, command: &Command, deck: Deck, factor: f64) {
+        if self.edited(command, deck) {
+            return;
+        }
         let Some(index) = self.gridded(command, deck) else { return };
         let old = self.slots[index].spec.clone().expect("a gridded deck has its grid");
         let bpm = old.bpm * factor;
@@ -191,6 +213,9 @@ impl Engine {
     }
 
     pub(super) fn beatgrid_reset(&mut self, command: &Command, deck: Deck) {
+        if self.edited(command, deck) {
+            return;
+        }
         let Some(index) = self.loaded(command, deck) else { return };
         let slot = &self.slots[index];
         let (old, loaded) = (slot.spec.clone(), slot.loaded_spec.clone());
@@ -234,8 +259,10 @@ impl Engine {
         let wire = spec.as_ref().map(GridSpec::wire);
         let slot = &mut self.slots[index];
         slot.set_grid(spec);
+        // A shift keeps every beat's index, so the edit list names the same bars on the new grid.
+        slot.edit = slot.edit.as_ref().zip(slot.grid.as_ref()).map(|(edit, grid)| Arc::new(edit.regrid(grid)));
         if let Some(worker) = &slot.worker {
-            worker.set_grid(slot.grid.clone());
+            worker.set_grid(slot.grid.clone(), slot.edit.clone());
         }
         let frames = slot.beat_frames();
         let (grid, downbeat, beats_per_bar) = (slot.grid.clone(), slot.downbeat, slot.beats_per_bar);

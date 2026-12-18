@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-grid-put"
+description = "Enables the library_grid_put command without any pre-configured scope."
+commands.allow = ["library_grid_put"]
+
+[[permission]]
+identifier = "deny-library-grid-put"
+description = "Denies the library_grid_put command without any pre-configured scope."
+commands.deny = ["library_grid_put"]

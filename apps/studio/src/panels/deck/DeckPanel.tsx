@@ -1,5 +1,6 @@
 import { HoldButton, StateBlock } from "@mint-studio/ui";
-import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
+import type { DockviewPanelApi } from "dockview-react";
+import { useEffect, useRef, useState, type DragEvent, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { Workspace } from "../../bridge/control";
 import type { DeckId } from "../../bridge/engine";
 import type { Track } from "../../bridge/host";
@@ -14,22 +15,31 @@ import { deckAudible } from "../../shell/audible";
 import { useHint } from "../../shell/hints";
 import type { DeckSlot } from "../../state/studio";
 import { useWorkspaceMode } from "../../workspace/useProfile";
-import { DeckHeader } from "./DeckHeader";
-import { DeckLoops } from "./DeckLoops";
+import { DeckIdent, DeckReadouts, DeckStatusLine, GainBadge } from "./DeckHeader";
+import { DeckLoopStrip } from "./DeckLoops";
 import { DeckOverview } from "./DeckOverview";
-import { DeckPads } from "./DeckPads";
-import { DeckKey, DeckTempo, DeckTrim } from "./DeckTempo";
-import { DeckToggles, DeckTransport, EjectButton } from "./DeckTransport";
+import { BoothModeSwitch, DeckPads, PadModeSelect } from "./DeckPads";
+import { BendButton, KeylockButton, TempoButton, TempoFader } from "./DeckTempo";
+import { DeckTransport, EjectButton, QuantizeButton, SlipButton } from "./DeckTransport";
 import { useDeckView } from "./deckView";
-import { CueEditor, GridStrip, TrackTools } from "./DeckStudioTools";
+import { CueEditor, GridStrip, PrepTools } from "./DeckStudioTools";
 import { useDeckAnalysis, useStoredTrack, type DeckAnalysis, type Loadable, type StoredTrack } from "./useDeckData";
 
 const STAGE_LABEL = { load: "Reading the song", split: "Splitting stems", encode: "Saving stems" } as const;
 
-/** How much room the deck has: `l` puts transport, pads and tempo side by side, `m` stacks the transport, `s` stacks everything. */
+/**
+ * How much room the deck has, from the panel's width. Studio `l` puts the readouts beside the title and the tempo fader on the right;
+ * Studio `s` stacks. Booth `l` (≥ 456 px) puts transport, pads and tempo side by side; `m` (≥ 340) gives the transport its own row and
+ * keeps the tempo beside the pads; `s` (the 252 px minimum) stacks with the mode as a select and the tempo as a row. Booth targets never
+ * shrink: under 252 px the panel scrolls sideways instead (DESIGN.md, Layouts).
+ */
 export type DeckSize = "s" | "m" | "l";
 
-const SIZE_STEPS: Readonly<Record<Workspace, readonly [m: number, l: number]>> = { studio: [380, 600], booth: [340, 470] };
+function sizeOf(workspace: Workspace, width: number): DeckSize {
+  if (width === 0) return "l";
+  if (workspace === "studio") return width >= 620 ? "l" : "s";
+  return width >= 456 ? "l" : width >= 340 ? "m" : "s";
+}
 
 function useDeckSize(root: RefObject<HTMLElement | null>, workspace: Workspace): DeckSize {
   const [width, setWidth] = useState(0);
@@ -40,8 +50,39 @@ function useDeckSize(root: RefObject<HTMLElement | null>, workspace: Workspace):
     observer.observe(element);
     return () => observer.disconnect();
   }, [root]);
-  const [m, l] = SIZE_STEPS[workspace];
-  return width === 0 || width >= l ? "l" : width >= m ? "m" : "s";
+  return sizeOf(workspace, width);
+}
+
+/** DESIGN.md, Layouts: a Booth deck is at least four 56 px pads wide; Studio's narrow deck keeps its eight pads at 32 px. */
+export const DECK_MIN_WIDTH: Readonly<Record<Workspace, number>> = { booth: 252, studio: 300 };
+
+/**
+ * Tells the dock how much room the deck needs (DESIGN.md, Layouts: minimums are enforced by the dock). The deck's height depends only on
+ * its layout, never on its state (every row is a fixed height), so the decks row grows once to fit and never moves when a song loads; the
+ * library gives up the room. Cleared when the deck leaves its group.
+ */
+function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTMLElement | null>, workspace: Workspace) {
+  useEffect(() => {
+    const element = frame.current;
+    const body = element?.parentElement;
+    if (!dock || !element || !body || typeof ResizeObserver === "undefined") return undefined;
+    const group = dock.group.api;
+    let last = -1;
+    const apply = () => {
+      const style = getComputedStyle(body);
+      const chrome = Math.max(0, group.height - dock.height);
+      const height = Math.ceil(element.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + chrome);
+      if (height === last) return;
+      last = height;
+      group.setConstraints({ minimumHeight: height, minimumWidth: DECK_MIN_WIDTH[workspace] });
+    };
+    const observer = new ResizeObserver(apply);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      group.setConstraints({ minimumHeight: 0, minimumWidth: 0 });
+    };
+  }, [dock, frame, workspace]);
 }
 
 /** A drop onto an audible deck waits here for a hold (DESIGN.md, Booth rules: Hold to confirm). */
@@ -49,8 +90,34 @@ type PendingDrop =
   | { readonly kind: "library"; readonly uid: Uid; readonly title: string }
   | { readonly kind: "source"; readonly pluginId: string; readonly track: Track };
 
-/** The deck's reserved status text (in the header's third line): a refusal, analysis progress or failure, or where the stems came from. */
+/**
+ * The deck's reserved status text (the end of the status line): no output device, a refusal, load progress, analysis progress or
+ * failure, or where the stems came from.
+ */
 function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: DeckAnalysis; stored: Loadable<StoredTrack> }) {
+  const output = useStudio((state) => state.outputAvailable);
+  const connected = useStudio((state) => state.connection === "connected");
+  if (connected && !output && slot.stage !== "empty") {
+    return (
+      <span className="deck-status" data-kind="error" role="status" title="No output device: the deck plays silently. Choose an output in Setup.">
+        <span className="deck-status-pill">No output</span>
+        <span className="deck-status-text">Silent: choose an output in Setup</span>
+      </span>
+    );
+  }
+  if (slot.stage === "failed") {
+    return (
+      <span className="deck-status" data-kind="error" role="alert" title={slot.failure?.message}>
+        <span className="deck-status-pill">{slot.failure?.component ?? "Deck"}</span>
+        <span className="deck-status-text">{slot.failure?.message ?? "Could not load"}</span>
+      </span>
+    );
+  }
+  if (slot.stage === "preparing" || slot.stage === "loading") {
+    const what = slot.stage === "loading" ? "Handing the song to the engine" : slot.splitStage ? STAGE_LABEL[slot.splitStage] : "Preparing stems";
+    const percent = slot.stage === "preparing" && slot.jobId ? ` ${Math.round(slot.splitFraction * 100)}%` : "";
+    return <span className="deck-status" data-kind="pending" role="status">{what}{percent}…</span>;
+  }
   if (slot.stage !== "ready") return <span className="deck-status" data-kind="idle" />;
   if (slot.error) {
     return (
@@ -110,36 +177,107 @@ function ReadyDeck({ deck, slot, workspace, size, analysis, stored, alert }: {
   deck: DeckId; slot: DeckSlot; workspace: Workspace; size: DeckSize; analysis: DeckAnalysis; stored: Loadable<StoredTrack>; alert: ReactNode;
 }) {
   const [view] = useDeckView(deck);
-  const studioMode = workspace === "studio";
   const gridless = slot.grid || slot.transport.bpm !== null ? null : "No beat grid on this deck: beat features need one";
   const cues = stored.state === "ready" ? stored.value.cues : [];
-  return (
-    <>
+  const pads = <DeckPads deck={deck} slot={slot} stored={cues} analysis={analysis} workspace={workspace} gridless={gridless} />;
+  const transport = <DeckTransport deck={deck} slot={slot} gridless={gridless} />;
+  const q = <QuantizeButton deck={deck} slot={slot} gridless={gridless} />;
+  const slip = <SlipButton deck={deck} slot={slot} />;
+  const keylock = <KeylockButton deck={deck} slot={slot} />;
+  const loops = <DeckLoopStrip deck={deck} slot={slot} gridless={gridless} />;
+  const letter = DECK_LETTER[deck];
+
+  if (workspace === "booth") {
+    const bends = <div className="deck-bends"><BendButton deck={deck} direction={1} /><BendButton deck={deck} direction={-1} /></div>;
+    if (size === "s") {
+      return (
+        <div className="deck-play" data-layout="booth-s">
+          {transport}
+          <div className="deck-modebar">
+            <PadModeSelect deck={deck} workspace={workspace} />
+            {q}{slip}{keylock}
+          </div>
+          {pads}
+          <div className="deck-loops">{loops}</div>
+          <div className="deck-tempo" data-orientation="horizontal" role="group" aria-label={`Tempo, deck ${letter}`}>
+            <BendButton deck={deck} direction={-1} />
+            <TempoButton deck={deck} slot={slot} />
+            <TempoFader deck={deck} slot={slot} orientation="horizontal" />
+            <BendButton deck={deck} direction={1} />
+          </div>
+        </div>
+      );
+    }
+    const tempo = (
+      <div className="deck-tempo" data-orientation="vertical" role="group" aria-label={`Tempo, deck ${letter}`}>
+        <TempoFader deck={deck} slot={slot} orientation="vertical" />
+        {bends}
+      </div>
+    );
+    return size === "l" ? (
+      <div className="deck-play" data-layout="booth-l">
+        <BoothModeSwitch deck={deck} />
+        {transport}
+        {pads}
+        {tempo}
+        <div className="deck-loops">{loops}<div className="deck-cluster">{q}{slip}{keylock}</div></div>
+      </div>
+    ) : (
+      <div className="deck-play" data-layout="booth-m">
+        <div className="deck-transport-row">{transport}{q}{slip}</div>
+        <BoothModeSwitch deck={deck} />
+        {pads}
+        {tempo}
+        <div className="deck-loops">{loops}{keylock}</div>
+      </div>
+    );
+  }
+
+  const editor = view.editor === "cues" ? <CueEditor deck={deck} slot={slot} stored={stored} />
+    : view.editor === "grid" ? <GridStrip deck={deck} slot={slot} stored={stored} /> : null;
+  const modebar = <div className="deck-modebar"><PadModeSelect deck={deck} workspace={workspace} />{q}{slip}{size === "s" ? keylock : null}</div>;
+  const prep = <PrepTools deck={deck} slot={slot} />;
+  const tempoTools = (
+    <div className="deck-tempo" data-orientation={size === "l" ? "vertical" : "horizontal"} role="group" aria-label={`Tempo, deck ${letter}`}>
+      <TempoButton deck={deck} slot={slot} />
+      <TempoFader deck={deck} slot={slot} orientation={size === "l" ? "vertical" : "horizontal"} />
+      {size === "l" ? keylock : null}
+    </div>
+  );
+  // Studio l: the overview over transport and modes, pads, the loop strip with the prep tools; the tempo on the right. Studio s (the
+  // narrow decks of four): no overview (the waveform lanes have one), one row of eight pads, the prep tools beside the tempo.
+  return size === "l" ? (
+    <div className="deck-play" data-layout="studio-l" data-editor={editor ? true : undefined}>
       <div className="deck-overview-area">
-        <DeckOverview deck={deck} slot={slot} analysis={analysis} stored={cues} />
+        <DeckOverview deck={deck} slot={slot} analysis={analysis} stored={cues} workspace={workspace} />
         {alert}
       </div>
-      <div className="deck-perform">
-        <DeckTransport deck={deck} slot={slot} gridless={gridless} />
-        <DeckPads deck={deck} slot={slot} stored={cues} workspace={workspace} gridless={gridless} />
-        <div className="deck-side">
-          <DeckLoops deck={deck} slot={slot} gridless={gridless} />
-          <DeckToggles deck={deck} slot={slot} gridless={gridless} />
-        </div>
-        <DeckTempo deck={deck} slot={slot} orientation={size === "s" ? "horizontal" : "vertical"} />
-        <div className="deck-tools">
-          {studioMode ? <GridStrip deck={deck} slot={slot} stored={stored} /> : null}
-          <DeckKey deck={deck} slot={slot} analysis={analysis} />
-          {studioMode ? <div className="deck-cluster" role="group" aria-label={`Track, deck ${DECK_LETTER[deck]}`}><TrackTools deck={deck} slot={slot} /></div> : null}
-        </div>
-      </div>
-      {studioMode && view.cueEditor ? <CueEditor deck={deck} slot={slot} stored={stored} /> : null}
-    </>
+      <div className="deck-transport-row">{transport}{modebar}</div>
+      {editor ?? <>{pads}<div className="deck-loops">{loops}{prep}</div></>}
+      {tempoTools}
+    </div>
+  ) : (
+    <div className="deck-play" data-layout="studio-s" data-editor={editor ? true : undefined}>
+      <div className="deck-transport-row">{transport}{alert}</div>
+      {modebar}
+      {editor ?? <>{pads}<div className="deck-loops">{loops}</div></>}
+      <div className="deck-tools">{tempoTools}{prep}</div>
+    </div>
+  );
+}
+
+/** While the song is on its way to the engine: the transport in place (refusing, with the reason) and the progress where the pads go. */
+function PendingDeck({ deck, slot, title, detail, progress }: { deck: DeckId; slot: DeckSlot; title: string; detail?: string | undefined; progress?: number | undefined }) {
+  return (
+    <div className="deck-play" data-layout="pending">
+      <DeckTransport deck={deck} slot={slot} gridless={null} pending={`${title}: play works as soon as the engine has the song`} />
+      <StateBlock kind="pending" title={title} progress={progress} detail={detail} />
+    </div>
   );
 }
 
 /** Deck A–D (DESIGN.md, Deck): the Studio variant prepares (grid, cue names), the Booth variant performs with large targets. */
-export function DeckPanel({ deck }: { deck: DeckId }) {
+export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelApi | undefined }) {
   const { studio, commands, view } = useServices();
   const workspace = useWorkspaceMode();
   const slot = useStudio((state) => state.decks[deck]);
@@ -149,6 +287,7 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
   const analysis = useDeckAnalysis(deck);
   const root = useRef<HTMLDivElement>(null);
   const size = useDeckSize(root, workspace);
+  useDockMinimum(dock, root, workspace);
   const [over, setOver] = useState(false);
   const [pending, setPending] = useState<PendingDrop | null>(null);
   const say = useHint();
@@ -181,17 +320,27 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
     } else load(drop);
   };
 
+  const alert = <DeckAlert deck={deck} slot={slot} pending={pending} onLoad={() => { if (pending) load(pending); }} onCancel={() => setPending(null)} />;
+  const edited = stored.state === "ready" && stored.value.grid !== null;
+  /** The narrow Booth deck shows the tempo percent by its fader, so the key, BPM and time keep their size in the readouts row. */
+  const narrowBooth = workspace === "booth" && size === "s";
+  /** A control that takes focus is scrolled into the panel's view, so keyboard focus never lands on something hidden. */
+  const reveal = (event: FocusEvent<HTMLElement>) => {
+    if (!focused) view.update((state) => ({ ...state, focusDeck: deck }));
+    if (event.target !== event.currentTarget) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  };
+
   const body = () => {
     switch (slot.stage) {
       case "empty":
-        return <StateBlock kind="empty" title="Load a song" detail={`Drop a track here, or select one in the library and press Enter to load it to deck ${letter}.`} />;
+        return <StateBlock kind="empty" title="Load a song" detail="Drop a track here, or select one in the library and press Enter." />;
       case "preparing": {
         const title = slot.splitStage ? STAGE_LABEL[slot.splitStage] : "Preparing stems";
         const eta = slot.etaSeconds !== null && slot.etaSeconds > 0 ? ` · about ${Math.ceil(slot.etaSeconds)} s left` : "";
-        return <StateBlock kind="pending" title={title} progress={slot.jobId ? Math.round(slot.splitFraction * 100) : undefined} detail={slot.run ? `${slot.run.provider.toUpperCase()} · ${slot.run.device}${eta}` : undefined} />;
+        return <PendingDeck deck={deck} slot={slot} title={title} progress={slot.jobId ? Math.round(slot.splitFraction * 100) : undefined} detail={slot.run ? `${slot.run.provider.toUpperCase()} · ${slot.run.device}${eta}` : undefined} />;
       }
       case "loading":
-        return <StateBlock kind="pending" title="Loading track" detail="Handing the song to the engine." />;
+        return <PendingDeck deck={deck} slot={slot} title="Loading track" detail="Handing the song to the engine." />;
       case "failed":
         return (
           <StateBlock kind="failed" title={`${slot.failure?.component ?? "Deck"} could not load the song`} detail={slot.failure?.message}>
@@ -201,36 +350,39 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
         );
       case "ready":
         return (
-          <EngineGate what={`Deck ${letter}`}>
-            <ReadyDeck
-              deck={deck} slot={slot} workspace={workspace} size={size} analysis={analysis} stored={stored}
-              alert={<DeckAlert deck={deck} slot={slot} pending={pending} onLoad={() => { if (pending) load(pending); }} onCancel={() => setPending(null)} />}
-            />
-          </EngineGate>
+          <ReadyDeck deck={deck} slot={slot} workspace={workspace} size={size} analysis={analysis} stored={stored} alert={workspace === "studio" ? alert : null} />
         );
     }
   };
 
   return (
-    <PanelBody label={`Deck ${letter}`} className="deck">
+    <PanelBody label={`Deck ${letter}`} className={`deck deck-${workspace}`}>
       <div
         ref={root}
         className="deck-frame"
         data-deck={deck}
         data-workspace={workspace}
         data-size={size}
+        data-ready={slot.stage === "ready" || undefined}
         data-playing={slot.transport.playing || undefined}
         data-over={over || undefined}
         data-focused={focused || undefined}
-        onFocus={() => { if (!focused) view.update((state) => ({ ...state, focusDeck: deck })); }}
+        onFocus={reveal}
         onDragOver={(event) => { if (accepts(event)) { event.preventDefault(); setOver(true); } }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
       >
-        <DeckHeader deck={deck} slot={slot} analysis={analysis} stored={stored} root={root} status={<DeckStatus slot={slot} analysis={analysis} stored={stored} />}
-          actions={slot.stage === "empty" ? null : <>{slot.stage === "ready" ? <DeckTrim deck={deck} slot={slot} analysis={analysis} /> : null}<EjectButton deck={deck} /></>}
-        />
-        <EngineGate what={`Deck ${letter}`} needsOutput={false}>{body()}</EngineGate>
+        <header className="deck-top">
+          <DeckIdent deck={deck} slot={slot} stored={stored} />
+          <DeckReadouts
+            deck={deck} slot={slot} analysis={analysis} root={root} edited={edited} percentInBox={workspace === "studio"}
+            tempo={workspace === "booth" && !narrowBooth ? <TempoButton deck={deck} slot={slot} /> : null}
+          />
+          <DeckStatusLine deck={deck} slot={slot} gain={<GainBadge slot={slot} analysis={analysis} />} status={<DeckStatus slot={slot} analysis={analysis} stored={stored} />} />
+          <div className="deck-actions"><EjectButton deck={deck} empty={slot.stage === "empty"} /></div>
+          {workspace === "booth" ? <div className="deck-alert-host">{alert}</div> : null}
+        </header>
+        <div className="deck-body"><EngineGate what={`Deck ${letter}`} needsOutput={false}>{body()}</EngineGate></div>
       </div>
     </PanelBody>
   );

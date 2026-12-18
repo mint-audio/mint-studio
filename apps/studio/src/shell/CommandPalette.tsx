@@ -6,8 +6,11 @@ import { shortcutLabel } from "../commands/registry";
 import { Icon } from "../components/Icon";
 import { useServices, useStore } from "../services";
 import { anyAudible } from "./audible";
+import { useVisibleDecks } from "../workspace/useProfile";
 import { useHint } from "./hints";
-import { commandForm, commandGroup, paletteCommands, SCOPE_TITLES, searchCommands, type ParamField, type PaletteRecents } from "./paletteModel";
+import { openSetOf, PathField, SetField } from "./paletteFields";
+import { commandForm, commandGroup, entryShortcut, paletteEntries, paramLabel, SCOPE_TITLES, searchCommands, type PaletteEntry, type ParamField, type PaletteRecents } from "./paletteModel";
+import { PANEL_COMMANDS } from "./panelCommands";
 import "./palette.css";
 
 const LIMIT = 60;
@@ -20,7 +23,7 @@ function FieldInput({ field, value, onChange, selection }: {
   field: ParamField; value: unknown; onChange: (value: unknown) => void; selection: { readonly tracks: number; readonly crate: boolean };
 }) {
   const id = useId();
-  const label = `${fieldLabel(field.name)}${field.required ? "" : " (optional)"}`;
+  const label = `${paramLabel(field)}${field.required ? "" : " (optional)"}`;
   if (field.kind === "deck" || field.kind === "choice") {
     const options = field.kind === "deck" ? [1, 2, 3, 4].map((deck) => ({ value: deck, label: `Deck ${"ABCD"[deck - 1]}` })) : field.options;
     return (
@@ -44,6 +47,8 @@ function FieldInput({ field, value, onChange, selection }: {
       </label>
     );
   }
+  if (field.kind === "path") return <PathField field={field} label={label} value={value} onChange={onChange} />;
+  if (field.kind === "selection" && field.from === "set") return <SetField label={label} />;
   if (field.kind === "selection") {
     const text = field.from === "crate" ? (selection.crate ? "The open crate" : "Open a crate in the library first")
       : selection.tracks === 0 ? "Select tracks in the library first"
@@ -68,17 +73,27 @@ function FieldInput({ field, value, onChange, selection }: {
   );
 }
 
-/** A command whose params are all optional runs straight from the list, with the defaults the owner applies. */
-const asksNothing = (spec: CommandSpec): boolean => commandForm(spec).fields.every((field) => !field.required);
+/** The fields a row still asks for: a deck's row already names its deck. */
+const fieldsOf = (entry: PaletteEntry): readonly ParamField[] => commandForm(entry.spec).fields.filter((field) => !(entry.deck !== null && field.kind === "deck" && field.name === "deck"));
+
+/** A row whose remaining params are all optional runs straight from the list, with the defaults the owner applies. */
+const asksNothing = (entry: PaletteEntry): boolean => fieldsOf(entry).every((field) => !field.required);
+
+/** What a row sends before any field: its deck. */
+const presetOf = (entry: PaletteEntry): Values => (entry.deck === null ? {} : { deck: entry.deck });
 
 /** The value a field sends, or why it cannot be sent. */
-function check(field: ParamField, value: unknown, bound: { readonly tracks: readonly string[]; readonly crate: string | null }): { ok: true; value: unknown } | { ok: false; why: string } {
+function check(field: ParamField, value: unknown, bound: { readonly tracks: readonly string[]; readonly crate: string | null; readonly set: () => string | null }): { ok: true; value: unknown } | { ok: false; why: string } {
+  if (field.kind === "selection" && field.from === "set") {
+    const set = bound.set();
+    return set === null ? (field.required ? { ok: false, why: "Save or open a set in the Set panel first." } : { ok: true, value: undefined }) : { ok: true, value: set };
+  }
   if (field.kind === "selection") {
     const picked = field.from === "crate" ? bound.crate : field.from === "track" ? bound.tracks[0] ?? null : bound.tracks.length > 0 ? bound.tracks : null;
     if (picked === null) return field.required ? { ok: false, why: field.from === "crate" ? "Open a crate in the library first." : "Select tracks in the library first." } : { ok: true, value: undefined };
     return { ok: true, value: picked };
   }
-  if (value === undefined) return field.required ? { ok: false, why: `${fieldLabel(field.name)} is needed.` } : { ok: true, value: undefined };
+  if (value === undefined) return field.required ? { ok: false, why: `${field.kind === "path" ? `Choose ${paramLabel(field).toLowerCase()}` : `${paramLabel(field)} is needed`}.` } : { ok: true, value: undefined };
   if (field.kind === "number") {
     const number = Number(value);
     if (!Number.isFinite(number) || (field.integer && !Number.isInteger(number))) return { ok: false, why: `${fieldLabel(field.name)} must be a${field.integer ? " whole" : ""} number.` };
@@ -101,21 +116,25 @@ export interface CommandPaletteProps {
  * one that would silence an audible deck runs only after a hold.
  */
 export function CommandPalette({ workspace, recents, onClose }: CommandPaletteProps) {
-  const { commands, studio, view } = useServices();
+  const services = useServices();
+  const { commands, studio, view } = services;
   const say = useHint();
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [form, setForm] = useState<{ spec: CommandSpec; values: Values; why: string | null } | null>(null);
+  const [form, setForm] = useState<{ entry: PaletteEntry; values: Values; why: string | null } | null>(null);
+  // The control that had focus when the palette opened, read on the first render (before the input takes focus), gets it back on close.
+  const [trigger] = useState(() => document.activeElement as HTMLElement | null);
   const connected = useStore(studio.state, (state) => state.connection === "connected");
   const audible = useStore(studio.state, anyAudible);
   const selection = useStore(view, (state) => state.selection);
   const focusDeck = useStore(view, (state) => state.focusDeck);
   const mac = isMac();
+  const decks = useVisibleDecks();
 
-  const all = useMemo(() => paletteCommands(workspace), [workspace]);
+  const all = useMemo(() => paletteEntries(workspace, decks), [workspace, decks]);
   const shown = useMemo(() => searchCommands(all, query, recents.list).slice(0, LIMIT), [all, query, recents]);
   const current = shown[Math.min(active, shown.length - 1)] ?? null;
 
@@ -124,68 +143,77 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
   const needsHold = (spec: CommandSpec) => workspace === "booth" && spec.stops_music && audible;
 
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
     input.current?.focus();
     const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) onClose(); };
     window.addEventListener("pointerdown", onPointer);
-    return () => {
-      window.removeEventListener("pointerdown", onPointer);
-      if (root.current?.contains(document.activeElement) || document.activeElement === document.body) before?.focus();
-    };
+    return () => window.removeEventListener("pointerdown", onPointer);
   }, [onClose]);
+
+  // On close (Escape, a click outside, a command run), focus goes back to the trigger unless something else took it meanwhile.
+  useEffect(() => () => {
+    const lost = document.activeElement === null || document.activeElement === document.body || !document.activeElement.isConnected;
+    if (lost && trigger?.isConnected) trigger.focus();
+  }, [trigger]);
 
   useEffect(() => setActive(0), [query]);
 
   const formRef = useRef<HTMLFormElement>(null);
-  const formSpec = form?.spec.id;
+  const formSpec = form?.entry.key;
   useEffect(() => {
     if (formSpec) formRef.current?.querySelector<HTMLElement>("input, button[aria-pressed], .studio-button-primary")?.focus();
   }, [formSpec]);
 
-  const execute = (spec: CommandSpec, params: Values) => {
+  const execute = (entry: PaletteEntry, params: Values) => {
     onClose();
-    void recents.used(spec.id).catch(() => undefined);
-    void commands.run(spec.id, params).then((response) => {
-      if (!response.ok) studio.fail(spec.label, response.error.message);
-      else say(`${spec.label}: done`);
+    void recents.used(entry.key).catch(() => undefined);
+    void commands.run(entry.spec.id, { ...presetOf(entry), ...params }).then((response) => {
+      if (!response.ok) studio.fail(entry.label, response.error.message);
+      else say(`${entry.label}: done`);
     });
   };
 
-  const choose = (spec: CommandSpec) => {
-    const why = unavailable(spec);
-    if (why) return say(`${spec.label}: ${why.toLowerCase()}.`);
-    const { fields, blocked } = commandForm(spec);
-    if (blocked) return say(`${spec.label} needs a ${fieldLabel(blocked).toLowerCase()}: run it from its panel.`);
-    if (asksNothing(spec)) return execute(spec, {});
+  const choose = (entry: PaletteEntry) => {
+    const why = unavailable(entry.spec);
+    if (why) return say(`${entry.label}: ${why.toLowerCase()}.`);
+    const opener = PANEL_COMMANDS[entry.spec.id];
+    if (opener) {
+      onClose();
+      void recents.used(entry.key).catch(() => undefined);
+      void opener(services).then((response) => { if (!response.ok) studio.fail(entry.label, response.error.message); });
+      return;
+    }
+    const { blocked } = commandForm(entry.spec);
+    if (blocked) return say(`${entry.label} needs a ${fieldLabel(blocked).toLowerCase()}: run it from its panel.`);
+    if (asksNothing(entry)) return execute(entry, {});
     const values: Record<string, unknown> = {};
-    for (const field of fields) {
+    for (const field of fieldsOf(entry)) {
       if (field.kind === "deck" && field.required) values[field.name] = focusDeck ?? 1;
       if (field.kind === "choice" && field.required) values[field.name] = field.options[0]?.value;
     }
-    setForm({ spec, values, why: null });
+    setForm({ entry, values, why: null });
   };
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!form) return;
     const params: Record<string, unknown> = {};
-    for (const field of commandForm(form.spec).fields) {
-      const result = check(field, form.values[field.name], { tracks: selection.tracks, crate: selection.crate });
+    for (const field of fieldsOf(form.entry)) {
+      const result = check(field, form.values[field.name], { tracks: selection.tracks, crate: selection.crate, set: () => openSetOf(services)?.uid ?? null });
       if (!result.ok) return setForm({ ...form, why: result.why });
       if (result.value !== undefined) params[field.name] = result.value;
     }
-    execute(form.spec, params);
+    execute(form.entry, params);
   };
 
   const listHold = useHold({
-    required: current !== null && needsHold(current) && asksNothing(current),
+    required: current !== null && needsHold(current.spec) && asksNothing(current),
     onConfirm: () => { if (current) execute(current, {}); },
-    onCancel: () => { if (current) say(`Hold to run ${current.label.toLowerCase()}: a deck is playing.`); },
+    onCancel: () => { if (current) say(`Hold to run ${current.label}: a deck is playing.`); },
   });
   const formHold = useHold({
-    required: form !== null && needsHold(form.spec),
+    required: form !== null && needsHold(form.entry.spec),
     onConfirm: () => submit(),
-    onCancel: () => { if (form) say(`Hold to run ${form.spec.label.toLowerCase()}: a deck is playing.`); },
+    onCancel: () => { if (form) say(`Hold to run ${form.entry.label}: a deck is playing.`); },
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -203,7 +231,7 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
     }
     if (event.code === "Enter" || event.code === "NumpadEnter") {
       if (!current) return;
-      if (needsHold(current) && asksNothing(current) && !unavailable(current)) {
+      if (needsHold(current.spec) && asksNothing(current) && !unavailable(current.spec)) {
         listHold.props.onKeyDown(event);
         return;
       }
@@ -220,7 +248,7 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
     <section ref={root} className="palette" aria-label="Command palette" data-workspace={workspace}>
       {form ? (
         <form
-          ref={formRef} className="palette-form" aria-label={form.spec.label} onSubmit={submit}
+          ref={formRef} className="palette-form" aria-label={form.entry.label} onSubmit={submit}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -232,11 +260,11 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
         >
           <header className="palette-form-head">
             <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Back to commands" onClick={() => setForm(null)}><Icon name="left" size={16} /></button>
-            <span className="palette-form-title">{form.spec.label}</span>
-            <span className="palette-meta">{commandGroup(form.spec)} · {SCOPE_TITLES[form.spec.scope]}</span>
+            <span className="palette-form-title">{form.entry.label}</span>
+            <span className="palette-meta">{commandGroup(form.entry.spec)} · {SCOPE_TITLES[form.entry.spec.scope]}</span>
           </header>
           <div className="palette-fields">
-            {commandForm(form.spec).fields.map((field) => (
+            {fieldsOf(form.entry).map((field) => (
               <FieldInput
                 key={field.name} field={field} value={form.values[field.name]} selection={{ tracks: selection.tracks.length, crate: selection.crate !== null }}
                 onChange={(value) => setForm({ ...form, why: null, values: { ...form.values, [field.name]: value } })}
@@ -245,7 +273,7 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
           </div>
           <footer className="palette-form-foot">
             <span className="palette-why" role="status">{form.why ?? ""}</span>
-            {needsHold(form.spec) ? (
+            {needsHold(form.entry.spec) ? (
               <button type="button" className="studio-button studio-button-primary studio-hold" data-holding={formHold.holding || undefined} aria-description="Hold to confirm" {...formHold.props}>
                 Hold to run<HoldRing />
               </button>
@@ -267,25 +295,26 @@ export function CommandPalette({ workspace, recents, onClose }: CommandPalettePr
             <kbd className="palette-kbd">Esc</kbd>
           </div>
           <ul id={listId} className="palette-list" role="listbox" aria-label="Commands">
-            {shown.map((spec, at) => {
+            {shown.map((entry, at) => {
+              const { spec } = entry;
               const why = unavailable(spec);
               const selected = at === Math.min(active, shown.length - 1);
-              const hold = needsHold(spec) && asksNothing(spec);
-              const recent = query.trim() === "" && recents.list.includes(spec.id);
-              const shortcut = spec.shortcuts?.[0];
+              const hold = needsHold(spec) && asksNothing(entry);
+              const recent = query.trim() === "" && recents.list.includes(entry.key);
+              const shortcut = entryShortcut(entry);
               return (
                 <li
-                  key={spec.id} id={`${listId}-${at}`} role="option" aria-selected={selected} aria-disabled={why !== null || undefined}
+                  key={entry.key} id={`${listId}-${at}`} role="option" aria-selected={selected} aria-disabled={why !== null || undefined}
                   className="palette-option studio-hold" data-holding={selected && listHold.holding ? true : undefined}
-                  data-hint={why ?? (hold ? `Hold to run ${spec.label.toLowerCase()}` : spec.id)}
+                  data-hint={why ?? (hold ? `Hold to run ${entry.label}` : spec.id)}
                   onPointerEnter={() => setActive(at)}
-                  {...(hold && selected && !why ? { onPointerDown: listHold.props.onPointerDown, onPointerUp: listHold.props.onPointerUp, onPointerLeave: listHold.props.onPointerLeave, onPointerCancel: listHold.props.onPointerCancel } : { onClick: () => choose(spec) })}
+                  {...(hold && selected && !why ? { onPointerDown: listHold.props.onPointerDown, onPointerUp: listHold.props.onPointerUp, onPointerLeave: listHold.props.onPointerLeave, onPointerCancel: listHold.props.onPointerCancel } : { onClick: () => choose(entry) })}
                 >
-                  <span className="palette-label">{spec.label}</span>
+                  <span className="palette-label">{entry.label}</span>
                   {recent ? <span className="palette-recent">Recent</span> : null}
                   <span className="palette-meta">{why ?? `${commandGroup(spec)} · ${SCOPE_TITLES[spec.scope]}`}</span>
                   {hold ? <span className="palette-hold-tag"><Icon name="warning" size={12} />Hold</span> : null}
-                  {shortcut ? <kbd className="palette-kbd">{shortcutLabel(shortcut, mac)}</kbd> : <span className="palette-kbd-slot" aria-hidden="true" />}
+                  {shortcut ? <kbd className="palette-kbd">{shortcutLabel(shortcut, mac)}</kbd> : null}
                   {hold ? <HoldRing /> : null}
                 </li>
               );

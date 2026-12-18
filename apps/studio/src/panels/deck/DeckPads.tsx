@@ -1,23 +1,30 @@
-import { useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { SegmentedControl } from "@mint-studio/ui";
+import { useRef, useState, type CSSProperties } from "react";
 import type { Workspace } from "../../bridge/control";
 import { STEM_NAMES, type DeckId, type FxSlot, type StemName } from "../../bridge/engine";
 import type { StoredCue } from "../../bridge/library";
-import { DECK_LETTER, STEM_LABEL, formatClock } from "../../components/format";
+import { DECK_LETTER, STEM_LABEL, formatSigned, formatTime } from "../../components/format";
 import { useServices, useStudio } from "../../services";
 import { FX_SLOTS } from "../../state/fx";
 import type { DeckSlot } from "../../state/studio";
-import { JUMP_PADS, ROLL_SIZES, beatsLabel } from "./deckModel";
+import { JUMP_PADS, KEY_SHIFTS, ROLL_SIZES, beatsLabel, cueColourPaint } from "./deckModel";
 import { PAD_MODES, PAD_MODE_LABEL, PAD_MODE_SHORT, useDeckView, type PadMode } from "./deckView";
-import { useDeckRun, usePress } from "./useDeckData";
+import { useDeckRun, useKeyMatch, usePress, type DeckAnalysis } from "./useDeckData";
 
 interface PadProps {
   readonly label: string;
   readonly main: string;
   readonly sub?: string | undefined;
-  /** Lit: the pad holds something (a cue, a saved loop, a playing effect). */
+  /** Small text in the top corners: the slot number (left) and a time or size (right). */
+  readonly top?: string | undefined;
+  readonly corner?: string | undefined;
+  /** Lit: the pad holds something (a cue, a saved loop, a playing effect, the active roll). */
   readonly lit: boolean;
-  /** 1–8: the cue colour token; or a stored `#rrggbb`. */
+  /** An empty slot that a press fills: a dashed outline and a "+", no colour. */
+  readonly empty?: boolean;
+  /** 1–8: the cue colour token, used only while lit. */
   readonly tone?: number | undefined;
+  /** A CSS colour (a stored cue colour or a stem colour property), replacing the tone. */
   readonly colour?: string | null | undefined;
   readonly reason?: string | null | undefined;
   readonly command?: string;
@@ -26,8 +33,8 @@ interface PadProps {
   readonly onSecondary?: () => void;
 }
 
-/** One performance pad: name, state in words and a mark (never colour alone), a reason when it cannot act. */
-function Pad({ label, main, sub, lit, tone, colour, reason, command, hold, onClick, onSecondary }: PadProps) {
+/** One performance pad: name, state in words (never colour alone), and a reason when it cannot act. */
+function Pad({ label, main, sub, top, corner, lit, empty, tone, colour, reason, command, hold, onClick, onSecondary }: PadProps) {
   const off = Boolean(reason);
   const pressHandlers = usePress((event) => hold?.press(event), () => hold?.release(), off || !hold);
   return (
@@ -35,6 +42,7 @@ function Pad({ label, main, sub, lit, tone, colour, reason, command, hold, onCli
       type="button"
       className="deck-pad"
       data-lit={lit || undefined}
+      data-empty={empty || undefined}
       data-tone={tone}
       style={colour ? ({ "--pad": colour } as CSSProperties) : undefined}
       aria-label={label}
@@ -48,8 +56,11 @@ function Pad({ label, main, sub, lit, tone, colour, reason, command, hold, onCli
       onClick={() => { if (!off) onClick?.(); }}
       onContextMenu={onSecondary ? (event) => { event.preventDefault(); if (!off) onSecondary(); } : undefined}
     >
+      {top !== undefined || corner !== undefined ? (
+        <span className="deck-pad-top" aria-hidden="true"><span>{top}</span><span>{corner}</span></span>
+      ) : null}
       <span className="deck-pad-main">{main}</span>
-      <span className="deck-pad-sub">{sub ?? "\u00a0"}</span>
+      {sub !== undefined ? <span className="deck-pad-sub">{sub}</span> : null}
     </button>
   );
 }
@@ -78,11 +89,13 @@ function HotCuePads({ deck, slot, stored, page, studio }: { deck: DeckId; slot: 
           <Pad
             key={index}
             label={label}
-            main={lit ? (name || `Cue ${index}`) : `${index}`}
-            sub={lit ? (seconds === undefined ? undefined : formatClock(seconds)) : "Set"}
+            top={`${index}`}
+            corner={lit && seconds !== undefined ? formatTime(seconds) : undefined}
+            main={lit ? (name || `Cue ${index}`) : "+"}
             lit={lit}
+            empty={!lit}
             tone={((index - 1) % 8) + 1}
-            colour={saved?.colour}
+            colour={cueColourPaint(saved?.colour)}
             command="deck.hotcue"
             hold={{
               press: (event) => {
@@ -110,17 +123,20 @@ function SavedLoopPads({ deck, slot, stored, gridless }: { deck: DeckId; slot: D
       {Array.from({ length: 8 }, (_, at) => {
         const index = at + 1;
         const loop = slot.savedLoops[index];
-        const name = named(stored, "loop", index)?.name ?? "";
+        const saved = named(stored, "loop", index);
+        const name = saved?.name ?? "";
         const reason = feature ?? gridless ?? (!loop && !slot.transport.loop ? "Set a loop first, then press an empty pad to save it" : null);
         return (
           <Pad
             key={index}
             label={loop ? `Saved loop ${index}${name ? ` "${name}"` : ""}, ${beatsLabel(loop.beats)} beats, deck ${letter}: recall` : `Saved loop ${index}, deck ${letter}, empty: saves the current loop`}
-            main={loop ? (name || `Loop ${index}`) : `${index}`}
-            sub={loop ? `${beatsLabel(loop.beats)} beats` : "Save"}
+            top={`${index}`}
+            corner={loop ? `${beatsLabel(loop.beats)} beats` : undefined}
+            main={loop ? (name || `Loop ${index}`) : "+"}
             lit={Boolean(loop)}
+            empty={!loop}
             tone={index}
-            colour={named(stored, "loop", index)?.colour}
+            colour={cueColourPaint(saved?.colour)}
             reason={reason}
             command={loop ? "deck.loop.recall" : "deck.loop.save"}
             onClick={() => void run(loop ? "deck.loop.recall" : "deck.loop.save", { deck, index })}
@@ -140,7 +156,7 @@ function JumpPads({ deck, gridless }: { deck: DeckId; gridless: string | null })
         <Pad
           key={beats}
           label={`Jump ${beats < 0 ? "back" : "forward"} ${Math.abs(beats)} beats, deck ${letter}`}
-          main={`${beats < 0 ? "◀" : ""} ${Math.abs(beats)} ${beats > 0 ? "▶" : ""}`.trim()}
+          main={beats < 0 ? `◀ ${-beats}` : `${beats} ▶`}
           sub={beats < 0 ? "Back" : "Forward"}
           lit={false}
           reason={gridless}
@@ -152,21 +168,27 @@ function JumpPads({ deck, gridless }: { deck: DeckId; gridless: string | null })
   );
 }
 
+/** Rolls (held), then reverse (latched) and censor (held): the momentary play modes in one place. */
 function RollPads({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; gridless: string | null }) {
   const run = useDeckRun(deck);
+  const { studio } = useServices();
   const rolling = useStudio((state) => Number(state.controls[`deck.${deck}.loop.roll`] ?? 0));
+  // `deck.{deck}.censor` is write-only: the held state is the pad's own while it is held.
+  const [censorOn, setCensorOn] = useState(false);
   const letter = DECK_LETTER[deck];
   const active = slot.transport.loop?.active ? slot.transport.loop.endBeat - slot.transport.loop.startBeat : null;
+  const reverseReason = studio.has("reverse") ? null : "This engine does not play backwards";
+  const { reverse } = slot.transport;
   return (
     <>
       {ROLL_SIZES.map((beats) => {
-        const on = rolling === beats || (rolling > 0 && active !== null && Math.abs(active - beats) < 1e-6);
+        const on = rolling === beats || (rolling > 0 && active !== null && Math.abs(active - beats) < 1e-3);
         return (
           <Pad
             key={beats}
             label={`Hold to roll ${beatsLabel(beats)} beat, deck ${letter}`}
             main={beatsLabel(beats)}
-            sub={on ? "Rolling" : "Hold"}
+            sub={on ? "Rolling" : "Roll"}
             lit={on}
             reason={gridless}
             command="deck.loop.roll"
@@ -177,6 +199,62 @@ function RollPads({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; grid
           />
         );
       })}
+      <Pad
+        label={`Reverse, deck ${letter}: ${reverse ? "on" : "off"}`}
+        main="Rev"
+        sub={reverse ? "On" : "Off"}
+        lit={reverse}
+        tone={4}
+        reason={reverseReason}
+        command="deck.reverse"
+        onClick={() => void run("deck.reverse", { deck, on: !reverse })}
+      />
+      <Pad
+        label={`Censor, deck ${letter}: hold to play backwards`}
+        main="Censor"
+        sub={censorOn ? "On" : "Hold"}
+        lit={censorOn}
+        tone={4}
+        reason={reverseReason}
+        command="deck.censor"
+        hold={{
+          press: () => { setCensorOn(true); void run("deck.censor", { deck, on: true }); },
+          release: () => { setCensorOn(false); void run("deck.censor", { deck, on: false }); },
+        }}
+      />
+    </>
+  );
+}
+
+/** Key shift −3…+3 (0 resets) and key match to the master deck. */
+function KeyPads({ deck, slot, analysis }: { deck: DeckId; slot: DeckSlot; analysis: DeckAnalysis }) {
+  const run = useDeckRun(deck);
+  const match = useKeyMatch(deck, slot, analysis);
+  const letter = DECK_LETTER[deck];
+  const pitch = Math.round(slot.transport.pitchSemitones);
+  return (
+    <>
+      {KEY_SHIFTS.map((semitones) => (
+        <Pad
+          key={semitones}
+          label={semitones === 0 ? `Reset key shift, deck ${letter}` : `Key shift ${formatSigned(semitones, 0)} semitones, deck ${letter}`}
+          main={semitones === 0 ? "±0" : formatSigned(semitones, 0)}
+          sub={semitones === 0 ? "Reset" : "Semitones"}
+          lit={pitch === semitones}
+          command="deck.pitch"
+          onClick={() => void run("deck.pitch", { deck, semitones })}
+        />
+      ))}
+      <Pad
+        label={match.shift === null ? `Key match, deck ${letter}` : `Key match deck ${letter}: shift ${formatSigned(match.shift, 0)}`}
+        main="Match"
+        sub={match.shift === null ? "—" : formatSigned(match.shift, 0)}
+        lit={match.matched}
+        tone={1}
+        reason={match.reason}
+        command="deck.pitch"
+        onClick={match.apply}
+      />
     </>
   );
 }
@@ -250,7 +328,7 @@ function FxPads({ deck }: { deck: DeckId }) {
           <Pad
             key={`release-${slot}`}
             label={unit ? `Echo out with ${unit.name} (slot ${slot}), deck ${letter}` : `Echo out, effect slot ${slot}, deck ${letter}, empty`}
-            main={unit ? `${unit.name}` : `FX ${slot}`}
+            main={unit ? unit.name : `FX ${slot}`}
             sub="Echo out"
             lit={false}
             tone={slot + 4}
@@ -265,71 +343,58 @@ function FxPads({ deck }: { deck: DeckId }) {
 }
 
 /**
- * The mode switch beside the pads. Booth: a row of large radio buttons (arrow keys move along it). Studio, where room is short: a
- * select, plus the page switch for hot cues 9–16.
+ * The pad mode as one select (Studio, and Booth's narrow deck): Studio lists hot cues 1–8 and 9–16 as two entries, so the pads keep
+ * their width. The select carries its own name, so the hint bar and screen readers say what it is for.
  */
-function ModeSwitch({ deck, mode, setMode, studio, page, setPage }: {
-  deck: DeckId; mode: PadMode; setMode: (mode: PadMode) => void; studio: boolean; page: 1 | 2; setPage: (page: 1 | 2) => void;
-}) {
+export function PadModeSelect({ deck, workspace }: { deck: DeckId; workspace: Workspace }) {
+  const [view, setView] = useDeckView(deck);
   const letter = DECK_LETTER[deck];
-  if (studio) {
-    return (
-      <div className="deck-modes deck-modes-studio">
-        <label className="deck-select" data-hint={`Pad mode, deck ${letter}`}>
-          <span className="visually-hidden">Pad mode, deck {letter}</span>
-          <select className="studio-input" value={mode} onChange={(event) => setMode(event.target.value as PadMode)}>
-            {PAD_MODES.map((one) => <option key={one} value={one}>{PAD_MODE_LABEL[one]}</option>)}
-          </select>
-        </label>
-        {mode === "hotcue" ? (
-          <button
-            type="button"
-            className="studio-button deck-button deck-page"
-            aria-label={`Hot cues ${page === 1 ? "9 to 16" : "1 to 8"}, deck ${letter}`}
-            data-hint={`Show hot cues ${page === 1 ? "9 to 16" : "1 to 8"}`}
-            onClick={() => setPage(page === 1 ? 2 : 1)}
-          >
-            {page === 1 ? "1–8" : "9–16"}
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-    event.preventDefault();
-    const at = PAD_MODES.indexOf(mode);
-    const next = PAD_MODES[(at + (event.key === "ArrowRight" ? 1 : PAD_MODES.length - 1)) % PAD_MODES.length]!;
-    setMode(next);
-    event.currentTarget.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus();
-  };
+  const studio = workspace === "studio";
+  const value = view.padMode === "hotcue" && studio ? `hotcue:${view.cuePage}` : view.padMode;
   return (
-    <div className="deck-modes" role="radiogroup" aria-label={`Pad mode, deck ${letter}`} onKeyDown={onKeyDown}>
-      {PAD_MODES.map((one) => (
-        <button
-          key={one}
-          type="button"
-          role="radio"
-          className="deck-mode"
-          data-mode={one}
-          aria-checked={one === mode}
-          tabIndex={one === mode ? 0 : -1}
-          aria-label={PAD_MODE_LABEL[one]}
-          data-hint={`${PAD_MODE_LABEL[one]} pads, deck ${letter}`}
-          onClick={() => setMode(one)}
-        >
-          {PAD_MODE_SHORT[one]}
-        </button>
-      ))}
-    </div>
+    <select
+      className="studio-input deck-select deck-mode-select"
+      aria-label={`Pad mode, deck ${letter}`}
+      data-hint={`Pad mode, deck ${letter}`}
+      value={value}
+      onChange={(event) => {
+        const [next, page] = event.target.value.split(":") as [PadMode, string | undefined];
+        setView({ padMode: next, cuePage: page === "2" ? 2 : 1 });
+      }}
+    >
+      {studio ? (
+        <>
+          <option value="hotcue:1">Cues 1–8</option>
+          <option value="hotcue:2">Cues 9–16</option>
+        </>
+      ) : <option value="hotcue">{PAD_MODE_LABEL.hotcue}</option>}
+      {PAD_MODES.filter((one) => one !== "hotcue").map((one) => <option key={one} value={one}>{PAD_MODE_LABEL[one]}</option>)}
+    </select>
   );
 }
 
-/** Eight performance pads per deck and the mode switch above them (DESIGN.md, Deck: Pad modes). */
-export function DeckPads({ deck, slot, stored, workspace, gridless }: {
-  deck: DeckId; slot: DeckSlot; stored: readonly StoredCue[]; workspace: Workspace; gridless: string | null;
-}) {
+/** Booth: every mode one press away, as a radio row of chips (arrow keys move along it). */
+export function BoothModeSwitch({ deck }: { deck: DeckId }) {
   const [view, setView] = useDeckView(deck);
+  const letter = DECK_LETTER[deck];
+  return (
+    <SegmentedControl
+      label={`Pad mode, deck ${letter}`}
+      className="deck-modes"
+      size="booth"
+      block
+      value={view.padMode}
+      onChange={(padMode) => setView({ padMode })}
+      options={PAD_MODES.map((one) => ({ value: one, label: PAD_MODE_SHORT[one], ariaLabel: PAD_MODE_LABEL[one], hint: `${PAD_MODE_LABEL[one]} pads, deck ${letter}` }))}
+    />
+  );
+}
+
+/** Eight performance pads per deck (DESIGN.md, Deck: Pad modes); the mode switch is placed by the deck's layout. */
+export function DeckPads({ deck, slot, stored, analysis, workspace, gridless }: {
+  deck: DeckId; slot: DeckSlot; stored: readonly StoredCue[]; analysis: DeckAnalysis; workspace: Workspace; gridless: string | null;
+}) {
+  const [view] = useDeckView(deck);
   const studio = workspace === "studio";
   const page = studio ? view.cuePage : 1;
   const letter = DECK_LETTER[deck];
@@ -339,16 +404,15 @@ export function DeckPads({ deck, slot, stored, workspace, gridless }: {
       case "loop": return <SavedLoopPads deck={deck} slot={slot} stored={stored} gridless={gridless} />;
       case "jump": return <JumpPads deck={deck} gridless={gridless} />;
       case "roll": return <RollPads deck={deck} slot={slot} gridless={gridless} />;
+      case "key": return <KeyPads deck={deck} slot={slot} analysis={analysis} />;
       case "stems": return <StemPads deck={deck} slot={slot} />;
       case "fx": return <FxPads deck={deck} />;
     }
   };
+  const title = view.padMode === "hotcue" && studio ? `Hot cue ${page === 1 ? "1 to 8" : "9 to 16"}` : PAD_MODE_LABEL[view.padMode];
   return (
-    <div className="deck-padarea">
-      <ModeSwitch deck={deck} mode={view.padMode} setMode={(padMode) => setView({ padMode })} studio={studio} page={page} setPage={(cuePage) => setView({ cuePage })} />
-      <div className="deck-pads" role="group" aria-label={`${PAD_MODE_LABEL[view.padMode]} pads, deck ${letter}`} data-mode={view.padMode}>
-        {pads()}
-      </div>
+    <div className="deck-pads" role="group" aria-label={`${title} pads, deck ${letter}`} data-mode={view.padMode}>
+      {pads()}
     </div>
   );
 }

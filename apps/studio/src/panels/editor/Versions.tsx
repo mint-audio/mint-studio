@@ -1,5 +1,5 @@
 import { HoldButton } from "@mint-studio/ui";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { EditList, Uid } from "../../bridge/library";
 import type { Versions } from "./useEditorData";
 
@@ -7,6 +7,8 @@ export interface VersionsBarProps {
   readonly versions: Versions;
   readonly open: Uid | null;
   readonly unsaved: boolean;
+  /** The working regions play the whole track once, start to end: saving them changes nothing. */
+  readonly noChanges: boolean;
   /** Beats per bar of the current grid, to flag versions cut on another. */
   readonly perBar: number;
   readonly busy: boolean;
@@ -23,8 +25,16 @@ type Naming = { readonly mode: "save-as" | "rename"; readonly name: string } | n
 const MAX_NAME = 64;
 
 /** Named versions of the track (`edits_list`): open, save, save as, rename, delete, and Original (no edit list). */
-export function VersionsBar({ versions, open, unsaved, perBar, busy, onOpen, onSave, onSaveAs, onRename, onDelete, onRetry }: VersionsBarProps) {
+export function VersionsBar({ versions, open, unsaved, noChanges, perBar, busy, onOpen, onSave, onSaveAs, onRename, onDelete, onRetry }: VersionsBarProps) {
   const [naming, setNaming] = useState<Naming>(null);
+  const nameField = useRef<HTMLInputElement | null>(null);
+  const namingMode = naming?.mode ?? null;
+  // The suggested name is selected when the field opens, so typing replaces it.
+  useEffect(() => {
+    if (namingMode === null) return;
+    nameField.current?.focus();
+    nameField.current?.select();
+  }, [namingMode]);
   if (versions.state === "pending") {
     return <div className="editor-versions" role="status" aria-label="Loading versions"><span className="studio-skeleton editor-versions-skeleton" aria-hidden="true" /></div>;
   }
@@ -54,15 +64,18 @@ export function VersionsBar({ versions, open, unsaved, perBar, busy, onOpen, onS
           <span>{naming.mode === "save-as" ? "Save as" : "Rename to"}</span>
           <input
             className="studio-input"
+            ref={nameField}
             value={naming.name}
             maxLength={MAX_NAME}
-            autoFocus
             aria-invalid={taken || undefined}
-            aria-describedby={taken ? "editor-name-taken" : undefined}
+            aria-describedby={taken ? "editor-name-taken" : naming.mode === "save-as" && noChanges ? "editor-name-same" : undefined}
             onChange={(event) => setNaming({ ...naming, name: event.target.value })}
           />
         </label>
         {taken ? <span id="editor-name-taken" className="editor-versions-note">A version has that name</span> : null}
+        {!taken && naming.mode === "save-as" && noChanges ? (
+          <span id="editor-name-same" className="studio-badge editor-badge-warn" title="The regions play the whole track once, start to end">This version has no changes</span>
+        ) : null}
         <button type="submit" className="studio-button studio-button-primary" disabled={!name || taken || busy}>{naming.mode === "save-as" ? "Save" : "Rename"}</button>
         <button type="button" className="studio-button studio-button-ghost" onClick={() => setNaming(null)}>Cancel</button>
       </form>

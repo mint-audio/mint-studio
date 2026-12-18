@@ -1,4 +1,3 @@
-import { isTauri } from "../storage/documentStore";
 import type { AnalysisBridge } from "./analysis";
 import type { ControlBridge } from "./control";
 import type { EngineBridge } from "./engine";
@@ -15,14 +14,6 @@ import { MockHost } from "./mockHost";
 import type { SetupBridge } from "./setup";
 import type { SuggestBridge } from "./suggest";
 import type { SystemBridge } from "./system";
-import { TauriAnalysis } from "./tauri/analysis";
-import { TauriControl } from "./tauri/control";
-import { TauriLibrary } from "./tauri/library";
-import { TauriSetup } from "./tauri/setup";
-import { TauriSuggest } from "./tauri/suggest";
-import { TauriSystem } from "./tauri/system";
-import { TauriEngine } from "./tauriEngine";
-import { TauriHost } from "./tauriHost";
 
 /** Every bridge the UI talks through. Each is an interface; the Tauri and mock implementations are interchangeable. */
 export interface Bridges {
@@ -48,7 +39,7 @@ export interface MockBridges {
 }
 
 /**
- * The labelled mocks, for a plain browser and tests; `latencyMs: 0` makes every call answer at once; tests may bring their own engine or
+ * The labelled mocks, for a plain browser and tests (the app loads this module only outside Tauri, see `create.ts`); `latencyMs: 0` makes every call answer at once; tests may bring their own engine or
  * host. `demo` fills the library with the generated demo collection (kept across reloads in `storage`).
  */
 export function createMockBridges(
@@ -65,13 +56,4 @@ export function createMockBridges(
   const system = new MockSystem();
   const suggest = new MockSuggest(library, analysis);
   return { engine, host, library, analysis, setup, suggest, control, system, mock: { engine, host, library, analysis, setup, control, system } };
-}
-
-/** Inside Tauri every bridge is the Rust side; in a plain browser (dev, tests) they are the labelled mocks. */
-export function createBridges(): Bridges & { readonly mock: MockBridges | null } {
-  if (!isTauri()) return createMockBridges({ demo: true, storage: window.localStorage });
-  return {
-    engine: new TauriEngine(), host: new TauriHost(), library: new TauriLibrary(), analysis: new TauriAnalysis(), setup: new TauriSetup(),
-    suggest: new TauriSuggest(), control: new TauriControl(), system: new TauriSystem(), mock: null,
-  };
 }

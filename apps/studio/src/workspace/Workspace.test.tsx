@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServicesProvider } from "../services";
@@ -99,15 +99,19 @@ describe("Workspace", () => {
     expect(screen.queryAllByRole("region", { name: "Settings" })).toHaveLength(0);
   });
 
-  it("opens the command palette with its registry key; help in Booth is not a dialog", async () => {
+  it("opens the command palette with its registry key; help is never a dialog", async () => {
     const { services } = await mount();
     const user = userEvent.setup();
+    const help = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    help.focus();
     await user.keyboard("{Control>}k{/Control}");
     expect(await screen.findByRole("combobox", { name: "Search commands" })).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("combobox", { name: "Search commands" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
-    expect(screen.getByRole("dialog", { name: /Keyboard shortcuts/ })).toBeInTheDocument();
+    expect(help).toHaveFocus();
+    await user.click(help);
+    expect(screen.getByRole("region", { name: "Keyboard shortcuts" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
     await user.keyboard("{Escape}");
     await act(() => services.profiles.update({ workspace: "booth" }));
     await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
@@ -145,5 +149,27 @@ describe("Workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 900));
     await waitFor(() => expect(services.profiles.state.get().settings.decks).toBe(2));
     expect(await screen.findByRole("button", { name: /Fictional Song/ })).toBeInTheDocument();
+  });
+
+  it("moves focus on a keyboard switch: Booth to deck A, Studio to the library search", async () => {
+    const { services } = await mount();
+    const user = userEvent.setup();
+    screen.getByRole("radio", { name: "Studio" }).focus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
+    await waitFor(() => expect(document.activeElement?.closest("[aria-label='Deck A']")).not.toBeNull());
+    screen.getByRole("radio", { name: "Booth" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("studio"));
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("type", "search"));
+  });
+
+  it("marks the panels already open in the Panels menu", async () => {
+    await mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Panels" }));
+    const menu = screen.getByRole("menu", { name: "Studio panels" });
+    expect(within(menu).getByRole("menuitem", { name: "Library" })).toHaveAttribute("aria-description", "Open: brings it forward");
+    expect(within(menu).getByRole("menuitem", { name: /Settings/ })).not.toHaveAttribute("aria-description");
   });
 });

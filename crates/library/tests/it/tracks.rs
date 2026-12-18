@@ -44,6 +44,32 @@ fn ensure_adds_a_provisional_track_once_and_refreshes_the_source_snapshot() {
 }
 
 #[test]
+fn embedded_artwork_is_kept_as_a_flag_that_follows_the_source() {
+    let t = open();
+    let mut s = source("music/Tide.flac", "Tide", "Nova Field");
+    s.artwork_embedded = Some(true);
+    let a = t.lib.tracks_ensure(&EnsureTrack { plugin_id: LOCAL.into(), track: s.clone(), file: None }).unwrap();
+    assert!(a.meta.artwork_embedded);
+    assert_eq!(a.meta.artwork, None);
+    assert_schema("library-track", &a);
+    assert_eq!(serde_json::to_value(&a).unwrap()["meta"]["artwork_embedded"], true);
+    let read = t.lib.tracks_get(&Uids { uids: vec![a.uid.clone()] }).unwrap().tracks.remove(0);
+    assert!(read.meta.artwork_embedded);
+
+    // Both at once is refused; a loose cover file replaces the embedded one.
+    let mut both = s.clone();
+    both.artwork = Some("file:///home/dj/Music/cover.jpg".into());
+    let e = t.lib.tracks_ensure(&EnsureTrack { plugin_id: LOCAL.into(), track: both, file: None }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgument);
+    s.artwork_embedded = None;
+    s.artwork = Some("file:///home/dj/Music/cover.jpg".into());
+    let b = t.lib.tracks_ensure(&EnsureTrack { plugin_id: LOCAL.into(), track: s, file: None }).unwrap();
+    assert_eq!((b.uid.as_str(), b.meta.artwork_embedded, b.meta.artwork.as_deref()), (a.uid.as_str(), false, Some("file:///home/dj/Music/cover.jpg")));
+    assert!(serde_json::to_value(&b).unwrap()["meta"].get("artwork_embedded").is_none());
+    assert_schema("library-track", &b);
+}
+
+#[test]
 fn a_file_known_outside_every_source_is_taken_over_by_the_source_that_lists_it() {
     let t = open();
     let path = "/home/dj/Music/Imported.mp3";

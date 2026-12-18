@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-tags-delete"
+description = "Enables the library_tags_delete command without any pre-configured scope."
+commands.allow = ["library_tags_delete"]
+
+[[permission]]
+identifier = "deny-library-tags-delete"
+description = "Denies the library_tags_delete command without any pre-configured scope."
+commands.deny = ["library_tags_delete"]

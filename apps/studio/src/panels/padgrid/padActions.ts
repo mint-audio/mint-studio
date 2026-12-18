@@ -4,15 +4,28 @@ import { STEM_NAMES } from "../../bridge/engine";
 import type { LibraryClip, PadPreset, TrackColour, Uid } from "../../bridge/library";
 import { DECK_LETTER } from "../../components/format";
 import type { Services } from "../../services";
+import type { DeckSlot } from "../../state/decks";
 import { padKey } from "../../state/pads";
-import { masterDeck } from "../../state/studio";
-import { isBusy, type PadAt } from "./padModel";
-import { libraryLists, markCapture, padView, type CaptureChoice } from "./padView";
+import { masterDeck, type Studio } from "../../state/studio";
+import { barsPlayed, captureName, fitBars, isBusy, type PadAt } from "./padModel";
+import { libraryLists, markCapture, padView, type CaptureChoice, type CaptureWait } from "./padView";
 
 /** Where the pad grid's refusals go: the hint bar's spoken line (gestures) and the notice line (failures, via `studio.fail`). */
 export type Say = (text: string) => void;
 
 const where = ({ row, column }: PadAt) => `row ${row}, column ${column}`;
+
+/** Bars a deck has played before its playhead for a capture, or null when its span is not bars (a loop pass, a gridless deck). */
+export function playedFor(slot: DeckSlot): number | null {
+  const { transport, grid } = slot;
+  if (!grid) return null;
+  const { loop, beat } = transport;
+  if (loop?.active && beat !== null && beat >= loop.startBeat && beat < loop.endBeat) return null;
+  return barsPlayed({ beat, timelineBeat: transport.edit?.timelineBeat ?? null, downbeat: grid.downbeat_index, beatsPerBar: transport.beatsPerBar });
+}
+
+/** The one follower per `Studio` that fires a waiting capture (see `CaptureWait`), whichever grid action started it. */
+const waiters = new WeakMap<Studio, () => void>();
 
 /**
  * Every pad grid action, each one a registry command (docs/control.md) so keys, controllers, scripts and these buttons share one path.
@@ -111,7 +124,7 @@ export class PadActions {
     if (!staged) return;
     this.view.update((state) => ({ ...state, staged: null }));
     if (staged.kind === "load") void this.loadClip(staged, staged.clip);
-    else void this.capture(staged);
+    else void this.capture(staged, staged.choice);
   }
 
   cancelStaged(): void {
@@ -125,39 +138,107 @@ export class PadActions {
   }
 
   armCapture(on: boolean): void {
-    this.view.update((state) => ({ ...state, capturing: on, staged: on ? state.staged : null }));
+    this.view.update((state) => ({ ...state, capturing: on, staged: on ? state.staged : null, issue: on ? state.issue : null }));
     if (on) {
       const deck = this.captureDeck();
       if (deck !== null && this.view.get().choice.deck === null) this.setChoice({ deck });
     }
   }
 
+  /** A changed choice answers the last issue: the strip goes back to its prompt. */
   setChoice(change: Partial<CaptureChoice>): void {
-    this.view.update((state) => ({ ...state, choice: { ...state.choice, ...change } }));
+    this.view.update((state) => ({ ...state, choice: { ...state.choice, ...change }, issue: null }));
   }
 
   /**
    * The target of an armed capture (or `Alt+C` on a pad): an empty pad captures at once, a loaded one waits for a hold, a busy one is
-   * refused with "Stop the pad first".
+   * refused with "Stop the pad first". A deck that has not yet played the bars asked for keeps the strip armed and offers the bars it has
+   * or the next ones (`takeShort`, `waitForBars`) instead of sending a capture the engine would refuse.
    */
-  captureInto(pad: PadAt): void {
+  captureInto(pad: PadAt, choice: CaptureChoice = this.view.get().choice): void {
     const cell = this.cell(pad);
     if (isBusy(cell)) {
       this.say("Stop the pad first");
       return;
     }
+    const deck = this.captureDeck(choice);
+    const played = deck === null ? null : playedFor(this.services.studio.state.get().decks[deck]);
+    if (deck !== null && played !== null && played < choice.bars) {
+      this.view.update((state) => ({ ...state, capturing: true, staged: null, issue: { kind: "short", ...pad, deck, played, bars: choice.bars } }));
+      this.say(`Deck ${DECK_LETTER[deck]} has played ${played} of ${choice.bars} bars: take ${played === 0 ? "the next bars" : "what there is or the next bars"}`);
+      return;
+    }
     if (cell.state === "loaded") {
-      this.view.update((state) => ({ ...state, staged: { ...pad, kind: "capture" } }));
+      this.view.update((state) => ({ ...state, staged: { ...pad, kind: "capture", choice } }));
       this.say(`Hold ${where(pad)} to replace it with the capture · Esc cancels`);
       return;
     }
-    void this.capture(pad);
+    void this.capture(pad, choice);
   }
 
-  /** Sends `clip.capture` (the shell keeps the file in the library); the pad is pending until its `clip.state`. */
-  async capture(pad: PadAt): Promise<LibraryClip | null> {
+  /** Answers a short capture with the bars the deck has played (the longest choice that fits). */
+  takeShort(): void {
+    const issue = this.view.get().issue;
+    if (issue?.kind !== "short") return;
+    const bars = fitBars(issue.played);
+    if (bars === null) return;
+    this.captureInto(issue, { ...this.view.get().choice, deck: issue.deck, bars });
+  }
+
+  /**
+   * Answers a short capture by waiting for the deck to play the next bars: from the bar now playing, as many as were asked. The strip
+   * closes; the pad counts the bars down and fires the capture when the deck's position reaches them.
+   */
+  waitForBars(): void {
+    const { issue, choice } = this.view.get();
+    if (issue?.kind !== "short") return;
     const { studio } = this.services;
-    const choice = this.view.get().choice;
+    const slot = studio.state.get().decks[issue.deck];
+    const played = playedFor(slot) ?? issue.played;
+    const wait: CaptureWait = { row: issue.row, column: issue.column, deck: issue.deck, track: slot.trackUid, until: played + issue.bars, choice: { ...choice, deck: issue.deck } };
+    this.view.update((state) => ({ ...state, capturing: false, issue: null, wait }));
+    this.say(`Captures the next ${issue.bars} bars of deck ${DECK_LETTER[issue.deck]} into ${where(issue)}${slot.transport.playing ? "" : " once it plays"} · press the pad to cancel`);
+    if (waiters.has(studio)) return;
+    const stop = studio.state.subscribe(() => this.followWait());
+    waiters.set(studio, stop);
+  }
+
+  cancelWait(): void {
+    const wait = this.view.get().wait;
+    if (!wait) return;
+    this.endWait();
+    this.say(`Capture into ${where(wait)} cancelled`);
+  }
+
+  private endWait(): void {
+    this.view.update((state) => ({ ...state, wait: null }));
+    const { studio } = this.services;
+    waiters.get(studio)?.();
+    waiters.delete(studio);
+  }
+
+  /** Fires the waiting capture once its deck has played the bars, or drops it when the deck no longer holds that track. */
+  private followWait(): void {
+    const wait = this.view.get().wait;
+    if (!wait) return;
+    const slot = this.services.studio.state.get().decks[wait.deck];
+    if (slot.stage !== "ready" || slot.trackUid !== wait.track) {
+      this.endWait();
+      this.say(`Capture into ${where(wait)} cancelled: deck ${DECK_LETTER[wait.deck]} changed its track`);
+      return;
+    }
+    const played = playedFor(slot);
+    if (played !== null && played < wait.until) return;
+    this.endWait();
+    void this.capture(wait, wait.choice);
+  }
+
+  /**
+   * Sends `clip.capture` (the shell keeps the file in the library), named for its stems and track; the pad is pending until its
+   * `clip.state`. A refusal re-arms the strip with the same choices and says why on it.
+   */
+  async capture(pad: PadAt, choice: CaptureChoice = this.view.get().choice): Promise<LibraryClip | null> {
+    const { studio } = this.services;
     const deck = this.captureDeck(choice);
     if (deck === null) {
       this.say("Load a track on a deck to capture from it");
@@ -165,15 +246,17 @@ export class PadActions {
     }
     const slot = studio.state.get().decks[deck];
     const stems: readonly StemName[] = slot.transport.stems ? choice.stems : [];
-    this.view.update((state) => ({ ...state, capturing: false }));
+    const name = captureName(stems.length === 0 ? "mix" : stems, slot.track?.title ?? `Deck ${DECK_LETTER[deck]}`);
+    this.view.update((state) => ({ ...state, capturing: false, issue: null }));
     markCapture(this.view, pad.row, pad.column, true);
     const response = await this.services.commands.run("clip.capture", {
-      deck, bars: choice.bars, row: pad.row, column: pad.column, launch: choice.launch,
+      deck, bars: choice.bars, row: pad.row, column: pad.column, launch: choice.launch, name,
       ...(stems.length > 0 && stems.length < STEM_NAMES.length ? { stems } : {}),
     });
     markCapture(this.view, pad.row, pad.column, false);
     if (!response.ok) {
       this.report("Capture", response);
+      this.view.update((state) => ({ ...state, capturing: true, issue: { kind: "failed", ...pad, message: response.error.message } }));
       return null;
     }
     const clip = response.result as LibraryClip;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automix-stop"
+description = "Enables the automix_stop command without any pre-configured scope."
+commands.allow = ["automix_stop"]
+
+[[permission]]
+identifier = "deny-automix-stop"
+description = "Denies the automix_stop command without any pre-configured scope."
+commands.deny = ["automix_stop"]

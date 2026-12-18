@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { HoldRing, useHold } from "./HoldButton";
+import { Glyph } from "./Glyph";
 import { Kbd } from "./Kbd";
 import { type Anchor, type Placement } from "./layer";
 import { Popover, type DismissReason } from "./Popover";
@@ -24,7 +25,7 @@ export interface MenuAction {
   readonly checked?: boolean | undefined;
   /** Runs only after an 800 ms hold (DESIGN.md, Hold to confirm). */
   readonly hold?: boolean | undefined;
-  /** A decorative mark before the label: a swatch, a deck chip. */
+  /** A decorative mark before the label: a swatch, a deck chip. A checked item with a mark shows its check on the right. */
   readonly mark?: ReactNode;
   /** A submenu, opened with → or a click. */
   readonly items?: readonly MenuEntry[] | undefined;
@@ -227,23 +228,16 @@ function MenuItemRow({ action, itemRef, focused, expanded, onFocus, onRun, onHol
       }}
     >
       <span className="studio-menu-mark" aria-hidden="true">
-        {action.checked !== undefined ? (action.checked ? <Glyph d="M5 12.5l4.5 4.5L19 7" /> : null) : action.danger ? <Glyph d="M12 4L2.5 20h19zM12 10v4.5M12 17.5h.01" /> : action.mark}
+        {action.mark ?? (action.checked !== undefined ? (action.checked ? <Glyph name="check" /> : null) : action.danger ? <Glyph name="warning" /> : null)}
       </span>
       <span className="studio-menu-label">{action.label}</span>
       {action.disabled && action.disabledReason ? <span id={reasonId} className="studio-menu-reason">{action.disabledReason}</span> : null}
+      {action.mark !== undefined && action.checked ? <span className="studio-menu-detail studio-menu-check" aria-hidden="true"><Glyph name="check" /></span> : null}
       {action.hold ? <span className="studio-menu-detail">Hold</span> : null}
       {action.shortcut ? <Kbd keys={action.shortcut} className="studio-menu-detail" /> : null}
-      {action.items ? <span className="studio-menu-detail" aria-hidden="true"><Glyph d="M9 6l6 6-6 6" /></span> : null}
+      {action.items ? <span className="studio-menu-detail" aria-hidden="true"><Glyph name="chevron-right" /></span> : null}
       {action.hold ? <HoldRing /> : null}
     </div>
-  );
-}
-
-function Glyph({ d }: { d: string }) {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" style={{ strokeWidth: "var(--studio-icon-weight)" }} aria-hidden="true" focusable="false">
-      <path d={d} />
-    </svg>
   );
 }
 

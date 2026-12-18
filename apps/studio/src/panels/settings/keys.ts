@@ -27,8 +27,12 @@ const MOD_ORDER: readonly ShortcutMod[] = ["primary", "shift", "alt"];
 const sortMods = (mods: readonly ShortcutMod[]) => MOD_ORDER.filter((mod) => mods.includes(mod));
 const chordOf = (shortcut: CommandShortcut): KeyChord => ({ code: shortcut.code, key: shortcut.key, mods: sortMods(shortcut.mods ?? []) });
 
-/** Commands a key can be added to: no required params (a key cannot name a deck or a track unless the registry gives one). */
-export const canAddKey = (spec: CommandSpec): boolean => (spec.params.required ?? []).length === 0 && !spec.params.oneOf && !spec.params.anyOf && !spec.job;
+/**
+ * Commands a key can be added to: ones that do something (not queries), need no params (a key cannot name a deck or a track unless the
+ * registry gives one) and are not long jobs.
+ */
+export const canAddKey = (spec: CommandSpec): boolean =>
+  spec.effect === "write" && (spec.params.required ?? []).length === 0 && !spec.params.oneOf && !spec.params.anyOf && !spec.job;
 
 /** Every binding row: the registry's default keys with the profile's overrides, then the keys the profile added. */
 export function bindingRows(overrides: Readonly<Record<string, KeyChord | null>>): readonly BindingRow[] {

@@ -117,8 +117,47 @@ select.studio-input { padding-right: var(--studio-space-6); }
 .studio-knob[data-disabled] { opacity: 0.45; }
 .studio-knob[data-disabled] .studio-knob-dial { cursor: not-allowed; }
 
+/*
+ * Forced colours (Windows high contrast): the system paints backgrounds, so anything drawn only with a background (a pressed button, a
+ * fader slot, a fill) is redrawn here in system colours. Chosen and pressed states use Highlight with HighlightText plus a thicker edge,
+ * so they still read as chosen; disabled controls are GrayText.
+ */
 @media (forced-colors: active) {
-  .studio-button, .studio-input, .studio-slider, .studio-badge, .studio-state-unavailable, .studio-slider-cap { border: 1px solid CanvasText; }
-  .studio-knob-value { stroke: Highlight; }
+  .studio-button, .studio-input, .studio-badge, .studio-state-unavailable, .studio-slider-cap { border: 1px solid ButtonBorder; }
+  .studio-button[aria-pressed="true"], .studio-button-primary, .studio-badge-accent { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: HighlightText; box-shadow: inset 0 0 0 1px HighlightText; }
+  .studio-button:disabled, .studio-button[aria-disabled="true"] { forced-color-adjust: none; color: GrayText; background: Canvas; border-color: GrayText; box-shadow: none; }
+  .studio-slider.studio-slider-horizontal, .studio-slider.studio-slider-vertical { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; box-shadow: none; }
+  .studio-slider-fill { forced-color-adjust: none; background: Highlight; }
+  .studio-slider[aria-disabled="true"] { border-color: GrayText; }
+  .studio-slider[aria-disabled="true"] .studio-slider-fill { background: GrayText; }
+  .studio-slider-cap { forced-color-adjust: none; background: ButtonFace; border-color: ButtonText; }
+  .studio-slider-cap::after { background: ButtonText; }
+  .studio-knob-track { stroke: CanvasText; }
+  .studio-knob-value { stroke: Highlight; filter: none; }
+  .studio-knob-cap { fill: Canvas; stroke: CanvasText; }
+  .studio-knob-pointer { stroke: CanvasText; }
+  .studio-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .studio-progress { border: 1px solid CanvasText; }
+  .studio-progress-bar { forced-color-adjust: none; background: Highlight; }
+  .studio-state-failed { border-left-color: CanvasText; }
   :where(.studio-button, .studio-input, .studio-slider, .studio-knob-dial, .studio-row, [tabindex]):focus-visible { outline: 2px solid Highlight; }
+  /* The floor for every chosen or pressed control a panel draws itself: zero specificity, so a panel's own forced-colours rule wins. */
+  :where(button[aria-pressed="true"], [role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]):where(:not(:disabled, [aria-disabled="true"])) {
+    forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: HighlightText;
+  }
+}
+
+/* Glyphs stroke at the theme's icon weight. */
+.studio-glyph { display: block; flex: none; stroke-width: var(--studio-icon-weight, 2); }
+
+/* The eight library track colours (library-track `colour`), derived from the theme so they follow it; always shown with their name. */
+:root {
+  --track-pink: color-mix(in srgb, var(--studio-danger) 55%, var(--studio-text));
+  --track-red: var(--studio-danger);
+  --track-orange: var(--studio-stem-drums);
+  --track-yellow: color-mix(in srgb, var(--studio-stem-drums) 55%, var(--studio-accent));
+  --track-green: var(--studio-accent);
+  --track-aqua: color-mix(in srgb, var(--studio-accent) 50%, var(--studio-stem-bass));
+  --track-blue: var(--studio-stem-bass);
+  --track-purple: color-mix(in srgb, var(--studio-stem-bass) 60%, var(--studio-danger));
 }

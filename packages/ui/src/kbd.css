@@ -1,0 +1,9 @@
+/* Key caps (Kbd): the shortcut as caps, numerals and letters on one baseline. */
+.studio-kbd { display: inline-flex; align-items: center; gap: 2px; font: inherit; white-space: nowrap; }
+.studio-kbd-key {
+  display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; box-sizing: border-box;
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
+  background: color-mix(in srgb, var(--studio-elevated) 70%, var(--studio-hover)); border: 1px solid var(--studio-line); border-bottom-width: 2px;
+  border-radius: calc(var(--studio-radius-control) * 0.4);
+}
+@media (forced-colors: active) { .studio-kbd-key { border-color: CanvasText; } }

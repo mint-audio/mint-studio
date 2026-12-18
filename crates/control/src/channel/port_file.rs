@@ -49,6 +49,40 @@ pub fn read_port_file(path: &Path) -> io::Result<Option<PortFile>> {
     serde_json::from_value(value).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// Whether process `pid` still runs; a port file whose app is gone names a port anyone may have bound since.
+#[cfg(target_os = "linux")]
+pub(crate) fn pid_alive(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+/// Whether process `pid` still runs (`kill -0`, which signals nothing).
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) fn pid_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Whether process `pid` still runs: it opens and has no exit code yet.
+#[cfg(windows)]
+pub(crate) fn pid_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    /// The exit code `GetExitCodeProcess` reports for a process that has not exited.
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: the handle OpenProcess returns is closed before returning, and `code` outlives the call writing it.
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut code = 0u32;
+        let queried = GetExitCodeProcess(process, &mut code);
+        let _ = CloseHandle(process);
+        queried.is_ok() && code == STILL_ACTIVE
+    }
+}
+
 /// Writes the port file through a user-only temp file renamed into place.
 pub fn write_port_file(path: &Path, port_file: &PortFile) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "port file path has no folder"))?;

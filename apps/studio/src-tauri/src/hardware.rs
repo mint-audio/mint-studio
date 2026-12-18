@@ -1,7 +1,7 @@
 //! MIDI controllers: ports, mappings (shipped and the user's), hot-plug notices, learn mode, and the pump that joins the hardware thread to the engine thread.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 
 use mint_studio_engine::protocol::{Event, EventBody, Feature};
@@ -11,6 +11,7 @@ use mint_studio_hardware::ports::{MidiBackend, MidirBackend};
 use mint_studio_hardware::registry::{load_dir, LoadedMapping, Origin};
 use mint_studio_hardware::runtime::DeviceId;
 use mint_studio_hardware::state::GridSize;
+use mint_studio_hardware::dispatch::CommandFire;
 use mint_studio_hardware::{Catalog, Command, Hardware, Notice, Settings};
 use serde_json::{json, Value};
 
@@ -20,6 +21,9 @@ const CATALOG: &str = include_str!("../../../../schemas/fixtures/engine-control-
 const NOTICE_LOG: usize = 50;
 
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
+/// Runs a binding's registry command as its mapping (`mapping`, `command`, `params`) through the control executor;
+/// answers the error code of a refusal.
+pub type Runner = Arc<dyn Fn(&str, &str, Value) -> Option<String> + Send + Sync>;
 
 struct Active {
     end: EngineEnd,
@@ -85,6 +89,14 @@ pub struct HardwareService {
     emit: Emit,
     /// The engine's pad grid from its last `hello`; the hardware thread starts with it.
     engine_grid: Mutex<Option<GridSize>>,
+    runner: Arc<Mutex<Option<Runner>>>,
+    /// Whether the Booth workspace is on screen; each hardware run starts with it.
+    booth: Mutex<bool>,
+}
+
+/// Whether a binding's params wait for UI state (`{"$from": …}`: the focused deck, the selection).
+fn needs_binding(params: &Value) -> bool {
+    params.as_object().is_some_and(|fields| fields.values().any(|v| v.get("$from").is_some()))
 }
 
 fn describe(mapping: &LoadedMapping) -> Value {
@@ -106,7 +118,9 @@ fn notice_json(notice: &Notice) -> Value {
         Notice::OpenFailed { port, error } => json!({"type": "open_failed", "port": port, "message": error}),
         Notice::OutputError { device, error } => json!({"type": "output_error", "device": device, "message": error}),
         Notice::Learned { device, captured } => json!({"type": "learned", "device": device, "on": captured.on(), "kind": match captured { Captured::Button { .. } => "button", Captured::Continuous { .. } => "continuous", Captured::Relative { .. } => "relative" }}),
-        Notice::Command { device, fire } => json!({"type": "command", "device": device, "mapping": fire.mapping, "binding": fire.binding, "command": fire.command}),
+        Notice::Command { device, fire } => {
+            json!({"type": "command", "device": device, "mapping": fire.mapping, "binding": fire.binding, "command": fire.command, "params": fire.params, "needsBinding": needs_binding(&fire.params)})
+        }
         Notice::CommandFailed { device, mapping, binding, command, code } => {
             json!({"type": "command_failed", "device": device, "mapping": mapping, "binding": binding, "command": command, "code": code, "message": format!("{command} from {mapping} failed: {code}")})
         }
@@ -130,6 +144,8 @@ impl HardwareService {
             observed: Arc::default(),
             emit,
             engine_grid: Mutex::new(None),
+            runner: Arc::default(),
+            booth: Mutex::new(false),
         })
     }
 
@@ -179,15 +195,51 @@ impl HardwareService {
         let (notices, incoming) = channel();
         let backend = (self.backend.lock().expect("backend lock"))();
         let hardware = Arc::new(Hardware::start(backend, Box::new(bridge.clone()), Box::new(bridge), registry, Settings { pins: self.pins(), engine_grid: *self.engine_grid.lock().expect("grid lock"), ..Settings::default() }, notices));
+        if *self.booth.lock().expect("booth lock") {
+            hardware.send(Command::Workspace { booth: true });
+        }
         self.watch(incoming, hardware.clone());
         *self.slot.lock().expect("hardware slot") = Some(Active { end, hardware });
     }
 
-    /// Notices of one hardware run. The shell has no control executor for bound registry commands, so each is answered
-    /// `unknown_command` (logged once per binding by the hardware layer).
+    /// Sets how bound registry commands run (the control executor).
+    pub fn set_runner(&self, runner: Runner) {
+        *self.runner.lock().expect("runner lock") = Some(runner);
+    }
+
+    /// The workspace on screen: in Booth, bindings of commands Booth does not offer do nothing.
+    pub fn set_workspace(&self, booth: bool) {
+        *self.booth.lock().expect("booth lock") = booth;
+        if let Ok(hardware) = self.hardware() {
+            hardware.send(Command::Workspace { booth });
+        }
+    }
+
+    /// Runs bound registry commands in order, off the notice thread; a refusal goes back to the hardware layer, which
+    /// logs it once per binding. Commands whose params wait for UI state are left to the UI, which gets the notice.
+    fn commands(&self, hardware: Arc<Hardware>) -> Sender<(DeviceId, CommandFire)> {
+        let (sender, fires) = channel::<(DeviceId, CommandFire)>();
+        let runner = self.runner.clone();
+        let _ = std::thread::Builder::new().name("mint-hardware-commands".into()).spawn(move || {
+            for (device, fire) in fires {
+                let run = runner.lock().expect("runner lock").clone();
+                let refused = match run {
+                    Some(run) => run(&fire.mapping, &fire.command, fire.params.clone()),
+                    None => Some("no_app".to_owned()),
+                };
+                if let Some(code) = refused {
+                    hardware.send(Command::CommandFailed { device, binding: fire.binding, command: fire.command, code });
+                }
+            }
+        });
+        sender
+    }
+
+    /// Notices of one hardware run, to the webview and the Settings log; bound registry commands go to the executor.
     fn watch(&self, incoming: Receiver<Notice>, hardware: Arc<Hardware>) {
         let (observed, emit) = (self.observed.clone(), self.emit.clone());
         observed.lock().expect("observed lock").devices.clear();
+        let commands = self.commands(hardware);
         let _ = std::thread::Builder::new().name("mint-hardware-notices".into()).spawn(move || {
             for notice in incoming {
                 let value = notice_json(&notice);
@@ -200,8 +252,8 @@ impl HardwareService {
                             seen.captured.insert(*device, captured.clone());
                             seen.learning.retain(|d| d != device);
                         }
-                        Notice::Command { device, fire } => {
-                            hardware.send(Command::CommandFailed { device: *device, binding: fire.binding.clone(), command: fire.command.clone(), code: "unknown_command".into() });
+                        Notice::Command { device, fire } if !needs_binding(&fire.params) => {
+                            let _ = commands.send((*device, fire.clone()));
                         }
                         _ => {}
                     }

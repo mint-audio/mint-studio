@@ -33,11 +33,15 @@
 - **Read before editing:** [docs/control.md](../../docs/control.md)
 - **Contracts owned:** Command registry, CLI and MCP tools ([docs/control.md](../../docs/control.md))
 
-### Owned files (92)
+### Owned files (113)
 
+- `apps/cli/` `Cargo.toml`
+- `apps/cli/src/` `cli.rs`, `human.rs`, `main.rs`, `resolve.rs`, `session.rs`, `subcommands.rs`
+- `apps/cli/tests/cli/` `channel.rs`, `library.rs`, `main.rs`, `mcp.rs`, `render.rs`, `script.rs`, `support.rs`
 - `crates/control/` `Cargo.toml`, `build.rs`
 - `crates/control/src/` `backend.rs`, `client.rs`, `events.rs`, `executor.rs`, `jobs.rs`, `lib.rs`, `mcp.rs`, `protocol.rs`, `registry.rs`, `schemas.rs`
 - `crates/control/src/channel/` `client.rs`, `framing.rs`, `mod.rs`, `port_file.rs`, `server.rs`
+- `crates/control/src/headless/` `facts.rs`, `jobs.rs`, `library.rs`, `mod.rs`, `ops.rs`, `render.rs`, `stems.rs`
 - `crates/control/tests/control/` `channel.rs`, `docs.rs`, `executor.rs`, `main.rs`, `mcp.rs`, `registry.rs`, `support.rs`
 - `docs/` `control.md`
 - `schemas/` `control-channel.schema.json`, `control-command.schema.json`, `control-error-code.schema.json`, `control-inspect.schema.json`, `control-port-file.schema.json`, `control-registry.schema.json`, `control-request.schema.json`, `control-response.schema.json`
@@ -57,10 +61,6 @@
 - `schemas/fixtures/control-request/valid/` `channel-dry-run.json`, `detached-job.json`, `no-params.json`, `run-c.json`
 - `schemas/fixtures/control-response/invalid/` `domain-code-on-refusal.json`, `failed-without-domain.json`, `ok-without-result.json`, `unknown-code.json`
 - `schemas/fixtures/control-response/valid/` `domain-error.json`, `job-detached.json`, `ok.json`, `refused-live.json`, `script-line.json`
-
-### Planned paths (claimed, not yet scaffolded)
-
-- `apps/cli/**`
 
 ### Validate
 

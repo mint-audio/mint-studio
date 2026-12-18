@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hardware-learn-start"
+description = "Enables the hardware_learn_start command without any pre-configured scope."
+commands.allow = ["hardware_learn_start"]
+
+[[permission]]
+identifier = "deny-hardware-learn-start"
+description = "Denies the hardware_learn_start command without any pre-configured scope."
+commands.deny = ["hardware_learn_start"]

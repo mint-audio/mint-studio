@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugins-configure"
+description = "Enables the plugins_configure command without any pre-configured scope."
+commands.allow = ["plugins_configure"]
+
+[[permission]]
+identifier = "deny-plugins-configure"
+description = "Denies the plugins_configure command without any pre-configured scope."
+commands.deny = ["plugins_configure"]

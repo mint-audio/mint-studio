@@ -6,6 +6,7 @@ mod cache;
 mod clock;
 mod controls;
 mod dsp;
+mod edit;
 mod engine;
 mod fx;
 mod mixer;

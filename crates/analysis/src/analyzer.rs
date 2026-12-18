@@ -21,7 +21,7 @@ use crate::types::{is_model_id, is_track_hash, AnalysisResult, Fallback, Fallbac
 use crate::waveform;
 
 /// Generation of the algorithms; bumped whenever any output for the same PCM and models changes.
-pub const ANALYSIS_VERSION: u32 = 3;
+pub const ANALYSIS_VERSION: u32 = 4;
 
 pub enum Input {
     /// A file, decoded through `mint_studio_stems::audio::decode_track`. A known `track_hash` lets a cached result be

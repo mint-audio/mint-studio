@@ -95,7 +95,8 @@ impl Client {
 }
 
 /// The path with symlinks and `..` resolved. A path that does not exist yet (an export target) resolves its
-/// nearest existing ancestor and appends the rest, which may not contain `..`.
+/// nearest existing ancestor and appends the rest, which may not contain `..` or a link: a dangling link would
+/// resolve to its own name here while a writer opening the path follows it elsewhere.
 pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     let mut missing = Vec::new();
     let mut existing = path;
@@ -108,6 +109,9 @@ pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
                 return Ok(base);
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if existing.symlink_metadata().is_ok() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is a link to nothing", existing.display())));
+                }
                 let name = match existing.components().next_back() {
                     Some(Component::Normal(name)) => name.to_owned(),
                     _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "a missing part of the path is not a plain name")),

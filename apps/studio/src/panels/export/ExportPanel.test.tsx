@@ -2,9 +2,13 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServicesProvider } from "../../services";
+import { HintProvider, ShellHints } from "../../shell/hints";
 import { testServices } from "../../testServices";
 import { ExportPanel } from "./ExportPanel";
+import { exportForm } from "./exportForm";
 import { exportFolder, formatBytes } from "./labels";
+import { openExport } from "./openExport";
+import { warningText } from "./Reports";
 
 let disposers: (() => void)[] = [];
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
@@ -17,8 +21,9 @@ async function setup() {
     await services.library.tracksEnsure({ plugin_id: "org.mint.source.local-files", track: { id, title, artist: "Fictional Artist" }, file: { path: `/music/${id}.mp3`, size_bytes: 8_000_000 } });
   }
   const user = userEvent.setup();
-  render(<ServicesProvider services={services}><ExportPanel /></ServicesProvider>);
-  return { services, user };
+  const hints = new ShellHints();
+  render(<ServicesProvider services={services}><HintProvider value={hints}><ExportPanel /></HintProvider></ServicesProvider>);
+  return { services, user, hints };
 }
 
 describe("Export sheet: Export for club", () => {
@@ -33,6 +38,18 @@ describe("Export sheet: Export for club", () => {
     expect(within(report).getByLabelText("Totals")).toHaveTextContent(/Copied\d/);
     await user.click(within(report).getByRole("button", { name: "Open folder" }));
     expect(services.mock.system.revealed).toEqual(["/mock/folder/MintStudio"]);
+  });
+
+  it("says in the hint bar how the export ended and brings the report into view", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const { user, hints } = await setup();
+    await user.click(screen.getByRole("button", { name: "Choose…" }));
+    await user.click(screen.getByRole("button", { name: "Export for club" }));
+    const report = await screen.findByRole("region", { name: "Export report" });
+    expect(hints.spoken.get()?.text).toMatch(/^Export for club finished: 3 copied, \d+ warnings?$/);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled.mock.contexts[0]).toContainElement(report);
   });
 
   it("is empty until a crate is ticked when exporting crates", async () => {
@@ -114,7 +131,37 @@ describe("Export sheet: recordings and tabs", () => {
   });
 });
 
+describe("opening the sheet from a command", () => {
+  it("opens the club tab with the selected tracks as the scope", async () => {
+    const services = testServices();
+    disposers.push(services.dispose);
+    services.commands.start();
+    const run = vi.spyOn(services.commands, "run");
+    services.view.update((state) => ({ ...state, selection: { ...state.selection, tracks: ["t1", "t2"] } }));
+    exportForm(services).update((state) => ({ ...state, tab: "recordings" }));
+    await openExport(services, "club");
+    expect(run).toHaveBeenCalledWith("view.panel.open", { panel: "export" });
+    expect(exportForm(services).get()).toMatchObject({ tab: "club", club: { scope: "tracks" } });
+  });
+
+  it("takes the open crate when no track is selected, for both club and rekordbox", async () => {
+    const services = testServices();
+    disposers.push(services.dispose);
+    services.commands.start();
+    services.view.update((state) => ({ ...state, selection: { ...state.selection, crate: "crate-1" } }));
+    await openExport(services, "rekordbox");
+    expect(exportForm(services).get()).toMatchObject({ tab: "rekordbox", club: { scope: "nodes", nodes: ["crate-1"] }, rbExport: { scope: "nodes", nodes: ["crate-1"] } });
+  });
+});
+
 describe("export labels", () => {
+  it("does not repeat a warning's label when the library's message already says it", () => {
+    expect(warningText("Tags are not part of rekordbox XML", "Tags are not part of rekordbox XML; they stay in Mint Studio.")).toEqual({
+      title: null, message: "Tags are not part of rekordbox XML; they stay in Mint Studio.",
+    });
+    expect(warningText("FAT32 drive: files over 4 GB are skipped", "The stick is FAT32.")).toEqual({ title: "FAT32 drive: files over 4 GB are skipped", message: "The stick is FAT32." });
+  });
+
   it("formats sizes and the export folder for each path style", () => {
     expect(formatBytes(1_536_000_000)).toBe("1.5 GB");
     expect(exportFolder("E:\\")).toBe("E:\\MintStudio");

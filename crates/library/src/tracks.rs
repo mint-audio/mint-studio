@@ -178,6 +178,7 @@ struct SourceFields {
     source_comment: Option<String>,
     duration_ms: Option<i64>,
     artwork: Option<String>,
+    artwork_embedded: bool,
     bpm_hint: Option<f64>,
     key_hint: Option<String>,
     extra: Option<String>,
@@ -202,6 +203,7 @@ impl SourceFields {
             source_comment: nonempty(t.comment.as_deref(), 1024),
             duration_ms: t.duration_sec.filter(|d| d.is_finite() && *d > 0.0).map(|d| (d * 1000.0).round() as i64),
             artwork: t.artwork.clone().filter(|a| !a.is_empty()),
+            artwork_embedded: t.artwork_embedded == Some(true),
             bpm_hint: t.bpm.filter(|b| b.is_finite() && *b > 0.0),
             key_hint: t.key.clone().filter(|k| !k.is_empty() && k.chars().count() <= 16),
             extra: (!extra.is_empty()).then(|| serde_json::to_string(&extra).unwrap_or_default()),
@@ -210,7 +212,7 @@ impl SourceFields {
 
     fn load(tx: &Tx, uid: &str) -> Result<SourceFields> {
         Ok(tx.conn().query_row(
-            "SELECT title, artist, album, genre, year, label, source_comment, duration_ms, artwork, bpm_hint, key_hint, extra FROM tracks WHERE uid = ?1",
+            "SELECT title, artist, album, genre, year, label, source_comment, duration_ms, artwork, bpm_hint, key_hint, extra, artwork_embedded FROM tracks WHERE uid = ?1",
             [uid],
             |r| {
                 Ok(SourceFields {
@@ -226,6 +228,7 @@ impl SourceFields {
                     bpm_hint: r.get(9)?,
                     key_hint: r.get(10)?,
                     extra: r.get(11)?,
+                    artwork_embedded: r.get(12)?,
                 })
             },
         )?)
@@ -234,7 +237,7 @@ impl SourceFields {
     fn store(&self, tx: &Tx, uid: &str) -> Result<()> {
         tx.conn().execute(
             "UPDATE tracks SET title = ?2, artist = ?3, album = ?4, genre = ?5, year = ?6, label = ?7, source_comment = ?8,
-                    duration_ms = ?9, artwork = ?10, bpm_hint = ?11, key_hint = ?12, extra = ?13 WHERE uid = ?1",
+                    duration_ms = ?9, artwork = ?10, bpm_hint = ?11, key_hint = ?12, extra = ?13, artwork_embedded = ?14 WHERE uid = ?1",
             params![
                 uid,
                 self.title,
@@ -248,7 +251,8 @@ impl SourceFields {
                 self.artwork,
                 self.bpm_hint,
                 self.key_hint,
-                self.extra
+                self.extra,
+                self.artwork_embedded
             ],
         )?;
         Ok(())
@@ -258,7 +262,7 @@ impl SourceFields {
 const TRACK_COLUMNS: &str = "uid, identity, content_hash, eff_title, eff_artist, eff_album, eff_genre, eff_year, eff_label, source_comment,
     duration_ms, eff_bpm, eff_key, artwork, bpm_hint, key_hint, extra, overrides, bpm, key_tonic, key_mode, energy, loudness_lufs,
     grid_trust, beats_per_bar, analyzed_at, analysis_version, rating, colour, comment, total_plays, last_played_at, has_stems,
-    has_cues, has_edits, grid_locked, missing, added_at, updated_at, downbeat_index";
+    has_cues, has_edits, grid_locked, missing, added_at, updated_at, downbeat_index, artwork_embedded";
 
 fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
     let identity: String = r.get(1)?;
@@ -288,6 +292,7 @@ fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
             bpm: r.get(11)?,
             key: r.get::<_, Option<i64>>(12)?.and_then(key_from_code),
             artwork: r.get(13)?,
+            artwork_embedded: r.get(40)?,
             bpm_hint: r.get(14)?,
             key_hint: r.get(15)?,
             extra: extra.and_then(|e| serde_json::from_str(&e).ok()),
@@ -601,6 +606,9 @@ impl Tx<'_> {
                 return invalid("contentChangeToken must be 1-128 characters");
             }
         }
+        if track.artwork.is_some() && track.artwork_embedded == Some(true) {
+            return invalid("artwork and artworkEmbedded exclude each other");
+        }
         let now = now_ms();
         let source = SourceFields::from_source(track, file.as_ref());
         let mut owner = location_owner(self, plugin_id, &track.id)?;
@@ -617,7 +625,8 @@ impl Tx<'_> {
             }
         }
         let path = file.as_ref().map(|f| f.path.clone());
-        let size = file.as_ref().map(|f| f.size_bytes as i64);
+        // Without file facts, the source's fileSize still makes the location a re-link candidate.
+        let size = file.as_ref().map(|f| f.size_bytes).or(track.file_size).map(|s| s as i64);
         match owner {
             Some(uid) => {
                 let old_source = SourceFields::load(self, &uid)?;

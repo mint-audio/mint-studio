@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automix-apply"
+description = "Enables the automix_apply command without any pre-configured scope."
+commands.allow = ["automix_apply"]
+
+[[permission]]
+identifier = "deny-automix-apply"
+description = "Denies the automix_apply command without any pre-configured scope."
+commands.deny = ["automix_apply"]

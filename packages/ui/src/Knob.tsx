@@ -49,15 +49,16 @@ export function Knob({ label, caption, value, min, max, defaultValue, step, valu
   const share = (v: number) => (max === min ? 0 : (clamp(v, min, max) - min) / (max - min));
   const angle = START + share(value) * SWEEP;
   const origin = START + share(bipolar ? defaultValue : min) * SWEEP;
-  const commit = (next: number) => {
-    const snapped = clamp(Math.round(next / step) * step, min, max);
+  /** Snaps to `grid`: the step, or a tenth of it for an Alt (fine) key so the fine step is not rounded away. */
+  const commit = (next: number, grid = step) => {
+    const snapped = clamp(Math.round(next / grid) * grid, min, max);
     if (snapped !== value) onChange(snapped);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
     const size = step * (event.shiftKey ? 10 : event.altKey ? 0.1 : 1);
     const keys: Record<string, number> = { ArrowRight: size, ArrowUp: size, ArrowLeft: -size, ArrowDown: -size, PageUp: step * 10, PageDown: -step * 10 };
-    if (event.key in keys) commit(value + keys[event.key]!);
+    if (event.key in keys) commit(value + keys[event.key]!, event.altKey && !event.shiftKey ? step / 10 : step);
     else if (event.key === "Home") onChange(min);
     else if (event.key === "End") onChange(max);
     else if (event.key === "Delete" || event.key === "Backspace") onChange(defaultValue);

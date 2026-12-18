@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-edits-list"
+description = "Enables the library_edits_list command without any pre-configured scope."
+commands.allow = ["library_edits_list"]
+
+[[permission]]
+identifier = "deny-library-edits-list"
+description = "Denies the library_edits_list command without any pre-configured scope."
+commands.deny = ["library_edits_list"]

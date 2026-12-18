@@ -1,8 +1,9 @@
-import { Knob } from "@mint-studio/ui";
+import { Knob, SegmentedControl } from "@mint-studio/ui";
 import { useEffect, useRef, useState } from "react";
 import { TRACK_COLOURS, type TrackColour } from "../../bridge/library";
 import { useServices, useStore, useStudio } from "../../services";
 import { padKey } from "../../state/pads";
+import { useWorkspaceMode } from "../../workspace/useProfile";
 import { usePadActions } from "./clipDrag";
 import { Popover } from "./Popover";
 import { isBusy, LAUNCH_MODES, MODE_LABEL, type PadAt } from "./padModel";
@@ -28,14 +29,16 @@ export function PadSettings({ pad, focusName, returnFocus, onClose }: { pad: Pad
   const [name, setName] = useState(clip?.name ?? "");
   const [gain, setGain] = useState(clip?.gain_db ?? 0);
   const nameField = useRef<HTMLInputElement>(null);
-  const firstControl = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const modeChoice = useRef<HTMLDivElement>(null);
   const gainTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busy = isBusy(cell);
+  const booth = useWorkspaceMode() === "booth";
   const busyReason = busy ? "Stop the pad to change this" : undefined;
 
   useEffect(() => {
     if (focusName) nameField.current?.focus();
-    else firstControl.current?.focus();
+    else (modeChoice.current?.querySelector<HTMLElement>("[tabindex=\"0\"]") ?? closeButton.current)?.focus();
   }, [focusName]);
   useEffect(() => setName(clip?.name ?? ""), [clip?.name]);
   useEffect(() => setGain(clip?.gain_db ?? 0), [clip?.gain_db]);
@@ -54,7 +57,7 @@ export function PadSettings({ pad, focusName, returnFocus, onClose }: { pad: Pad
         <p className="pad-settings-note" role="status">
           {clips.state === "pending" ? "Reading the clip from the library…" : "This pad's clip is not in the library, so it has no settings to keep. Drop a library clip on it."}
         </p>
-        <button ref={firstControl} type="button" className="studio-button" onClick={onClose}>Close</button>
+        <button ref={closeButton} type="button" className="studio-button" onClick={onClose}>Close</button>
       </Popover>
     );
   }
@@ -111,22 +114,16 @@ export function PadSettings({ pad, focusName, returnFocus, onClose }: { pad: Pad
       </fieldset>
       <fieldset className="pad-settings-group" disabled={busy}>
         <legend>Launch mode{busy ? <span className="pad-settings-why"> · {busyReason}</span> : null}</legend>
-        <div className="pad-seg" role="radiogroup" aria-label="Launch mode">
-          {LAUNCH_MODES.map((mode, at) => (
-            <button
-              key={mode}
-              ref={at === 0 ? firstControl : undefined}
-              type="button"
-              role="radio"
-              className="pad-seg-item"
-              aria-checked={cell.mode === mode}
-              data-hint-disabled={busyReason}
-              onClick={() => void actions.setMode(pad, mode, clip)}
-            >
-              {MODE_LABEL[mode]}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          ref={modeChoice}
+          label="Launch mode"
+          size={booth ? "booth" : "compact"}
+          block
+          disabled={busy}
+          value={cell.mode}
+          onChange={(mode) => void actions.setMode(pad, mode, clip)}
+          options={LAUNCH_MODES.map((mode) => ({ value: mode, label: MODE_LABEL[mode], ...(busyReason ? { disabledReason: busyReason } : {}) }))}
+        />
       </fieldset>
       <div className="pad-settings-row">
         <label className="pad-check">

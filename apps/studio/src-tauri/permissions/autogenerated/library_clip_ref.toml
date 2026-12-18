@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-clip-ref"
+description = "Enables the library_clip_ref command without any pre-configured scope."
+commands.allow = ["library_clip_ref"]
+
+[[permission]]
+identifier = "deny-library-clip-ref"
+description = "Denies the library_clip_ref command without any pre-configured scope."
+commands.deny = ["library_clip_ref"]

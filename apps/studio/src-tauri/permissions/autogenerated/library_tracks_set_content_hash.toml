@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-tracks-set-content-hash"
+description = "Enables the library_tracks_set_content_hash command without any pre-configured scope."
+commands.allow = ["library_tracks_set_content_hash"]
+
+[[permission]]
+identifier = "deny-library-tracks-set-content-hash"
+description = "Denies the library_tracks_set_content_hash command without any pre-configured scope."
+commands.deny = ["library_tracks_set_content_hash"]

@@ -1,4 +1,4 @@
-import { HoldButton, Skeleton, StateBlock } from "@mint-studio/ui";
+import { HoldButton, SegmentedControl, Skeleton, StateBlock } from "@mint-studio/ui";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { LibraryTrack } from "../../bridge/library";
 import { Icon } from "../../components/Icon";
@@ -7,7 +7,7 @@ import { TRACK_MIME, type DraggedTrack } from "../../components/trackDrag";
 import { useServices, useStore, useStudio } from "../../services";
 import { unusableReason, type LineupSong } from "./facts";
 import { Inspector } from "./Inspector";
-import { blockingError, hasUserEdits, type Arrangement, type SetOptions, type Song } from "./model";
+import { blockingError, diagnosticTarget, hasUserEdits, type Arrangement, type SetOptions, type Song } from "./model";
 import { SetChip } from "./SetChip";
 import { setControllerFor, type SetController, type SetState } from "./setStore";
 import { Timeline, type SongNames } from "./Timeline";
@@ -37,25 +37,10 @@ const DECKS: readonly { value: number; label: string; hint: string }[] = [
 function Choice<T extends string | number>({ label, value, options, onChange }: {
   label: string; value: T; options: readonly { value: T; label: string; hint: string }[]; onChange: (value: T) => void;
 }) {
-  const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = options.findIndex((one) => one.value === value);
-    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const next = options[(at + step + options.length) % options.length]!;
-    onChange(next.value);
-    (event.currentTarget.querySelector(`[data-value="${next.value}"]`) as HTMLButtonElement | null)?.focus();
-  };
   return (
     <div className="set-choice">
-      <span className="set-choice-label" id={`set-choice-${label}`}>{label}</span>
-      <div className="set-segmented" role="radiogroup" aria-labelledby={`set-choice-${label}`} onKeyDown={move}>
-        {options.map((one) => (
-          <button key={one.value} type="button" role="radio" aria-checked={one.value === value} tabIndex={one.value === value ? 0 : -1} data-value={one.value}
-            className="set-segment" data-hint={one.hint} title={one.hint} onClick={() => onChange(one.value)}>{one.label}</button>
-        ))}
-      </div>
+      <span className="set-choice-label" aria-hidden="true">{label}</span>
+      <SegmentedControl label={label} value={value} options={options} onChange={onChange} block />
     </div>
   );
 }
@@ -121,7 +106,7 @@ function AddSongs({ controller, lineup }: { controller: SetController; lineup: r
         <label className="set-search">
           <Icon name="search" size={14} />
           <span className="visually-hidden">Find songs to add</span>
-          <input className="studio-input" type="search" value={text} placeholder="Find songs to add" onChange={(event) => setText(event.target.value)}
+          <input className="studio-input" type="search" value={text} placeholder="Find songs" onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Escape" && text) { event.stopPropagation(); setText(""); } }} />
         </label>
         <button type="button" className="studio-button" disabled={fresh.length === 0} onClick={() => void controller.addTracks(fresh)}
@@ -192,16 +177,14 @@ function SetsMenu({ controller, sets }: { controller: SetController; sets: SetSt
 
 function Diagnostics({ arrangement, controller }: { arrangement: Arrangement; controller: SetController }) {
   if (arrangement.diagnostics.length === 0) return <p className="set-diagnostics-none"><Icon name="check" size={14} /> Automix found nothing to fix.</p>;
-  const ids = new Set([...arrangement.songs.map((one) => one.id), ...arrangement.parts.map((one) => one.id), ...arrangement.transitions.map((one) => one.id)]);
   return (
     <ul className="set-diagnostics" aria-label="Automix notes">
       {arrangement.diagnostics.map((one, at) => {
-        const target = one.ref && ids.has(one.ref) ? one.ref : null;
+        const target = one.ref !== undefined && arrangement.parts.some((part) => part.id === one.ref) ? one.ref : diagnosticTarget(arrangement, one);
         const body = (
           <>
             <span className="set-severity" data-severity={one.severity}><Icon name={one.severity === "info" ? "help" : "warning"} size={12} />{one.severity}</span>
-            <span className="set-diagnostic-text">{one.message}</span>
-            <code>{one.code}</code>
+            <span className="set-diagnostic-text" title={`${one.message} (${one.code})`}>{one.message}</span>
           </>
         );
         return (
@@ -253,12 +236,15 @@ export function SetPanel() {
     else controller.undo();
   };
 
+  const planButton = (
+    <HoldButton required={edited} className={`studio-button${arrangement ? "" : " studio-button-primary"}`} disabled={usable.length === 0 || state.busy !== null}
+      data-hint={usable.length === 0 ? "Add songs that are analysed and split into stems first" : edited ? "Hold to plan from scratch: your edits and locks are dropped" : "Plan a set from the lineup"}
+      onConfirm={() => void controller.plan("fresh")}>
+      <Icon name="automix" size={16} /> {arrangement ? "Plan again" : "Plan the set"}
+    </HoldButton>
+  );
   const planButtons = (
     <div className="set-plan-actions">
-      <HoldButton required={edited} className="studio-button studio-button-primary" disabled={usable.length === 0 || state.busy !== null}
-        data-hint={edited ? "Hold to plan from scratch: your edits and locks are dropped" : "Plan a set from the lineup"} onConfirm={() => void controller.plan("fresh")}>
-        <Icon name="automix" size={16} /> {arrangement ? "Plan again" : "Plan the set"}
-      </HoldButton>
       <button type="button" className="studio-button" disabled={!arrangement || state.busy !== null} onClick={() => void controller.plan("take")}
         data-hint="A different plan with a new seed; locked songs and changes stay">Another take</button>
       <button type="button" className="studio-button" disabled={!arrangement || state.busy !== null} onClick={() => void controller.plan("replan")}
@@ -306,7 +292,7 @@ export function SetPanel() {
     );
   } else {
     main = (
-      <StateBlock kind="empty" title="Ready to plan" detail={`${usable.length} of ${state.lineup.length} songs can be placed. Choose a vibe on the left and press Plan the set.`} />
+      <StateBlock kind="empty" title="Ready to plan" detail={`${usable.length} of ${state.lineup.length} songs can be placed. Choose a vibe on the left, then press Plan the set above.`} />
     );
   }
 
@@ -327,7 +313,8 @@ export function SetPanel() {
             data-hint="Start a new set from the same lineup">New</button>
           <span className="set-bar-spacer" />
           <SetChip />
-          {blocked ? <span className="set-blocked" role="status"><Icon name="warning" size={14} /> Can’t play: {blocked.message}</span> : null}
+          {planButton}
+          {blocked ? <span className="set-blocked" role="status" title={blocked.message}><Icon name="warning" size={14} /><span>Can’t play: {blocked.message}</span></span> : null}
           {state.playing?.active ? (
             <button type="button" className="studio-button" onClick={() => void controller.stop()} data-hint="Stop the set’s changes; what plays keeps playing">
               <Icon name="pause" size={14} /> Stop set

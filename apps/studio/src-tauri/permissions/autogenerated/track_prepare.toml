@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-track-prepare"
+description = "Enables the track_prepare command without any pre-configured scope."
+commands.allow = ["track_prepare"]
+
+[[permission]]
+identifier = "deny-track-prepare"
+description = "Denies the track_prepare command without any pre-configured scope."
+commands.deny = ["track_prepare"]

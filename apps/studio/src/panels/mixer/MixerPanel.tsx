@@ -1,6 +1,6 @@
-import { Slider, StateBlock } from "@mint-studio/ui";
-import { useRef, type KeyboardEvent } from "react";
+import { MenuButton, Slider, StateBlock, type MenuEntry } from "@mint-studio/ui";
 import type { DeckId } from "../../bridge/engine";
+import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { useServices, useStore, useStudio } from "../../services";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
@@ -9,53 +9,36 @@ import { MixerMeter, padsPeak } from "./MixerMeter";
 import { crossfaderText, isStripPage, mixerPages, numberOf, PAGES, type MixerPage } from "./mixerModel";
 import { Strip } from "./Strip";
 
-function PageBar({ page, onPage }: { page: MixerPage; onPage: (page: MixerPage) => void }) {
-  const bar = useRef<HTMLDivElement>(null);
-  const onKeyDown = (event: KeyboardEvent) => {
-    const at = PAGES.findIndex((one) => one.id === page);
-    const moves: Record<string, number> = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: PAGES.length - 1 };
-    if (!(event.key in moves)) return;
-    event.preventDefault();
-    const next = PAGES[(moves[event.key]! + PAGES.length) % PAGES.length]!;
-    onPage(next.id);
-    bar.current?.querySelector<HTMLElement>(`[data-page="${next.id}"]`)?.focus();
-  };
+/** The page switch: a menu button left of the crossfader, so every strip keeps its full height for the fader. */
+function PageMenu({ page, onPage, large }: { page: MixerPage; onPage: (page: MixerPage) => void; large: boolean }) {
+  const current = PAGES.find((one) => one.id === page) ?? PAGES[0]!;
+  const items: MenuEntry[] = PAGES.map((one) => ({ id: one.id, label: one.title, checked: one.id === page, hint: `Mixer page: ${one.title}`, onSelect: () => onPage(one.id) }));
   return (
-    <div ref={bar} className="mx-pages" role="radiogroup" aria-label="Mixer page" onKeyDown={onKeyDown}>
-      {PAGES.map((one) => (
-        <button
-          key={one.id}
-          type="button"
-          role="radio"
-          className="mx-pages-option"
-          aria-checked={page === one.id}
-          aria-label={one.title}
-          data-short={one.short}
-          tabIndex={page === one.id ? 0 : -1}
-          data-page={one.id}
-          data-hint={`Mixer page: ${one.title}`}
-          onClick={() => onPage(one.id)}
-        >
-          <span className="mx-pages-label">{one.label}</span>
-        </button>
-      ))}
-    </div>
+    <MenuButton label={`Mixer page: ${current.title}`} items={items} className="mx-key mx-page-menu" placement="top-start" large={large} hint={`Mixer page: ${current.title}. Choose what the strips show`}>
+      <span className="mx-page-menu-label">{current.label}</span>
+      <Icon name="right" size={12} className="mx-page-menu-chevron" />
+    </MenuButton>
   );
 }
 
-/** The always-visible bus meters: master (with its clip lamp) and the pad grid's rows. */
-function BusMeters() {
+/**
+ * The bus meters. As a full-height column at the desk's right edge: the master (both channels, with its clip lamp) and the pad
+ * grid's rows (the loudest row), each named along its bars. As a row (in the bottom row, for a desk too narrow for the column):
+ * the master alone, named above its bars with the clip lamp at their end; each pad row's meter is on the Pads page.
+ */
+function BusMeters({ layout }: { layout: "column" | "row" }) {
   const hasPads = useStudio((state) => state.features.includes("pad_grid"));
+  const orientation = layout === "column" ? "vertical" : "horizontal";
   return (
-    <div className="mx-bus" role="group" aria-label="Bus meters">
-      <span className="mx-bus-meter" title="Master level">
-        <span className="mx-bus-label" aria-hidden="true">Mst</span>
-        <MixerMeter pick={(frame) => frame?.master} orientation="horizontal" className="mx-meter-master" />
+    <div className="mx-bus" data-layout={layout} role="group" aria-label="Bus meters">
+      <span className="mx-bus-meter" title="Master level, with the clip lamp">
+        <MixerMeter pick={(frame) => frame?.master} orientation={orientation} className="mx-meter-master" />
+        <span className="mx-bus-label">Master</span>
       </span>
-      {hasPads ? (
+      {hasPads && layout === "column" ? (
         <span className="mx-bus-meter" title="Pad grid rows (the loudest row)">
-          <span className="mx-bus-label" aria-hidden="true">Pads</span>
-          <MixerMeter pick={padsPeak} channels={1} orientation="horizontal" className="mx-meter-pads" />
+          <MixerMeter pick={padsPeak} channels={1} className="mx-meter-pads" />
+          <span className="mx-bus-label">Pads</span>
         </span>
       ) : null}
     </div>
@@ -66,23 +49,20 @@ function Crossfader() {
   const { studio } = useServices();
   const value = useStudio((state) => numberOf(state.controls["mixer.crossfader"], 0));
   return (
-    <div className="mx-bottom">
-      <div className="mx-xfader" role="group" aria-label="Crossfader">
-        <span className="mx-xfader-side" aria-hidden="true">A</span>
-        <Slider
-          label="Crossfader"
-          value={value}
-          min={-1}
-          max={1}
-          step={0.01}
-          defaultValue={0}
-          variant="fader"
-          valueText={crossfaderText(value)}
-          onChange={(next) => void studio.command({ cmd: "mixer.crossfader", value: next })}
-        />
-        <span className="mx-xfader-side" aria-hidden="true">B</span>
-      </div>
-      <BusMeters />
+    <div className="mx-xfader" role="group" aria-label="Crossfader">
+      <span className="mx-xfader-side" aria-hidden="true">A</span>
+      <Slider
+        label="Crossfader"
+        value={value}
+        min={-1}
+        max={1}
+        step={0.01}
+        defaultValue={0}
+        variant="fader"
+        valueText={crossfaderText(value)}
+        onChange={(next) => void studio.command({ cmd: "mixer.crossfader", value: next })}
+      />
+      <span className="mx-xfader-side" aria-hidden="true">B</span>
     </div>
   );
 }
@@ -94,13 +74,14 @@ function Desk({ decks, page }: { decks: readonly DeckId[]; page: MixerPage }) {
   return (
     <div className="mx-desk" data-strips={decks.length}>
       {decks.map((deck) => <Strip key={deck} deck={deck} page={page} />)}
+      <BusMeters layout="column" />
     </div>
   );
 }
 
 /**
- * The mixer: one strip per visible deck in deck order, a page bar that swaps what the strips show beside their faders (or swaps the
- * strips for the pad rows or the master section), and the crossfader with the bus meters. The engine owns every value shown; a control
+ * The mixer: one strip per visible deck in deck order with the bus meters at the right, and below them the page switch (what the
+ * strips show beside their faders, or the pad rows or the master section in their place) and the crossfader. The engine owns every value shown; a control
  * sends a command and shows what the engine answers.
  */
 export function MixerPanel() {
@@ -127,9 +108,12 @@ export function MixerPanel() {
   } else {
     body = (
       <>
-        <PageBar page={page} onPage={setPage} />
         <Desk decks={decks} page={page} />
-        <Crossfader />
+        <div className="mx-bottom">
+          <PageMenu page={page} onPage={setPage} large={workspace === "booth"} />
+          <Crossfader />
+          <BusMeters layout="row" />
+        </div>
       </>
     );
   }

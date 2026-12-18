@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-pads-put"
+description = "Enables the library_pads_put command without any pre-configured scope."
+commands.allow = ["library_pads_put"]
+
+[[permission]]
+identifier = "deny-library-pads-put"
+description = "Denies the library_pads_put command without any pre-configured scope."
+commands.deny = ["library_pads_put"]

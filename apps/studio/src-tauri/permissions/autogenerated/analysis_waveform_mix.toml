@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analysis-waveform-mix"
+description = "Enables the analysis_waveform_mix command without any pre-configured scope."
+commands.allow = ["analysis_waveform_mix"]
+
+[[permission]]
+identifier = "deny-analysis-waveform-mix"
+description = "Denies the analysis_waveform_mix command without any pre-configured scope."
+commands.deny = ["analysis_waveform_mix"]

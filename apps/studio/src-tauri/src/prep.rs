@@ -46,7 +46,8 @@ impl Splitter {
         Self { ctx, opened: Mutex::new(None) }
     }
 
-    fn open(&self) -> Result<Arc<(Arc<Engine>, Queue)>, PrepError> {
+    /// The split engine and its queue.
+    pub fn open(&self) -> Result<Arc<(Arc<Engine>, Queue)>, PrepError> {
         let mut opened = self.opened.lock().expect("splitter lock");
         if let Some(both) = opened.as_ref() {
             return Ok(both.clone());
@@ -66,6 +67,11 @@ impl Splitter {
         let both = Arc::new((engine.clone(), Queue::new(engine)));
         *opened = Some(both.clone());
         Ok(both)
+    }
+
+    /// The split engine, for benchmarks.
+    pub fn engine(&self) -> Result<Arc<Engine>, PrepError> {
+        Ok(self.open()?.0.clone())
     }
 }
 

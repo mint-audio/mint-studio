@@ -85,6 +85,9 @@ async fn a_full_scan_pages_through_every_track_and_an_incremental_one_brings_onl
     assert_eq!(ids(&full), ["t1", "t2", "t3", "t4", "t5"]);
     assert!(full.iter().flat_map(|p| &p.tracks).all(|t| t.content_change_token.is_some()));
     assert_eq!(full.iter().map(|p| p.watermark.as_deref()).collect::<Vec<_>>(), [None, None, Some("w-5")], "only the last page carries the watermark");
+    let cursors: Vec<Option<&str>> = full.iter().map(|p| p.next.as_deref()).collect();
+    assert!(cursors[0].is_some_and(|c| c.ends_with(":2:5:0")) && cursors[1].is_some_and(|c| c.ends_with(":4:5:0")), "{cursors:?}");
+    assert_eq!(cursors[2], None, "the last page carries no cursor");
     assert!(full.iter().all(|p| !p.reset && !p.restarted && p.removed.is_empty()));
 
     ask(&registry, ID, "change:t2,t9").await.unwrap();

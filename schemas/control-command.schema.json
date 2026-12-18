@@ -28,7 +28,7 @@
         "type": "object",
         "required": ["param", "access"],
         "additionalProperties": false,
-        "properties": { "param": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }, "access": { "enum": ["read", "write"] } }
+        "properties": { "param": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(/(\\*|[a-z][a-z0-9_]*))*$", "description": "A top-level param, or a path into it: `name/field` steps into an object, `name/*` into every item of an array (`path_map/*/from`)." }, "access": { "enum": ["read", "write"] } }
       },
       "description": "Params that name files or folders; checked against the client's granted folders."
     },

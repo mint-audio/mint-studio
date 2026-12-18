@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-history-end-session"
+description = "Enables the library_history_end_session command without any pre-configured scope."
+commands.allow = ["library_history_end_session"]
+
+[[permission]]
+identifier = "deny-library-history-end-session"
+description = "Denies the library_history_end_session command without any pre-configured scope."
+commands.deny = ["library_history_end_session"]

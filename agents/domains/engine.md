@@ -30,16 +30,16 @@
 - **Read before editing:** [docs/engine-protocol.md](../../docs/engine-protocol.md), [docs/architecture.md](../../docs/architecture.md)
 - **Contracts owned:** Engine command and event protocol ([docs/engine-protocol.md](../../docs/engine-protocol.md))
 
-### Owned files (319)
+### Owned files (322)
 
 - `crates/engine/` `Cargo.toml`
 - `crates/engine/examples/` `engine-demo.rs`
-- `crates/engine/src/` `cache.rs`, `clock.rs`, `controls.rs`, `dsp.rs`, `engine.rs`, `fx.rs`, `lib.rs`, `mixer.rs`, `pads.rs`, `render.rs`
+- `crates/engine/src/` `cache.rs`, `clock.rs`, `controls.rs`, `dsp.rs`, `edit.rs`, `engine.rs`, `fx.rs`, `lib.rs`, `mixer.rs`, `pads.rs`, `render.rs`
 - `crates/engine/src/backend/` `cpal_out.rs`, `mod.rs`, `null.rs`, `offline.rs`, `wasapi.rs`
-- `crates/engine/src/engine/` `capture.rs`, `clock.rs`, `deck.rs`, `grid.rs`, `mixing.rs`, `pads.rs`, `schedule.rs`, `session.rs`
+- `crates/engine/src/engine/` `capture.rs`, `clock.rs`, `deck.rs`, `edit.rs`, `grid.rs`, `mixing.rs`, `pads.rs`, `schedule.rs`, `session.rs`
 - `crates/engine/src/fx/` `tests.rs`, `units.rs`
 - `crates/engine/src/protocol/` `command.rs`, `event.rs`, `mod.rs`, `types.rs`
-- `crates/engine/tests/` `clock.rs`, `engine.rs`, `fixtures.rs`, `fx.rs`, `output.rs`, `pads.rs`, `realtime.rs`
+- `crates/engine/tests/` `clock.rs`, `edit.rs`, `engine.rs`, `fixtures.rs`, `fx.rs`, `output.rs`, `pads.rs`, `realtime.rs`
 - `crates/mix/` `Cargo.toml`, `PORTING.md`, `build.rs`
 - `crates/mix/src/` `analysis.rs`, `audio.rs`, `filter.rs`, `grid.rs`, `lib.rs`, `stretch.rs`, `track.rs`
 - `crates/mix/src/analysis/` `frontend.rs`, `key.rs`, `rhythm.rs`, `sections.rs`

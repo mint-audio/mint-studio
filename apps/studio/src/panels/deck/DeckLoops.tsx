@@ -13,8 +13,11 @@ const step = (sizes: readonly number[], value: number, by: 1 | -1) => {
   return sizes[Math.max(0, Math.min(sizes.length - 1, from + by))]!;
 };
 
-/** Loop (size, on, halve, double, move) and beat jump with its size (DESIGN.md, Deck). Beat features need a grid. */
-export function DeckLoops({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; gridless: string | null }) {
+/**
+ * The loop strip, the same on every deck whatever the pad mode (DESIGN.md, Deck): loop halve, loop on/off with its size, double; then
+ * beat jump back, its size, forward. Beat features need a grid.
+ */
+export function DeckLoopStrip({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; gridless: string | null }) {
   const run = useDeckRun(deck);
   const [view, setView] = useDeckView(deck);
   const letter = DECK_LETTER[deck];
@@ -27,9 +30,9 @@ export function DeckLoops({ deck, slot, gridless }: { deck: DeckId; slot: DeckSl
   const jump = (sign: 1 | -1) => void run("deck.beat_jump", { deck, beats: sign * view.jumpBeats });
 
   return (
-    <>
-      <div className="deck-cluster" role="group" aria-label={`Loop, deck ${letter}`}>
-        <DeckButton label={`Halve loop, deck ${letter}`} command="deck.loop.halve" reason={gridless} onClick={() => resize(-1)}>½</DeckButton>
+    <div className="deck-loopstrip">
+      <div className="deck-cluster deck-loop" role="group" aria-label={`Loop, deck ${letter}`}>
+        <DeckButton label={`Halve loop, deck ${letter}`} command="deck.loop.halve" reason={gridless} onClick={() => resize(-1)}>÷2</DeckButton>
         <DeckButton
           className="deck-loop-main"
           label={loop?.active ? `Exit the ${beatsLabel(length)} beat loop, deck ${letter}` : `Loop ${beatsLabel(length)} beats, deck ${letter}`}
@@ -43,25 +46,24 @@ export function DeckLoops({ deck, slot, gridless }: { deck: DeckId; slot: DeckSl
         </DeckButton>
         <DeckButton label={`Double loop, deck ${letter}`} command="deck.loop.double" reason={gridless} onClick={() => resize(1)}>×2</DeckButton>
       </div>
-      <div className="deck-cluster" role="group" aria-label={`Beat jump, deck ${letter}`}>
+      <div className="deck-cluster deck-jump" role="group" aria-label={`Beat jump, deck ${letter}`}>
         <DeckButton label={`Jump back ${beatsLabel(view.jumpBeats)} beats, deck ${letter}`} command="deck.beat_jump" reason={gridless} onClick={() => jump(-1)}>
           <Icon name="back" size={15} />
         </DeckButton>
-        <label className="deck-select" data-hint={`Beat jump size, deck ${letter}`}>
-          <span className="visually-hidden">Beat jump size, deck {letter}</span>
-          <select
-            className="studio-input deck-num"
-            value={view.jumpBeats}
-            disabled={Boolean(gridless)}
-            onChange={(event) => setView({ jumpBeats: Number(event.target.value) })}
-          >
-            {JUMP_SIZES.map((size) => <option key={size} value={size}>{beatsLabel(size)}</option>)}
-          </select>
-        </label>
+        <select
+          className="studio-input deck-select deck-num"
+          aria-label={`Beat jump size, deck ${letter}`}
+          data-hint={`Beat jump size, deck ${letter}`}
+          value={view.jumpBeats}
+          disabled={Boolean(gridless)}
+          onChange={(event) => setView({ jumpBeats: Number(event.target.value) })}
+        >
+          {JUMP_SIZES.map((size) => <option key={size} value={size}>{beatsLabel(size)}</option>)}
+        </select>
         <DeckButton label={`Jump forward ${beatsLabel(view.jumpBeats)} beats, deck ${letter}`} command="deck.beat_jump" reason={gridless} onClick={() => jump(1)}>
           <Icon name="forward" size={15} />
         </DeckButton>
       </div>
-    </>
+    </div>
   );
 }

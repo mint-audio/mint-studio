@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": 1,
+  "revision": 2,
   "commands": [
     {
       "id": "deck.load",
@@ -3703,15 +3703,13 @@
         "additionalProperties": false,
         "properties": {
           "plugin_id": {
-            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId"
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId",
+            "description": "The source to scan; absent, every source that keeps an index."
           },
           "full": {
             "type": "boolean"
           }
-        },
-        "required": [
-          "plugin_id"
-        ]
+        }
       },
       "calls": [
         "library:scan_start"
@@ -3790,6 +3788,10 @@
       "paths": [
         {
           "param": "path",
+          "access": "read"
+        },
+        {
+          "param": "path_map/*/to",
           "access": "read"
         }
       ],
@@ -4692,6 +4694,81 @@
         "library:tracks_get"
       ],
       "since": 1
+    },
+    {
+      "id": "track.lookup",
+      "label": "Find track by file",
+      "description": "The library track of a file: by its location, else by its audio's content hash.",
+      "scope": "library",
+      "effect": "read",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "calls": [
+        "library:tracks_lookup"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "since": 2
+    },
+    {
+      "id": "track.add",
+      "label": "Add file",
+      "description": "The library track of a file, added with a file location when the library does not know it.",
+      "scope": "library",
+      "effect": "write",
+      "undoable": false,
+      "headless": true,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio",
+        "booth"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "calls": [
+        "library:tracks_lookup",
+        "library:tracks_ensure"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "since": 2
     },
     {
       "id": "track.rate",

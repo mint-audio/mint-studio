@@ -1,155 +1,127 @@
-import { useState } from "react";
-import { DECK_LETTER } from "../../components/format";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PanelBody } from "../../components/PanelBody";
-import { useServices, useStore, useStudio } from "../../services";
-import { useVisibleDecks } from "../../workspace/useProfile";
-import type { MotionSetting } from "../../theme/themeController";
-import { DEFAULT_PROFILE } from "../../workspace/profiles";
-import { useWorkspace } from "../../workspace/WorkspaceContext";
-import { useEffect } from "react";
-import type { Accelerator } from "../../bridge/host";
-import { AudioDevices, HardwareSection, RecordSection } from "./SettingsSections";
+import { useServices } from "../../services";
+import { setupFlowFor } from "../setup/flow";
+import { AboutSection } from "./AboutSection";
+import { AppearanceSection } from "./AppearanceSection";
+import { MeasureLatency, OutputDevices, OutputSummary } from "./AudioOutput";
+import { Controllers } from "./Controllers";
+import { Keyboard } from "./Keyboard";
+import { LibrarySection } from "./LibrarySection";
+import { PlaySection } from "./PlaySection";
+import { StemsSection } from "./StemsSection";
 
-const MOTION_LABEL: Record<MotionSetting, string> = { system: "Follow the system", reduce: "Reduce motion", full: "Full motion" };
+export type SectionId = "audio" | "decks" | "keyboard" | "controllers" | "library" | "stems" | "appearance" | "about" | "demo";
 
-function Accelerators() {
-  const { host } = useServices();
-  const [list, setList] = useState<readonly Accelerator[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    host.accelerators().then((next) => live && setList(next), (error: unknown) => live && setProblem(error instanceof Error ? error.message : String(error)));
-    return () => { live = false; };
-  }, [host]);
-  if (problem) return <p className="inline-error" role="alert">Stem acceleration could not be read: {problem}</p>;
-  if (!list) return <p>Checking…</p>;
+const NAV: Readonly<Record<SectionId, string>> = {
+  audio: "Audio", decks: "Decks", keyboard: "Keyboard", controllers: "Controllers", library: "Library", stems: "Stems", appearance: "Appearance", about: "About",
+  demo: "Demo controls",
+};
+
+const TITLE: Readonly<Record<SectionId, string>> = {
+  audio: "Audio", decks: "Decks and playing", keyboard: "Keyboard", controllers: "Controllers", library: "Library", stems: "Stems and analysis",
+  appearance: "Appearance", about: "About", demo: "Demo controls",
+};
+
+function AudioSection() {
+  const services = useServices();
+  const openSetup = () => {
+    const flow = setupFlowFor(services);
+    flow.reopen();
+    flow.go("output");
+    void services.commands.run("view.panel.open", { panel: "setup" });
+  };
   return (
-    <ul className="studio-list">
-      {list.map((one) => (
-        <li key={one.provider} className="studio-row">
-          <strong>{one.provider.toUpperCase()}</strong>
-          <span className={`studio-badge${one.state === "active" ? " studio-badge-accent" : ""}`}>{one.state === "active" ? "In use" : one.state === "available" ? "Available" : "Unavailable"}</span>
-          {one.reason ? <span>{one.reason}</span> : null}
-        </li>
-      ))}
-    </ul>
+    <div className="settings-stack">
+      <OutputSummary />
+      <MeasureLatency />
+      <h4 className="settings-subhead">Output devices</h4>
+      <OutputDevices />
+      <div className="settings-pair">
+        <p className="settings-help">Walk through output, music folders, stems, analysis and controllers again.</p>
+        <button type="button" className="studio-button" onClick={openSetup}>Run Setup again…</button>
+      </div>
+    </div>
   );
 }
 
-export function SettingsPanel() {
-  const { theme, profiles, mock, engine, host } = useServices();
-  const workspace = useWorkspace();
-  const output = useStudio((state) => state.output);
-  const xruns = useStudio((state) => state.xruns);
-  const decks = useStudio((state) => state.decks);
-  const shownDecks = useVisibleDecks();
-  const connection = useStudio((state) => state.connection);
-  const motion = useStore(theme.state, (state) => state.motion);
-  const reduced = useStore(theme.state, (state) => state.reducedMotion);
-  const profile = useStore(profiles.state, (state) => state);
-  const [name, setName] = useState("");
+/** Mock-only switches that make the demo show failures and empty states a real backend reaches on its own. */
+function DemoSection() {
+  const services = useServices();
+  const { mock } = services;
+  if (!mock) return null;
+  const flow = setupFlowFor(services);
+  const setup = (action: () => void) => () => {
+    action();
+    void flow.refreshProvision();
+  };
+  const groups: readonly { readonly title: string; readonly actions: readonly (readonly [string, () => void])[] }[] = [
+    { title: "Engine", actions: [
+      ["Unplug the output device", () => mock.engine.loseOutputDevice()], ["Plug it back in", () => mock.engine.restoreOutputDevice()],
+      ["Drop the engine connection", () => mock.engine.disconnect()], ["Fail the next deck load", () => mock.engine.failNextLoad()],
+      ["Fail the next pad clip load", () => mock.engine.failNextClipLoad()],
+    ] },
+    { title: "Stems", actions: [
+      ["Fail the next stem split", () => mock.host.failNextStemJob()], ["Setup: nothing installed", setup(() => mock.setup.setDemoState("not_installed"))],
+      ["Setup: all installed", setup(() => mock.setup.setDemoState("ready"))], ["Fail the next model download", () => mock.setup.failNextDownload()],
+      ["Crash the next benchmark on CUDA", () => mock.setup.failNextBenchmark()],
+    ] },
+  ];
+  return (
+    <div className="settings-stack">
+      <p className="settings-help">These exist only because the mock engine and host are connected.</p>
+      {groups.map((group) => (
+        <div key={group.title} className="settings-group" role="group" aria-label={group.title}>
+          <h4 className="settings-subhead">{group.title}</h4>
+          <div className="settings-actions">
+            {group.actions.map(([label, action]) => <button key={label} type="button" className="studio-button" onClick={action}>{label}</button>)}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
+const BODY: Readonly<Record<SectionId, () => ReactNode>> = {
+  audio: () => <AudioSection />, decks: () => <PlaySection />, keyboard: () => <Keyboard />, controllers: () => <Controllers learn />,
+  library: () => <LibrarySection />, stems: () => <StemsSection />, appearance: () => <AppearanceSection />, about: () => <AboutSection />,
+  demo: () => <DemoSection />,
+};
+
+/**
+ * Settings (DESIGN.md: a Studio sheet): sections in a vertical tab list, one shown at a time. Everything here is a registry command, a
+ * bridge call or the profile's preferences; nothing changes audio except the output choice.
+ */
+export function SettingsPanel() {
+  const { mock } = useServices();
+  const sections: readonly SectionId[] = ["audio", "decks", "keyboard", "controllers", "library", "stems", "appearance", "about", ...(mock ? (["demo"] as const) : [])];
+  const [current, setCurrent] = useState<SectionId>("audio");
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKey = (event: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    const to = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1 : null;
+    if (to === null) return;
+    event.preventDefault();
+    const next = (to + sections.length) % sections.length;
+    tabs.current[next]?.focus();
+    setCurrent(sections[next]!);
+  };
   return (
     <PanelBody label="Settings" className="settings">
-      <section aria-labelledby="set-output">
-        <h3 id="set-output">Output</h3>
-        {output ? (
-          <dl className="readout">
-            <div><dt>Device</dt><dd>{output.device} ({output.host}, {output.mode})</dd></div>
-            <div><dt>Format</dt><dd>{output.sampleRate} Hz, {output.bufferFrames} frames</dd></div>
-            <div><dt>Latency</dt><dd>{output.reportedLatencyMs.toFixed(1)} ms reported{output.measuredRoundTripMs === null ? ", not measured" : `, ${output.measuredRoundTripMs.toFixed(1)} ms measured`}</dd></div>
-            <div><dt>Dropouts</dt><dd>{xruns}</dd></div>
-            {output.fallback ? <div><dt>Fallback</dt><dd>{output.fallback}</dd></div> : null}
-          </dl>
-        ) : <p>{connection === "connected" ? "No output device is open." : "The engine has not reported an output yet."}</p>}
+      <nav className="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        {sections.map((id, at) => (
+          <button
+            key={id} ref={(node) => { tabs.current[at] = node; }} type="button" role="tab" id={`settings-tab-${id}`} aria-controls="settings-section"
+            aria-selected={id === current} tabIndex={id === current ? 0 : -1} className="settings-tab" data-demo={id === "demo" || undefined}
+            onClick={() => setCurrent(id)} onKeyDown={(event) => onKey(event, at)}
+          >
+            {NAV[id]}
+          </button>
+        ))}
+      </nav>
+      <section className="settings-section" role="tabpanel" id="settings-section" aria-labelledby={`settings-tab-${current}`}>
+        <h3 className="settings-title">{TITLE[current]}</h3>
+        {BODY[current]()}
       </section>
-
-      <section aria-labelledby="set-devices">
-        <h3 id="set-devices">Audio devices</h3>
-        <AudioDevices />
-      </section>
-
-      <section aria-labelledby="set-record">
-        <h3 id="set-record">Recording</h3>
-        <RecordSection />
-      </section>
-
-      <section aria-labelledby="set-hardware">
-        <h3 id="set-hardware">Controllers</h3>
-        <HardwareSection />
-      </section>
-
-      <section aria-labelledby="set-motion">
-        <h3 id="set-motion">Motion</h3>
-        <label className="field">
-          <span>Animation</span>
-          <select className="studio-input" value={motion} onChange={(event) => theme.setMotion(event.target.value as MotionSetting)}>
-            {(Object.keys(MOTION_LABEL) as MotionSetting[]).map((key) => <option key={key} value={key}>{MOTION_LABEL[key]}</option>)}
-          </select>
-        </label>
-        <p>{reduced ? "Motion is reduced: nothing animates." : "Motion is on."}</p>
-      </section>
-
-      <section aria-labelledby="set-profiles">
-        <h3 id="set-profiles">Layouts</h3>
-        {profile.problem ? <p className="inline-error" role="alert">{profile.problem}</p> : null}
-        <label className="field">
-          <span>Active layout</span>
-          <select className="studio-input" value={profile.active} onChange={(event) => void workspace.switchProfile(event.target.value)}>
-            {[DEFAULT_PROFILE, ...profile.names.filter((one) => one !== DEFAULT_PROFILE)].map((one) => <option key={one} value={one}>{one}</option>)}
-          </select>
-        </label>
-        <div className="row-actions">
-          <button type="button" className="studio-button" onClick={() => void workspace.saveProfile(profile.active)}>Save changes to “{profile.active}”</button>
-          <button type="button" className="studio-button" onClick={workspace.resetLayout}>Reset arrangement of panels</button>
-          <button type="button" className="studio-button studio-button-danger" disabled={profile.active === DEFAULT_PROFILE} onClick={() => void workspace.deleteProfile(profile.active)}>Delete “{profile.active}”</button>
-        </div>
-        <form className="row-actions" onSubmit={(event) => { event.preventDefault(); if (name.trim()) { void workspace.saveProfile(name.trim()); setName(""); } }}>
-          <label className="field field-grow"><span>New layout name</span><input className="studio-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
-          <button type="submit" className="studio-button" disabled={!name.trim()}>Save as new layout</button>
-        </form>
-      </section>
-
-      <section aria-labelledby="set-stems">
-        <h3 id="set-stems">Stem acceleration</h3>
-        <Accelerators />
-      </section>
-
-      <section aria-labelledby="set-keys">
-        <h3 id="set-keys">Keyboard</h3>
-        <ul className="studio-list">
-          <li>Press ? (or F1) anywhere for every deck, mixer and panel shortcut.</li>
-          <li>Arrow keys on a knob or fader: step. Shift: coarse. Alt: fine. Home / End: min / max. Delete or double-click: reset.</li>
-          <li>Ctrl+Shift+W: close the focused panel (reopen it from Panels in the top bar)</li>
-        </ul>
-      </section>
-
-      <section aria-labelledby="set-bridges">
-        <h3 id="set-bridges">Connections</h3>
-        <dl className="readout">
-          <div><dt>Engine</dt><dd>{engine.label}</dd></div>
-          <div><dt>Plugin host</dt><dd>{host.label}</dd></div>
-          <div><dt>Decks</dt><dd>{shownDecks.map((deck) => `${DECK_LETTER[deck]}: ${decks[deck].stage}`).join(", ")}</dd></div>
-        </dl>
-      </section>
-
-      {mock ? (
-        <section aria-labelledby="set-mock">
-          <h3 id="set-mock">Demo controls</h3>
-          <p>These exist only because the mock engine and host are connected.</p>
-          <div className="row-actions">
-            <button type="button" className="studio-button" onClick={() => mock.engine.loseOutputDevice()}>Unplug output device</button>
-            <button type="button" className="studio-button" onClick={() => mock.engine.restoreOutputDevice()}>Plug output device back in</button>
-            <button type="button" className="studio-button" onClick={() => mock.engine.disconnect()}>Drop engine connection</button>
-            <button type="button" className="studio-button" onClick={() => mock.engine.failNextLoad()}>Fail the next deck load</button>
-            <button type="button" className="studio-button" onClick={() => mock.host.failNextStemJob()}>Fail the next stem split</button>
-            <button type="button" className="studio-button" onClick={() => mock.setup.setDemoState("not_installed")}>Stem setup: nothing installed</button>
-            <button type="button" className="studio-button" onClick={() => mock.setup.setDemoState("ready")}>Stem setup: all installed</button>
-            <button type="button" className="studio-button" onClick={() => mock.setup.failNextDownload()}>Fail the next model download</button>
-            <button type="button" className="studio-button" onClick={() => mock.setup.failNextBenchmark()}>Crash the next benchmark on CUDA</button>
-          </div>
-        </section>
-      ) : null}
     </PanelBody>
   );
 }

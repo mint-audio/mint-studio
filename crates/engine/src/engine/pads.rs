@@ -3,6 +3,7 @@
 //! that follow the clock near its tempo.
 use super::*;
 use crate::pads::{self as grid_pads, near, PadClip, Report, ReportKind, Take, BUDGET_SECONDS, COLUMNS, MAX_CLIP_SECONDS, ROWS};
+use crate::render::JOIN_FADE;
 use hound::{SampleFormat as WavFormat, WavSpec, WavWriter};
 use std::path::Path;
 
@@ -451,32 +452,51 @@ impl Engine {
             return self.error(Some(command.seq), Some(command.client), ErrorCode::StemsNotReady, "the deck plays the unsplit mix, which has no stems", Some(deck));
         }
         let playhead = self.predicted(index, self.frame());
+        let line = self.predicted_line(index, self.frame());
         let slot = &self.slots[index];
-        let looping = slot.worker.as_ref().and_then(|w| w.shared.looping()).filter(|(start, end, active)| *active && *start <= playhead && playhead < *end);
-        let (first, beats) = match looping {
-            Some((start, end, _)) => {
+        let edit = slot.edit.clone();
+        // A loop counts while the playhead is in it, and with an edit list in a region that holds it.
+        let looping = slot
+            .worker
+            .as_ref()
+            .and_then(|w| w.shared.looping())
+            .filter(|(start, end, active)| *active && *start <= playhead && playhead < *end && edit.as_ref().is_none_or(|edit| edit.holds(edit.region_at(line), *start, *end)));
+        let spans: Vec<(u64, u64)> = match (looping, &edit) {
+            (Some((start, end, _)), _) => {
                 let (from, to) = (grid.beat(start), grid.beat(end));
-                if (from - from.round()).abs() > 1e-3 || (to - from - (to - from).round()).abs() > 1e-3 {
+                if (from - from.round()).abs() > 1e-3 || (to - from - (to - from).round()).abs() > 1e-3 || from.round() < 0.0 {
                     return self.pad_error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, "the active loop does not start on a beat or is not whole beats long", r, c);
                 }
-                (from.round(), (to - from).round())
+                vec![(from.round() as u64, (to - from).round() as u64)]
             }
-            None => {
+            (None, None) => {
                 let per_bar = slot.beats_per_bar as f64;
                 let since = (grid.beat(playhead) - slot.downbeat) / per_bar;
                 let end = slot.downbeat + (since + 1e-9).floor() * per_bar;
-                (end - bars.get() as f64 * per_bar, bars.get() as f64 * per_bar)
+                let first = end - bars.get() as f64 * per_bar;
+                if first < 0.0 {
+                    return self.pad_error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, &format!("there are not {} bars before the playhead", bars.get()), r, c);
+                }
+                vec![(first as u64, bars.get() as u64 * slot.beats_per_bar as u64)]
+            }
+            (None, Some(edit)) => {
+                // The edited timeline starts on a downbeat, so its bars count from timeline beat 0.
+                let per_bar = slot.beats_per_bar as u64;
+                let since = slot.line_beat(line).expect("checked above") / per_bar as f64;
+                let end = (since + 1e-9).floor() as u64 * per_bar;
+                let Some(first) = end.checked_sub(bars.get() as u64 * per_bar) else {
+                    return self.pad_error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, &format!("there are not {} bars before the playhead", bars.get()), r, c);
+                };
+                edit.spans_between(first, end)
             }
         };
-        if first < 0.0 || beats < 1.0 {
-            return self.pad_error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, &format!("there are not {} bars before the playhead", bars.get()), r, c);
-        }
-        let (from, to) = (grid.at(first).round().max(0.0) as usize, grid.at(first + beats).round() as usize);
+        let beats = spans.iter().map(|(_, beats)| *beats as f64).sum::<f64>();
         let worker = slot.worker.as_ref().expect("a loaded deck has a worker");
         let stems_held = worker.stems.clone();
-        let to = to.min(stems_held.frames);
+        let ranges: Vec<(usize, usize)> = spans.iter().map(|&(first, beats)| (grid.at(first as f64).round().max(0.0) as usize, (grid.at((first + beats) as f64).round() as usize).min(stems_held.frames))).collect();
+        let frames = ranges.iter().map(|(from, to)| to.saturating_sub(*from)).sum::<usize>();
         let rate = self.rate;
-        let seconds = to.saturating_sub(from) as f64 / rate as f64;
+        let seconds = frames as f64 / rate as f64;
         let bpm = beats * 60.0 / seconds;
         let (Ok(bpm_of), Ok(beats_of), Ok(path_of)) = (Bpm::try_from(bpm), ClipBeats::try_from(beats), ClipPath::try_from(path.as_str().to_owned())) else {
             return self.pad_error(Some(command.seq), Some(command.client), ErrorCode::InvalidValue, &format!("{beats} beats in {seconds:.2} s are not a clip"), r, c);
@@ -488,15 +508,39 @@ impl Engine {
         let chosen: Vec<Stem> = if mix_only { Vec::new() } else { stems.unwrap_or_else(|| Stem::ALL.to_vec()) };
         let parts: Vec<usize> = if mix_only { vec![3] } else { chosen.iter().map(|stem| stem.index()).collect() };
         let clip = ClipRef { path: path_of, bpm: bpm_of, beats: beats_of, start_ms: None, gain_db: None };
-        let regions = vec![SourceSpan { source_beat: first as u64, beats: Positive::try_from(beats as u64).expect("at least one beat") }];
-        let arrival = Arrival::Capture { deck, stems: chosen, clip, mode: mode.unwrap_or(LaunchMode::Loop), launch: launch.unwrap_or(false), regions, frames: (to - from) as u64 };
+        let regions = spans.iter().map(|&(source_beat, beats)| SourceSpan { source_beat, beats: Positive::try_from(beats).expect("at least one beat") }).collect();
+        let arrival = Arrival::Capture { deck, stems: chosen, clip, mode: mode.unwrap_or(LaunchMode::Loop), launch: launch.unwrap_or(false), regions, frames: frames as u64 };
         let file = PathBuf::from(path.as_str());
         self.pad_work(r, c, seconds, command, arrival, move || {
-            let samples: Vec<f32> = (from..to).flat_map(|i| [0, 1].map(|side| parts.iter().map(|part| stems_held.pcm[*part][side].get(i).copied().unwrap_or(0.0)).sum::<f32>())).collect();
+            let frame = |i: usize| [0, 1].map(|side| parts.iter().map(|part| stems_held.pcm[*part][side].get(i).copied().unwrap_or(0.0)).sum::<f32>());
+            let samples = joined(&ranges, frame);
             write_wav(&file, rate, &samples).map_err(|message| LoadError::new(ErrorCode::IoError, message))?;
             Ok(Take { bpm, samples: samples.into() })
         });
     }
+}
+
+/// The frames of `ranges` one after another. Each join is crossfaded as a deck plays it: over 32 frames from the join
+/// on, what follows the previous range in the source fades out under the next range.
+fn joined(ranges: &[(usize, usize)], frame: impl Fn(usize) -> [f32; 2]) -> Vec<f32> {
+    let mut samples = Vec::with_capacity(ranges.iter().map(|(from, to)| to.saturating_sub(*from) * 2).sum());
+    let mut previous: Option<usize> = None;
+    for &(from, to) in ranges {
+        let at = samples.len();
+        samples.extend((from..to).flat_map(&frame));
+        if let Some(end) = previous {
+            for j in 0..JOIN_FADE.min(to.saturating_sub(from)) {
+                let weight = 1.0 - j as f32 / JOIN_FADE as f32;
+                let old = frame(end + j);
+                for side in 0..2 {
+                    let sample = &mut samples[at + j * 2 + side];
+                    *sample += (old[side] - *sample) * weight;
+                }
+            }
+        }
+        previous = Some(to);
+    }
+    samples
 }
 
 /// The fields of `clip.capture`.

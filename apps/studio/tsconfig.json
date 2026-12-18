@@ -17,7 +17,7 @@
     "preserveSymlinks": true,
     "noEmit": true,
     "baseUrl": ".",
-    "paths": { "react": ["./node_modules/@types/react"], "react/*": ["./node_modules/@types/react/*"], "vitest": ["./node_modules/vitest"] },
+    "paths": { "react": ["./node_modules/@types/react"], "react/*": ["./node_modules/@types/react/*"], "react-dom": ["./node_modules/@types/react-dom"], "react-dom/*": ["./node_modules/@types/react-dom/*"], "vitest": ["./node_modules/vitest"] },
     "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom"]
   },
   "include": ["src", "vite.config.ts", "../../packages/theme/src", "../../packages/ui/src"]

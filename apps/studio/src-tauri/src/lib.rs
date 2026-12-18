@@ -1,14 +1,21 @@
 pub mod analysis_service;
 pub mod automix;
+#[cfg(test)]
+mod command_parity;
+pub mod control;
 pub mod documents;
 pub mod engine_host;
+pub mod facts;
 pub mod hardware;
 pub mod library_commands;
 pub mod library_service;
+pub mod live;
 pub mod picks;
 pub mod plugins;
 pub mod prep;
+pub mod setup;
 mod smoke;
+pub mod suggest;
 pub mod tracks;
 #[cfg(test)]
 mod testutil {
@@ -28,11 +35,16 @@ use std::sync::{Arc, Mutex};
 
 use analysis_service::{invalid, AnalysisFailure, AnalysisService};
 use automix::Automix;
+use control::ControlService;
 use documents::{DocumentError, Kind, Store};
 use engine_host::{EngineHost, Outgoing, Sink, Status};
 use hardware::HardwareService;
 use mint_studio_analysis::{AnalysisResult, ModelSet, Priority, Queue as AnalysisQueue};
 use library_service::{LibraryService, ARTWORK_SCHEME};
+use live::Live;
+use mint_studio_stems::provision::DataDirs;
+use setup::SetupService;
+use suggest::Suggester;
 use mint_studio_library::Library;
 use plugins::{PluginError, PluginPaths, PluginService};
 use prep::{PrepCancel, PrepContext, Splitter};
@@ -107,6 +119,10 @@ pub struct AppState {
     mix_paths: Arc<Mutex<HashSet<String>>>,
     batches: AtomicU64,
     sample_rate: Arc<Mutex<u32>>,
+    live: Live,
+    setup: Arc<SetupService>,
+    suggester: Arc<Suggester>,
+    control: Arc<ControlService>,
 }
 
 impl AppState {
@@ -141,7 +157,7 @@ fn start_engine(app: &AppHandle, state: &AppState) {
         }
     });
     let cache = state.paths.cache.clone();
-    let host = EngineHost::start(move || engine_host::open_default(cache), vec![state.hardware.pump(), state.automix.pump()], sink);
+    let host = EngineHost::start(move || engine_host::open_default(cache), vec![state.live.pump(), state.hardware.pump(), state.automix.pump()], sink);
     *state.engine.lock().expect("engine lock") = Some(host);
 }
 
@@ -153,6 +169,7 @@ fn engine_send(state: State<AppState>, text: String) -> Result<(), String> {
             return Err(format!("{path} was not prepared by the app; prepare the track to load its mix"));
         }
         state.library_service.check_engine_command(&command)?;
+        state.live.observe_command(&command);
     }
     state.engine.lock().expect("engine lock").as_ref().ok_or("the engine is not running")?.send(text)
 }
@@ -580,12 +597,46 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
         }),
     ));
     let splitter = Arc::new(Splitter::new(PrepContext { cache_dir: paths.cache.clone(), models_dir: paths.models.clone(), runtime_dir: paths.runtime.clone() }));
+    let setup_events = app.clone();
+    let setup = Arc::new(SetupService::new(
+        DataDirs { models: paths.models.clone(), runtime: paths.runtime.clone(), cache: paths.cache.clone(), consent: paths.data.join("consent.json") },
+        paths.data.join("stem-sources.json"),
+        splitter.clone(),
+        Arc::new(move |event| {
+            let _ = setup_events.emit("setup://event", event);
+        }),
+    ));
+    let live = Live::default();
+    let automix = Automix::default();
+    let sample_rate = Arc::new(Mutex::new(44_100));
+    let suggester = Arc::new(Suggester::new(library_service.clone(), analysis.clone(), paths.cache.clone(), live.clone(), automix.clone(), sample_rate.clone()));
+    let requests = app.clone();
+    let control = Arc::new(ControlService::new(
+        control::Services {
+            library: library_service.clone(),
+            analysis: analysis.clone(),
+            plugins: plugins.clone(),
+            splitter: splitter.clone(),
+            setup: setup.clone(),
+            suggester: suggester.clone(),
+            live: live.clone(),
+            cache_dir: paths.cache.clone(),
+            sample_rate: sample_rate.clone(),
+        },
+        Arc::new(move |request| {
+            let _ = requests.emit("control://request", request);
+        }),
+        paths.data.clone(),
+        &app.package_info().version.to_string(),
+    ));
+    let runner = control.clone();
+    hardware.set_runner(Arc::new(move |mapping: &str, command: &str, params: Value| runner.run_for_mapping(mapping, command, params)));
     Ok(AppState {
         paths,
         engine: Mutex::new(None),
         plugins,
         hardware,
-        automix: Automix::default(),
+        automix,
         library,
         library_service,
         analysis,
@@ -593,7 +644,11 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
         jobs: Mutex::new(HashMap::new()),
         mix_paths: Arc::default(),
         batches: AtomicU64::new(0),
-        sample_rate: Arc::new(Mutex::new(44_100)),
+        sample_rate,
+        live,
+        setup,
+        suggester,
+        control,
     })
 }
 
@@ -646,6 +701,7 @@ pub fn run() {
             let state = app.state::<AppState>();
             start_engine(&handle, &state);
             state.hardware.start();
+            state.control.serve();
             smoke::start(&handle);
             Ok(())
         })
@@ -657,6 +713,11 @@ pub fn run() {
             plugins_auth_state, plugins_sign_in, plugins_sign_out, source_list, source_search,
             hardware_snapshot, hardware_pin, hardware_learn_start, hardware_learn_cancel, hardware_learn_assign,
             automix_plan, automix_check, automix_apply, automix_stop, automix_status,
+            setup::setup_status, setup::setup_plan, setup::setup_consent, setup::setup_record_consent, setup::setup_install,
+            setup::setup_import_file, setup::setup_inspect_pack, setup::setup_import_pack, setup::setup_cancel, setup::setup_discard,
+            setup::setup_use_sources, setup::setup_first_run, setup::setup_benchmark,
+            suggest::suggest_run, suggest::suggest_preview, suggest::suggest_stop_preview,
+            control::control_run, control::control_answer, control::control_set_workspace,
             library_commands::library_tracks_query, library_commands::library_tracks_get, library_commands::library_tracks_lookup,
             library_commands::library_tracks_ensure, library_commands::library_tracks_update, library_commands::library_tracks_tag,
             library_commands::library_tracks_set_content_hash, library_commands::library_tracks_relocate, library_commands::library_tracks_remove,

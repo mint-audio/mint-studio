@@ -30,6 +30,7 @@ function demoServices(): Services & { hints: ShellHints } {
   const theme = new ThemeController(documents, document.documentElement, { matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
   const services = createServices({ bridges, documents, theme, profiles: new ProfileController(documents) });
   services.studio.start();
+  services.commands.start();
   disposers.push(() => { services.commands.stop(); services.studio.stop(); engine.dispose(); });
   return Object.assign(services, { hints: new ShellHints() });
 }
@@ -125,6 +126,8 @@ describe("library panel", () => {
     await user.click(screen.getByRole("treeitem", { name: /^All tracks/ }));
     await user.type(screen.getByRole("searchbox"), "zzqqxx-nothing");
     expect(await screen.findByText("No results")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(await screen.findByRole("grid", { name: "Tracks in All tracks" })).toBeInTheDocument();
     await user.click(screen.getByRole("treeitem", { name: /^Mint/ }));
     expect(await screen.findByText("Sign in to Mint")).toBeInTheDocument();
     await act(async () => { await services.host.setPluginEnabled(LOCAL, false); });
@@ -141,7 +144,7 @@ describe("library panel", () => {
     await user.click(screen.getByRole("treeitem", { name: /^Smart crates/ }));
     const smart = await screen.findByRole("treeitem", { name: /^Five stars/ });
     fireEvent.contextMenu(smart);
-    await user.click(await screen.findByRole("menuitem", { name: "Edit rules" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit smart crate rules" }));
     const form = await screen.findByRole("form", { name: "Rules of Five stars" });
     expect(await within(form).findByText(/^\d[\d,]* tracks? match/)).toBeInTheDocument();
     await user.click(within(form).getByRole("button", { name: "Add rule" }));
@@ -153,11 +156,105 @@ describe("library panel", () => {
     const grid = await show(services);
     const rail = screen.getByRole("complementary", { name: "Plays well next" });
     expect(within(rail).getByText("Load a track to get suggestions")).toBeInTheDocument();
-    const rows = dataRows(grid);
-    const analysed = rows.find((row) => row.querySelector("[data-col=key] .lib-key")?.textContent && !row.querySelector("[data-col=bpm]")!.textContent!.includes("?"));
-    fireEvent.click(analysed!);
+    await userEvent.setup().type(screen.getByRole("searchbox"), "has:analysis bpm:118-130");
+    await waitFor(() => expect(dataRows(grid).every((row) => row.querySelector("[data-col=key] .lib-key"))).toBe(true));
+    const analysed = dataRows(grid)[0]!;
+    fireEvent.click(analysed);
     fireEvent.keyDown(grid, { key: "Enter" });
-    expect(await within(rail).findByRole("list", { name: `Plays well after ${titleOf(analysed!)}` }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await within(rail).findByRole("list", { name: `Plays well after ${titleOf(analysed)}` }, { timeout: 3000 })).toBeInTheDocument();
     expect(within(rail).getAllByRole("button", { name: /^Load .* to deck B$/ }).length).toBeGreaterThan(0);
+  });
+  it("filters by a key facet with its count and clears every filter with one press", async () => {
+    const services = demoServices();
+    await show(services);
+    const user = userEvent.setup();
+    const count = screen.getByText(/^[\d,]+ tracks$/);
+    expect(count).toHaveTextContent("2,000 tracks");
+    await user.click(screen.getByRole("button", { name: "Key filter: any" }));
+    const keys = await screen.findByRole("listbox", { name: "Keys" });
+    const first = within(keys).getAllByRole("option")[0]!;
+    // Focus starts on the first key; the arrows move through the wheel and Space chooses.
+    expect(first).toHaveFocus();
+    const expected = first.getAttribute("aria-label")!.match(/, ([\d,]+) tracks$/)![1]!;
+    await user.keyboard("{ArrowRight}{ArrowLeft} ");
+    expect(first).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(count).toHaveTextContent(`${expected} tracks`));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Clear 1 filter" }));
+    await waitFor(() => expect(count).toHaveTextContent("2,000 tracks"));
+  });
+
+  it("runs batch actions on a multi-selection from the footer", async () => {
+    const services = demoServices();
+    const grid = await show(services);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox"), "no:analysis");
+    const count = screen.getByText(/^[\d,]+ tracks?$/);
+    await waitFor(() => expect(count).not.toHaveTextContent("2,000 tracks"));
+    const rows = dataRows(grid);
+    expect(rows[0]!.querySelector("[data-col=status]")).toHaveTextContent("Not analysed");
+    fireEvent.click(rows[0]!);
+    fireEvent.click(rows[2]!, { shiftKey: true });
+    const bar = await screen.findByRole("group", { name: "3 selected" });
+    await user.click(within(bar).getByRole("button", { name: "Analyse" }));
+    // The rows update in place (the list never jumps under the pointer): the three now read as analysed.
+    const status = () => dataRows(grid).slice(0, 4).map((row) => row.querySelector("[data-col=status] .visually-hidden")!.textContent);
+    await waitFor(() => expect(status()).toEqual(["Analysed, no stems", "Analysed, no stems", "Analysed, no stems", "Not analysed"]));
+    fireEvent.keyDown(grid, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: /selected$/ })).not.toBeInTheDocument();
+  });
+
+  it("searches the clip store by name", async () => {
+    const services = demoServices();
+    await show(services);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("treeitem", { name: /^Clips/ }));
+    const clips = await screen.findByRole("listbox", { name: "Clips" });
+    const all = within(clips).getAllByRole("option").length;
+    await user.type(screen.getByRole("searchbox"), "kick");
+    await waitFor(() => expect(within(screen.getByRole("listbox", { name: "Clips" })).getAllByRole("option").length).toBeLessThan(all));
+    for (const option of within(screen.getByRole("listbox", { name: "Clips" })).getAllByRole("option")) expect(option.textContent!.toLowerCase()).toContain("kick");
+  });
+  it("adds rows to a crate by dropping them on it, and by Send to… from the keyboard", async () => {
+    const services = demoServices();
+    const grid = await show(services);
+    const ideas = () => screen.getByRole("treeitem", { name: /^Ideas/ });
+    expect(ideas()).toHaveAccessibleName(/0 tracks/);
+    const rows = dataRows(grid);
+    fireEvent.click(rows[0]!);
+    fireEvent.click(rows[1]!, { ctrlKey: true });
+    const data: Record<string, string> = {};
+    const transfer = { setData: (type: string, value: string) => { data[type] = value; }, getData: (type: string) => data[type] ?? "", get types() { return Object.keys(data); }, effectAllowed: "none", dropEffect: "none" };
+    fireEvent.dragStart(rows[1]!, { dataTransfer: transfer });
+    fireEvent.dragOver(ideas(), { dataTransfer: transfer });
+    fireEvent.drop(ideas(), { dataTransfer: transfer });
+    await waitFor(() => expect(ideas()).toHaveAccessibleName(/2 tracks/));
+    fireEvent.click(rows[3]!);
+    fireEvent.keyDown(grid, { key: "Enter", ctrlKey: true });
+    const user = userEvent.setup();
+    const send = await screen.findByRole("menu", { name: "Send to" });
+    expect(within(send).getByRole("menuitem", { name: /Load track to deck A/ })).toBeInTheDocument();
+    expect(within(send).getByRole("menuitem", { name: /Pad grid/ })).toBeInTheDocument();
+    await user.click(within(send).getByRole("menuitem", { name: "Add to crate" }));
+    await user.click(within(await screen.findByRole("menu", { name: "Add to crate" })).getByRole("menuitem", { name: /^Ideas/ }));
+    await waitFor(() => expect(ideas()).toHaveAccessibleName(/3 tracks/));
+  });
+  it("is slim in Booth: fixed columns, a crate picker instead of the tree, large load buttons and no tree editing", async () => {
+    const services = demoServices();
+    await act(async () => { await services.profiles.update({ workspace: "booth" }); });
+    const grid = await show(services);
+    expect(screen.queryByRole("navigation", { name: "Library tree" })).not.toBeInTheDocument();
+    const headers = within(grid).getAllByRole("columnheader").map((header) => header.textContent);
+    expect(headers).toEqual(["Art, stems and analysis", "Title", "BPM", "Key", "Time", "Rating", "Load"]);
+    expect(within(grid).queryByRole("button", { name: /^Tags of/ })).not.toBeInTheDocument();
+    expect(within(grid).getAllByRole("button", { name: /^Rating of .*\. Change$/ }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("complementary", { name: "Plays well next" })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^All tracks/ }));
+    const picker = await screen.findByRole("group", { name: "Choose a source or crate" });
+    fireEvent.contextMenu(within(picker).getByRole("treeitem", { name: /^Favourites/ }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await user.click(within(picker).getByRole("treeitem", { name: /^Favourites/ }));
+    expect(await screen.findByRole("grid", { name: "Tracks in Favourites" })).toBeInTheDocument();
   });
 });

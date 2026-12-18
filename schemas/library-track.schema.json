@@ -344,6 +344,17 @@
         "key"
       ],
       "additionalProperties": false,
+      "not": {
+        "type": "object",
+        "required": [
+          "artwork",
+          "artwork_embedded"
+        ],
+        "properties": {
+          "artwork": true,
+          "artwork_embedded": true
+        }
+      },
       "properties": {
         "title": {
           "type": "string",
@@ -408,6 +419,10 @@
           "type": "string",
           "minLength": 1,
           "description": "As the source reports it (plugin-api Track.artwork)."
+        },
+        "artwork_embedded": {
+          "const": true,
+          "description": "The cover is inside the audio file's tags (plugin-api Track.artworkEmbedded): the app shell fetches it with the primary location's source (track.artwork). Excludes artwork."
         },
         "bpm_hint": {
           "type": "number",

@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import type { Workspace } from "../bridge/control";
 import type { DeckId } from "../bridge/engine";
 import { useServices, useStore } from "../services";
@@ -9,9 +10,17 @@ export function useProfileSettings(): ProfileSettings {
   return useStore(useServices().profiles.state, (state) => state.settings);
 }
 
-/** The workspace on screen: panels render their `studio` or `booth` variant by it (DESIGN.md, Workspaces). */
+/**
+ * The workspace a dock belongs to. Both workspaces' docks stay mounted (the hidden one paused), so a panel takes its variant from its
+ * dock, not from the workspace on screen.
+ */
+export const DockWorkspaceContext = createContext<Workspace | null>(null);
+
+/** The workspace a panel is in: panels render their `studio` or `booth` variant by it (DESIGN.md, Workspaces). Outside a dock, the one on screen. */
 export function useWorkspaceMode(): Workspace {
-  return useStore(useServices().profiles.state, (state) => state.settings.workspace);
+  const dock = useContext(DockWorkspaceContext);
+  const shown = useStore(useServices().profiles.state, (state) => state.settings.workspace);
+  return dock ?? shown;
 }
 
 export function useDeckCount(): DeckCount {

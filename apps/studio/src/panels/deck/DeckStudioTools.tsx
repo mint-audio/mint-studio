@@ -1,13 +1,15 @@
+import { trackColourVar } from "@mint-studio/ui";
 import { useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { DeckId, BeatGrid } from "../../bridge/engine";
 import type { StoredCue, TrackCues, Uid } from "../../bridge/library";
 import { newUid } from "../../bridge/uid";
 import { DECK_LETTER, formatClock } from "../../components/format";
 import { Icon } from "../../components/Icon";
-import { usePalette } from "../../components/palette";
 import { useServices } from "../../services";
+import { useHint } from "../../shell/hints";
 import type { DeckSlot } from "../../state/studio";
 import { DeckButton } from "./DeckButton";
+import { CUE_COLOURS, cueColourName } from "./deckModel";
 import { useDeckView } from "./deckView";
 import type { Loadable, StoredTrack } from "./useDeckData";
 import { useDeckRun } from "./useDeckData";
@@ -18,45 +20,72 @@ function gridReasons(slot: DeckSlot, locked: boolean, supported: boolean): { rea
   return { shift: base, other: base ?? (slot.edit ? "An edit list is playing: only shifting the grid works" : null) };
 }
 
-/** Studio's grid edit strip (DESIGN.md, Deck): each change goes to the engine, and the deck's grid is saved to the library on change. */
+/**
+ * Studio's grid editor (DESIGN.md, Deck), behind the "Grid" toggle so it is never live beside the performance controls: shift in ms,
+ * downbeat, tap, halve, double, reset, lock and undo, under a "Grid" caption. Each change goes to the engine; the shell saves the deck's
+ * grid to the library on change, and the hint bar says so. Undo is the app's (Ctrl+Z), which reverts the engine edit.
+ */
 export function GridStrip({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot; stored: Loadable<StoredTrack> }) {
   const run = useDeckRun(deck);
   const { studio } = useServices();
+  const [, setView] = useDeckView(deck);
+  const say = useHint();
   const letter = DECK_LETTER[deck];
   const locked = stored.state === "ready" && (stored.value.grid?.locked ?? stored.value.track?.flags.grid_locked ?? false);
   const { shift, other } = gridReasons(slot, locked, studio.has("beatgrid_edit"));
   const uid = slot.trackUid;
   const lockReason = !uid ? "This song is not in the library, so its grid cannot be locked" : !slot.grid && !locked ? "No beat grid to lock" : null;
+  const edit = (command: string, params: Readonly<Record<string, unknown>>, what: string) => {
+    void run(command, { deck, ...params }).then((response) => {
+      if (response.ok) say(`Grid ${what} on deck ${letter}${uid ? ", saved to the track" : ""}. Ctrl+Z undoes it`);
+    });
+  };
   const nudge = (ms: number) => (
-    <DeckButton key={ms} className="deck-grid-nudge" label={`Shift grid ${ms > 0 ? "later" : "earlier"} ${Math.abs(ms)} ms, deck ${letter}`} command="deck.beatgrid.shift" reason={shift} onClick={() => void run("deck.beatgrid.shift", { deck, ms })}>
-      {ms > 0 ? "+" : "−"}{Math.abs(ms)}
+    <DeckButton
+      key={ms}
+      className="deck-grid-nudge"
+      label={`Shift grid ${ms > 0 ? "later" : "earlier"} ${Math.abs(ms)} ms, deck ${letter}`}
+      command="deck.beatgrid.shift"
+      reason={shift}
+      onClick={() => edit("deck.beatgrid.shift", { ms }, `shifted ${ms > 0 ? "later" : "earlier"} ${Math.abs(ms)} ms`)}
+    >
+      {ms > 0 ? "+" : "−"}{Math.abs(ms)} ms
     </DeckButton>
   );
   return (
-    <div className="deck-cluster deck-grid" role="group" aria-label={`Beat grid, deck ${letter}`}>
-      {nudge(-10)}{nudge(-1)}{nudge(1)}{nudge(10)}
-      <DeckButton label={`Set the downbeat here, deck ${letter}`} command="deck.beatgrid.set_downbeat" reason={other} onClick={() => void run("deck.beatgrid.set_downbeat", { deck })}>Downbeat</DeckButton>
-      <DeckButton label={`Tap the grid tempo, deck ${letter}`} command="deck.beatgrid.tap" reason={other} onClick={() => void run("deck.beatgrid.tap", { deck })}>Tap</DeckButton>
-      <DeckButton label={`Halve the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" reason={other} onClick={() => void run("deck.beatgrid.scale", { deck, factor: 0.5 })}>÷2</DeckButton>
-      <DeckButton label={`Double the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" reason={other} onClick={() => void run("deck.beatgrid.scale", { deck, factor: 2 })}>×2</DeckButton>
-      <DeckButton label={`Reset the grid to the analysis, deck ${letter}`} command="deck.beatgrid.reset" reason={other} onClick={() => void run("deck.beatgrid.reset", { deck })}>Reset</DeckButton>
-      <DeckButton
-        label={locked ? `Unlock the grid, deck ${letter}` : `Lock the grid, deck ${letter}`}
-        command="track.grid.lock"
-        pressed={locked}
-        reason={lockReason}
-        onClick={() => { if (uid) void run("track.grid.lock", { track: uid, locked: !locked }); }}
-      >
-        <Icon name={locked ? "lock" : "unlock"} size={14} />
-      </DeckButton>
-    </div>
+    <section className="deck-editor deck-grid" aria-label={`Beat grid editor, deck ${letter}`}>
+      <div className="deck-editor-head">
+        <span className="deck-strip-label">Grid</span>
+        <span className="deck-editor-note">{shift ?? other ?? (locked ? "Locked" : "Changes play at once and are saved to the track")}</span>
+        <DeckButton label={`Undo the last change, deck ${letter}`} command="app.undo" onClick={() => void run("app.undo")}>Undo</DeckButton>
+        <DeckButton className="deck-editor-done" label={`Done editing the grid, deck ${letter}`} onClick={() => setView({ editor: null })}>Done</DeckButton>
+      </div>
+      <div className="deck-editor-row">
+        <div className="deck-cluster" role="group" aria-label={`Shift the grid, deck ${letter}`}>{nudge(-10)}{nudge(-1)}{nudge(1)}{nudge(10)}</div>
+        <div className="deck-cluster" role="group" aria-label={`Grid tempo and downbeat, deck ${letter}`}>
+          <DeckButton label={`Set the downbeat here, deck ${letter}`} command="deck.beatgrid.set_downbeat" reason={other} onClick={() => edit("deck.beatgrid.set_downbeat", {}, "downbeat set")}>Downbeat</DeckButton>
+          <DeckButton label={`Tap the grid tempo, deck ${letter}`} command="deck.beatgrid.tap" reason={other} onClick={() => void run("deck.beatgrid.tap", { deck })}>Tap</DeckButton>
+          <DeckButton label={`Halve the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" reason={other} onClick={() => edit("deck.beatgrid.scale", { factor: 0.5 }, "halved")}>BPM ÷2</DeckButton>
+          <DeckButton label={`Double the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" reason={other} onClick={() => edit("deck.beatgrid.scale", { factor: 2 }, "doubled")}>BPM ×2</DeckButton>
+          <DeckButton label={`Reset the grid to the analysis, deck ${letter}`} command="deck.beatgrid.reset" reason={other} onClick={() => edit("deck.beatgrid.reset", {}, "reset to the analysis")}>Reset</DeckButton>
+        </div>
+        <DeckButton
+          className="deck-grid-lock"
+          label={locked ? `Unlock the grid, deck ${letter}` : `Lock the grid, deck ${letter}`}
+          command="track.grid.lock"
+          pressed={locked}
+          reason={lockReason}
+          onClick={() => {
+            if (!uid) return;
+            void run("track.grid.lock", { track: uid, locked: !locked }).then((response) => { if (response.ok) say(`Grid ${locked ? "unlocked" : "locked"} on deck ${letter}`); });
+          }}
+        >
+          <Icon name={locked ? "lock" : "unlock"} size={14} /> {locked ? "Locked" : "Lock"}
+        </DeckButton>
+      </div>
+    </section>
   );
 }
-
-const hex = (rgb: string): string | null => {
-  const parts = /rgba?\(([^)]+)\)/.exec(rgb)?.[1]?.split(/[\s,/]+/).filter(Boolean).slice(0, 3).map(Number);
-  return parts && parts.length === 3 ? `#${parts.map((part) => Math.round(part).toString(16).padStart(2, "0")).join("")}` : null;
-};
 
 /** The source beat at `seconds` on a grid (the inverse of `beatTime`), for a memory cue's `position_beats`. */
 function beatAt(grid: BeatGrid, seconds: number): number {
@@ -67,8 +96,8 @@ function beatAt(grid: BeatGrid, seconds: number): number {
   return at + (seconds - beats[at]!) / (beats[at + 1]! - beats[at]!);
 }
 
-function CueRow({ cue, label, at, colours, onChange, onJump, onDelete, letter }: {
-  cue: StoredCue; label: string; at: string; colours: readonly string[]; letter: string;
+function CueRow({ cue, label, at, onChange, onJump, onDelete, letter }: {
+  cue: StoredCue; label: string; at: string; letter: string;
   onChange: (change: Partial<Pick<StoredCue, "name" | "colour">>) => void; onJump?: () => void; onDelete?: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -80,6 +109,8 @@ function CueRow({ cue, label, at, colours, onChange, onJump, onDelete, letter }:
     if (event.key === "Enter") { event.preventDefault(); commit(); }
     else if (event.key === "Escape") { event.preventDefault(); setDraft(null); }
   };
+  const current = cueColourName(cue.colour);
+  const other = cue.colour !== null && current === null;
   return (
     <li className="deck-cue-row">
       <span className="deck-cue-kind">{label}</span>
@@ -95,23 +126,25 @@ function CueRow({ cue, label, at, colours, onChange, onJump, onDelete, letter }:
         onKeyDown={onKeyDown}
       />
       <span className="deck-swatches" role="radiogroup" aria-label={`Colour of ${label}, deck ${letter}`}>
-        <button type="button" role="radio" aria-checked={cue.colour === null} className="deck-swatch deck-swatch-none" aria-label="Default colour" onClick={() => onChange({ colour: null })}>
-          <Icon name="x" size={10} />
+        <button type="button" role="radio" aria-checked={cue.colour === null} className="deck-swatch deck-swatch-none" aria-label="Default colour" title="Default colour" onClick={() => onChange({ colour: null })}>
+          {cue.colour === null ? <Icon name="check" size={10} /> : null}
         </button>
-        {colours.map((colour, index) => (
+        {CUE_COLOURS.map(({ colour, name, rgb }) => (
           <button
             key={colour}
             type="button"
             role="radio"
-            aria-checked={cue.colour === colour}
+            aria-checked={current === colour}
             className="deck-swatch"
-            style={{ "--swatch": colour } as CSSProperties}
-            aria-label={`Colour ${index + 1}`}
-            onClick={() => onChange({ colour })}
+            style={{ "--swatch": trackColourVar(colour) } as CSSProperties}
+            aria-label={name}
+            title={name}
+            onClick={() => onChange({ colour: rgb })}
           >
-            {cue.colour === colour ? <Icon name="check" size={10} /> : null}
+            {current === colour ? <Icon name="check" size={10} /> : null}
           </button>
         ))}
+        {other ? <span className="deck-swatch-other" role="img" aria-label={`Imported colour ${cue.colour}`} title={`Imported colour ${cue.colour}`} style={{ "--swatch": cue.colour } as CSSProperties} /> : null}
       </span>
       {onJump ? <DeckButton className="deck-cue-act" label={`Jump to ${label}, deck ${letter}`} command="deck.seek" onClick={onJump}><Icon name="right" size={12} /></DeckButton> : null}
       {onDelete ? <DeckButton className="deck-cue-act" label={`Delete ${label}, deck ${letter}`} command="track.cues.put" onClick={onDelete}><Icon name="x" size={12} /></DeckButton> : null}
@@ -119,21 +152,20 @@ function CueRow({ cue, label, at, colours, onChange, onJump, onDelete, letter }:
   );
 }
 
-/** Studio: name and colour hot cues, saved loops and memory cues; add and remove memory cues. Saved with `cues_put`. */
+/**
+ * Studio: name and colour hot cues, saved loops and memory cues; add and remove memory cues. Saved with `cues_put`. It takes the place of
+ * the pads and controls while open, so the deck keeps its size.
+ */
 export function CueEditor({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot; stored: Loadable<StoredTrack> }) {
   const run = useDeckRun(deck);
   const { studio } = useServices();
-  const palette = usePalette();
+  const [, setView] = useDeckView(deck);
   const letter = DECK_LETTER[deck]!;
-  const colours = palette.cues.map(hex).filter((value): value is string => value !== null);
   const uid: Uid | null = slot.trackUid;
+  const cues = stored.state === "ready" ? stored.value.cues : [];
 
-  if (!uid) return <p className="deck-note">This song is not in the library, so its cues cannot be named.</p>;
-  if (stored.state === "pending" || stored.state === "idle") return <p className="deck-note" role="status">Reading saved cues…</p>;
-  if (stored.state === "failed") return <p className="deck-note deck-note-failed" role="alert">Library: saved cues could not be read. {stored.message}</p>;
-
-  const cues = stored.value.cues;
   const put = (next: readonly StoredCue[]) => {
+    if (!uid) return;
     const document: TrackCues = { track: uid, cues: next };
     void run("track.cues.put", { cues: document });
   };
@@ -149,58 +181,76 @@ export function CueEditor({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot
   const rows = [...cues].filter((cue) => cue.kind !== "cue").sort((a, b) => order[a.kind] - order[b.kind] || (a.index ?? 0) - (b.index ?? 0) || a.position_ms - b.position_ms);
   const labelOf = (cue: StoredCue) => (cue.kind === "hot" ? `Hot cue ${cue.index}` : cue.kind === "loop" ? `Saved loop ${cue.index}` : `Memory cue${cue.name ? ` ${cue.name}` : ""}`);
 
+  const body = () => {
+    if (!uid) return <p className="deck-note">This song is not in the library, so its cues cannot be named.</p>;
+    if (stored.state === "pending" || stored.state === "idle") return <p className="deck-note" role="status">Reading saved cues…</p>;
+    if (stored.state === "failed") return <p className="deck-note deck-note-failed" role="alert">Library: saved cues could not be read. {stored.message}</p>;
+    if (rows.length === 0) return <p className="deck-note">No saved cues yet: set a hot cue with a pad, or add a memory cue.</p>;
+    return (
+      <ul className="deck-cue-list">
+        {rows.map((cue) => (
+          <CueRow
+            key={cue.uid}
+            cue={cue}
+            label={labelOf(cue)}
+            at={formatClock(cue.position_ms / 1000)}
+            letter={letter}
+            onChange={(delta) => change(cue, delta)}
+            {...(cue.kind === "memory" ? {
+              onJump: () => void run("deck.seek", { deck, to: { ms: cue.position_ms } }),
+              onDelete: () => put(cues.filter((one) => one.uid !== cue.uid)),
+            } : {})}
+          />
+        ))}
+      </ul>
+    );
+  };
+
   return (
-    <section className="deck-cues" aria-label={`Cue names and colours, deck ${letter}`}>
-      <div className="deck-cues-head">
+    <section className="deck-editor deck-cues" aria-label={`Cue names and colours, deck ${letter}`}>
+      <div className="deck-editor-head">
         <span className="deck-strip-label">Cues</span>
-        <DeckButton label={`Add a memory cue here, deck ${letter}`} command="track.cues.put" onClick={addMemory}>
+        <span className="deck-editor-note">Names and colours are saved to the track</span>
+        <DeckButton label={`Add a memory cue here, deck ${letter}`} command="track.cues.put" reason={uid && stored.state === "ready" ? null : "Saved cues are not available"} onClick={addMemory}>
           <Icon name="plus" size={14} /> Memory cue
         </DeckButton>
+        <DeckButton className="deck-editor-done" label={`Done naming cues, deck ${letter}`} onClick={() => setView({ editor: null })}>
+          Done
+        </DeckButton>
       </div>
-      {rows.length === 0 ? (
-        <p className="deck-note">No saved cues yet: set a hot cue with a pad, or add a memory cue.</p>
-      ) : (
-        <ul className="deck-cue-list">
-          {rows.map((cue) => (
-            <CueRow
-              key={cue.uid}
-              cue={cue}
-              label={labelOf(cue)}
-              at={formatClock(cue.position_ms / 1000)}
-              colours={colours}
-              letter={letter}
-              onChange={(delta) => change(cue, delta)}
-              {...(cue.kind === "memory" ? {
-                onJump: () => void run("deck.seek", { deck, to: { ms: cue.position_ms } }),
-                onDelete: () => put(cues.filter((one) => one.uid !== cue.uid)),
-              } : {})}
-            />
-          ))}
-        </ul>
-      )}
+      <div className="deck-editor-scroll">{body()}</div>
     </section>
   );
 }
 
-/** Studio: the cue editor toggle and "Open in editor". */
-export function TrackTools({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
+/** Studio's preparation tools, after the loop strip: the grid editor and the cue editor (each takes the pads' place) and "Open in editor". */
+export function PrepTools({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
   const run = useDeckRun(deck);
   const [view, setView] = useDeckView(deck);
   const letter = DECK_LETTER[deck];
   const uid = slot.trackUid;
+  const toggle = (editor: "cues" | "grid") => setView({ editor: view.editor === editor ? null : editor });
   return (
-    <>
-      <DeckButton label={view.cueEditor ? `Close cue names, deck ${letter}` : `Name and colour cues, deck ${letter}`} pressed={view.cueEditor} onClick={() => setView({ cueEditor: !view.cueEditor })}>
+    <div className="deck-cluster deck-prep" role="group" aria-label={`Prepare, deck ${letter}`}>
+      <DeckButton label={view.editor === "grid" ? `Close the grid editor, deck ${letter}` : `Edit the beat grid, deck ${letter}`} pressed={view.editor === "grid"} onClick={() => toggle("grid")}>
+        Grid
+      </DeckButton>
+      <DeckButton label={view.editor === "cues" ? `Close cue names, deck ${letter}` : `Name and colour cues, deck ${letter}`} pressed={view.editor === "cues"} onClick={() => toggle("cues")}>
         Cues
       </DeckButton>
       <DeckButton
         label={`Open deck ${letter}'s track in the editor`}
         command="view.editor"
         reason={uid ? null : "This song is not in the library"}
-        onClick={() => { if (uid) void run("view.editor", { track: uid, ...(slot.edit?.uid ? { edit: slot.edit.uid } : {}) }); }}
+        onClick={() => {
+          if (!uid) return;
+          void run("view.editor", { track: uid, ...(slot.edit?.uid ? { edit: slot.edit.uid } : {}) }).then((response) => {
+            if (response.ok) void run("view.panel.open", { panel: "editor" });
+          });
+        }}
       >
         Edit
       </DeckButton>
-    </>
+    </div>
   );
 }

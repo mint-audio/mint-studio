@@ -263,7 +263,7 @@ impl Registry {
             }
             let properties = spec.params.schema["properties"].as_object();
             for path in &spec.paths {
-                if !properties.is_some_and(|p| p.contains_key(&path.param)) {
+                if !names_a_param(&spec.params.schema, &path.param) {
                     return Err(RegistryError(format!("{}: paths names {} which is not a param", spec.id, path.param)));
                 }
             }
@@ -324,6 +324,20 @@ impl Registry {
             }
         }
     }
+}
+
+/// Whether `param` (`name`, `name/field`, `name/*`…) walks the params schema's own `properties` and `items` to a
+/// declared member.
+fn names_a_param(schema: &Value, param: &str) -> bool {
+    let mut at = schema;
+    for segment in param.split('/') {
+        let next = if segment == "*" { at.get("items") } else { at.get("properties").and_then(|p| p.get(segment)) };
+        match next {
+            Some(next) => at = next,
+            None => return false,
+        }
+    }
+    true
 }
 
 /// Bound key params may hold `{"$from": …}` placeholders the UI fills; those stand for any valid value, so only

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analysis-submit"
+description = "Enables the analysis_submit command without any pre-configured scope."
+commands.allow = ["analysis_submit"]
+
+[[permission]]
+identifier = "deny-analysis-submit"
+description = "Denies the analysis_submit command without any pre-configured scope."
+commands.deny = ["analysis_submit"]

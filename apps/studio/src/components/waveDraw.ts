@@ -125,51 +125,14 @@ export function drawGrid(ctx: CanvasRenderingContext2D, width: number, height: n
   }
 }
 
-export function drawLoop(ctx: CanvasRenderingContext2D, width: number, height: number, start: number, end: number, view: View, palette: Palette, active: boolean): void {
-  const span = view.to - view.from;
-  const a = ((start - view.from) / span) * width;
-  const b = ((end - view.from) / span) * width;
-  if (b < 0 || a > width) return;
-  ctx.fillStyle = alpha(palette.accent, active ? 0.16 : 0.06);
-  ctx.fillRect(a, 0, b - a, height);
-  ctx.fillStyle = alpha(palette.accent, active ? 0.95 : 0.4);
-  ctx.fillRect(Math.round(a), 0, 2, height);
-  ctx.fillRect(Math.round(b) - 2, 0, 2, height);
-}
-
-/** Hot cue markers: a line and a numbered flag in the cue's color. */
-export function drawCues(ctx: CanvasRenderingContext2D, width: number, height: number, cues: Readonly<Record<number, number>>, view: View, palette: Palette, flag = 14): void {
-  const span = view.to - view.from;
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "center";
-  ctx.font = `700 ${Math.round(flag * 0.7)}px ${getComputedStyle(ctx.canvas).fontFamily || "sans-serif"}`;
-  for (const [key, seconds] of Object.entries(cues)) {
-    const index = Number(key);
-    const x = Math.round(((seconds - view.from) / span) * width);
-    if (x < -flag || x > width + flag) continue;
-    const color = palette.cues[(index - 1) % palette.cues.length] ?? palette.accent;
-    ctx.fillStyle = alpha(color, 0.85);
-    ctx.fillRect(x, 0, 1.5, height);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + flag, 0);
-    ctx.lineTo(x + flag, flag * 0.8);
-    ctx.lineTo(x + flag * 0.35, flag);
-    ctx.lineTo(x, flag);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = palette.bg;
-    ctx.fillText(String(index), x + flag * 0.55, flag * 0.48);
-  }
-  ctx.textAlign = "start";
-}
-
 /** Sizes a canvas's backing store to its CSS box at the device pixel ratio; returns the CSS size and leaves the context scaled. */
 export function fitCanvas(canvas: HTMLCanvasElement): { width: number; height: number; ctx: CanvasRenderingContext2D | null } {
+  return fitCanvasTo(canvas, canvas.clientWidth, canvas.clientHeight);
+}
+
+/** `fitCanvas` for a size the caller already knows (from a ResizeObserver), so a frame callback never reads layout. */
+export function fitCanvasTo(canvas: HTMLCanvasElement, width: number, height: number): { width: number; height: number; ctx: CanvasRenderingContext2D | null } {
   const ratio = Math.min(2, window.devicePixelRatio || 1);
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
   const pw = Math.round(width * ratio);
   const ph = Math.round(height * ratio);
   if (canvas.width !== pw || canvas.height !== ph) {

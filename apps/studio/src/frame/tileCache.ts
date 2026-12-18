@@ -1,5 +1,3 @@
-import type { MixWaveform } from "../bridge/waveformV2";
-
 /** Tile width in CSS px (DESIGN.md, Canvas performance). */
 export const TILE_WIDTH = 512;
 /** The cache's memory budget. */
@@ -119,64 +117,4 @@ export class TileCache {
       this.bytes -= tile.bytes;
     }
   }
-}
-
-/** The power-of-two zoom (detail bins per CSS px) nearest to showing `seconds` across `width` px at `binsPerSecond`. */
-export function zoomFor(seconds: number, width: number, binsPerSecond: number): number {
-  const exact = (seconds * binsPerSecond) / Math.max(1, width);
-  return 2 ** Math.round(Math.log2(Math.max(1 / 64, exact)));
-}
-
-/**
- * Blits the tiles covering `[startPx, startPx + width)` of a lane (px at `key.zoom`, 0 = the track's first bin) into `target` at `x`,
- * painting missing ones within the lane's budget. Answers whether every tile was there (false: draw again next frame).
- */
-export function blitLane(
-  target: CanvasRenderingContext2D, cache: TileCache, key: Omit<TileKey, "index">, view: { readonly startPx: number; readonly width: number; readonly height: number; readonly x?: number },
-  paint: TilePainter, budget: LaneBudget,
-): boolean {
-  let complete = true;
-  const first = Math.max(0, Math.floor(view.startPx / TILE_WIDTH));
-  const last = Math.floor((view.startPx + view.width - 1) / TILE_WIDTH);
-  for (let index = first; index <= last; index += 1) {
-    const surface = cache.tile({ ...key, index }, view.height, paint, budget);
-    if (!surface) {
-      complete = false;
-      continue;
-    }
-    target.drawImage(surface, (view.x ?? 0) + index * TILE_WIDTH - view.startPx, 0, TILE_WIDTH, view.height);
-  }
-  return complete;
-}
-
-export interface BandColours {
-  readonly low: string;
-  readonly mid: string;
-  readonly high: string;
-}
-
-/**
- * Paints a three-band mix tile (docs/analysis.md, Waveform data v2): per CSS px the bins it covers, low under mid under high, each band's
- * peak mirrored around the centre line, louder bands drawn first so quieter detail stays visible.
- */
-export function paintThreeBand(waveform: MixWaveform, colours: BandColours): TilePainter {
-  const { low, mid, high } = waveform.detail;
-  return (context, { firstBin, zoom, width, height }) => {
-    const centre = height / 2;
-    const bands = [[low, colours.low], [mid, colours.mid], [high, colours.high]] as const;
-    for (const [lane, colour] of bands) {
-      context.fillStyle = colour;
-      context.beginPath();
-      for (let x = 0; x < width; x += 1) {
-        const from = Math.floor(firstBin + x * zoom);
-        if (from >= waveform.detailBins) break;
-        const to = Math.min(waveform.detailBins, Math.max(from + 1, Math.floor(firstBin + (x + 1) * zoom)));
-        let peak = 0;
-        for (let bin = from; bin < to; bin += 1) peak = Math.max(peak, lane[bin] ?? 0);
-        const half = (peak / 255) * centre;
-        if (half > 0) context.rect(x, centre - half, 1, half * 2);
-      }
-      context.fill();
-    }
-  };
 }

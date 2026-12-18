@@ -5,7 +5,7 @@ import { Icon } from "../../components/Icon";
 import { percent } from "./fxFormat";
 import { ParamControl } from "./ParamControl";
 import { UnitPicker } from "./UnitPicker";
-import type { SlotModel } from "./useFxSlot";
+import { AUDIBLE_MIX, type SlotModel } from "./useFxSlot";
 
 const group = (model: SlotModel) => (model.target.kind === "deck" ? "fx.deck" : "fx.master");
 
@@ -113,7 +113,7 @@ function MixKnob({ model, booth }: { model: SlotModel; booth: boolean }) {
         min={0}
         max={1}
         step={0.01}
-        defaultValue={0}
+        defaultValue={AUDIBLE_MIX}
         size={booth ? "lg" : "sm"}
         valueText={`Mix, ${percent(model.mix)} wet`}
         onChange={(value) => void model.setMix(value)}
@@ -150,6 +150,17 @@ function SlotBody({ model, booth, withMix }: { model: SlotModel; booth: boolean;
   );
 }
 
+/** The slot's short name ("A1", "M2") with the deck letter in the deck's colour, so whose slot it is reads at a glance. */
+function SlotTag({ model }: { model: SlotModel }) {
+  const { target } = model;
+  return (
+    <span className="fx-slot-tag" aria-hidden="true" data-deck={target.kind === "deck" ? target.deck : undefined}>
+      <span className="fx-slot-tag-owner">{model.short.slice(0, 1)}</span>
+      {model.short.slice(1)}
+    </span>
+  );
+}
+
 /** The slot's reserved line: the engine's refusal of its last command, never pushing content. */
 function SlotLine({ model }: { model: SlotModel }) {
   return (
@@ -164,7 +175,7 @@ export function StudioSlot({ model }: { model: SlotModel }) {
   return (
     <article className="fx-slot" aria-label={model.name} data-on={model.on || undefined} data-empty={model.unitId === null || undefined}>
       <header className="fx-slot-head">
-        <span className="fx-slot-tag" aria-hidden="true">{model.short}</span>
+        <SlotTag model={model} />
         <UnitPicker slot={model.name} catalog={model.catalog} unitId={model.unitId} unit={model.unit} command={`${group(model)}.unit`} onChoose={(unit) => void model.chooseUnit(unit)} />
         <ReleaseButton model={model} booth={false} />
         <OnButton model={model} booth={false} />
@@ -181,13 +192,13 @@ export function BoothRow({ model, shown, onShow }: { model: SlotModel; shown: bo
   return (
     <div className="fx-row" role="group" aria-label={model.name} data-master={model.target.kind === "master" || undefined} data-on={model.on || undefined} data-shown={shown || undefined} data-failed={model.error !== null || undefined}>
       <button type="button" className="fx-row-show" aria-pressed={shown} aria-label={`Show parameters of ${model.name}`} onClick={onShow}>
-        {model.short}
+        <SlotTag model={model} />
         {model.error ? <Icon name="warning" size={12} /> : null}
       </button>
       <UnitPicker slot={model.name} catalog={model.catalog} unitId={model.unitId} unit={model.unit} command={`${group(model)}.unit`} booth onChoose={(unit) => void model.chooseUnit(unit)} />
       <OnButton model={model} booth />
       <div className="fx-row-mix" data-hint={`Mix of ${model.name}`}>
-        <Slider label={`Mix, ${model.name}`} value={model.mix} min={0} max={1} step={0.01} defaultValue={0} valueText={`Mix, ${percent(model.mix)} wet`} disabled={model.unitId === null} onChange={(value) => void model.setMix(value)} />
+        <Slider label={`Mix, ${model.name}`} value={model.mix} min={0} max={1} step={0.05} defaultValue={AUDIBLE_MIX} valueText={`Mix, ${percent(model.mix)} wet`} disabled={model.unitId === null} onChange={(value) => void model.setMix(value)} />
         <span className="fx-row-mix-label" aria-hidden="true">Mix</span>
         <span className="fx-row-mix-value" aria-hidden="true">{percent(model.mix)}</span>
       </div>
@@ -200,7 +211,7 @@ export function BoothDetail({ model }: { model: SlotModel }) {
   return (
     <section className="fx-detail" aria-label={`${model.name} parameters`}>
       <h3 className="fx-detail-title">
-        <span className="fx-slot-tag">{model.short}</span>
+        <SlotTag model={model} />
         <span className="fx-detail-name">{model.unit?.name ?? (model.unitId === null ? "Empty slot" : model.unitId)}</span>
       </h3>
       <div className="fx-detail-body">

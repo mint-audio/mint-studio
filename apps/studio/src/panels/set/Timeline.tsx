@@ -6,13 +6,14 @@ import { useFrame } from "../../components/useFrame";
 import { useServices } from "../../services";
 import { decksNow } from "./live";
 import {
-  KIND_LABEL, barSpan, barsText, envelope, laneOf, packRows, partsOf, playheadOf, secondsAt, snapToBars, tempoAt, type Arrangement, type Part, type Song,
+  KIND_LABEL, barSpan, barsText, diagnosticsByItem, envelope, laneOf, packRows, partsOf, playheadOf, secondsAt, snapToBars, tempoAt, type Arrangement, type Diagnostic,
+  type Part, type Song,
 } from "./model";
 import type { SetController, SetState } from "./setStore";
 
 /** Width of the sticky label column, CSS px. */
 export const GUTTER = 152;
-const STEM_HEIGHT = 12;
+const STEM_HEIGHT = 14;
 const TEMPO_HEIGHT = 28;
 
 export interface SongNames {
@@ -23,6 +24,21 @@ export interface SongNames {
 type Drag = { readonly song: string; readonly mode: "move" | "start" | "end"; readonly x: number; readonly delta: number };
 
 const x = (beat: number, px: number) => beat * px;
+
+/** ", 2 automix notes: first message" for an item's accessible name; empty without notes. */
+const notesText = (notes: readonly Diagnostic[] | undefined): string =>
+  notes && notes.length > 0 ? `, ${notes.length} automix ${notes.length === 1 ? "note" : "notes"}: ${notes[0]!.message}` : "";
+
+/** The worst note of an item, marked on its block (an icon and its severity word for screen readers, so colour is not the only sign). */
+function NoteFlag({ notes }: { notes: readonly Diagnostic[] | undefined }) {
+  const worst = notes?.[0];
+  if (!worst) return null;
+  return (
+    <span className="tl-flag" data-severity={worst.severity} title={notes.map((one) => one.message).join("\n")}>
+      <Icon name={worst.severity === "info" ? "help" : "warning"} size={12} />
+    </span>
+  );
+}
 
 /** Bars between ruler labels so they sit at least 56 px apart. */
 function labelEvery(barPx: number): number {
@@ -133,6 +149,8 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
   const anchor = useRef<{ beat: number; offset: number } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const notes = useMemo(() => diagnosticsByItem(arrangement), [arrangement]);
   const width = x(arrangement.total_beats, px);
   const totalSeconds = useMemo(() => secondsAt(arrangement.tempo, arrangement.total_beats), [arrangement]);
 
@@ -142,6 +160,13 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
     const beat = playheadOf(arrangement, decksNow(studio));
     line.hidden = beat === null;
     if (beat !== null) line.style.transform = `translateX(${GUTTER + x(beat, px)}px)`;
+    const box = scroller.current;
+    if (follow && beat !== null && box && drag === null) {
+      // Page, never glide: when the playhead leaves the view it comes back a quarter of the way in, so the lanes stay still to read.
+      const view = box.clientWidth - GUTTER;
+      const at = x(beat, px);
+      if (at < box.scrollLeft || at > box.scrollLeft + view - 16) box.scrollLeft = Math.max(0, at - view / 4);
+    }
     if (readout.current) {
       readout.current.textContent = beat === null ? "Not playing" : `Bar ${Math.floor(beat / bpb) + 1}.${Math.floor(beat % bpb) + 1} · ${formatTime(secondsAt(arrangement.tempo, beat))}`;
     }
@@ -236,9 +261,11 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
       <div className="tl-toolbar">
         <span className="tl-length">{barsText(arrangement.total_beats, bpb)} · {formatTime(totalSeconds)} · rev {arrangement.revision}</span>
         <span className="tl-readout" ref={readout} aria-live="off">Not playing</span>
-        <span className="tl-legend" aria-label="Stem colours">
-          {STEM_NAMES.map((stem) => <span key={stem} className="tl-legend-item" data-stem={stem}>{STEM_LABEL[stem]}</span>)}
-        </span>
+        <span className="tl-toolbar-spacer" />
+        <button type="button" className="studio-button studio-button-ghost tl-follow" aria-pressed={follow} onClick={() => setFollow(!follow)}
+          data-hint={follow ? "Following the playhead: the view pages along while the set plays" : "Follow the playhead while the set plays"}>
+          <Icon name="play" size={12} /> Follow
+        </button>
         <span className="tl-zoom" role="group" aria-label="Set zoom">
           <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Zoom the set out" data-hint="Zoom out (Ctrl+wheel or −)" onClick={() => zoomAround(-1, (scroller.current?.clientWidth ?? 0) / 2)}><Icon name="zoomOut" size={16} /></button>
           <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Zoom the set in" data-hint="Zoom in (Ctrl+wheel or +)" onClick={() => zoomAround(1, (scroller.current?.clientWidth ?? 0) / 2)}><Icon name="zoomIn" size={16} /></button>
@@ -269,10 +296,12 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
             <div className="tl-track">
               {[...arrangement.scenes].sort((a, b) => a.at_beat - b.at_beat).map((scene, at, all) => {
                 const next = all[at + 1];
+                const owner = arrangement.songs.find((song) => song.id === scene.song);
+                const title = owner ? names(owner).title : scene.title;
                 return (
                   <span key={`${scene.song}-${scene.at_beat}`} className="tl-scene" title={scene.title}
                     style={{ left: x(scene.at_beat, px), maxWidth: Math.max(12, x((next?.at_beat ?? arrangement.total_beats) - scene.at_beat, px) - 4) }}>
-                    {scene.title}
+                    {title}
                   </span>
                 );
               })}
@@ -289,13 +318,13 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
                 const into = arrangement.songs.find((song) => song.id === transition.to_song);
                 const title = into ? names(into).title : transition.to_song;
                 const left = x(transition.at_beat, px);
-                const blockWidth = Math.max(48, x(transition.beats, px));
+                const blockWidth = Math.max(notes.has(transition.id) ? 70 : 48, x(transition.beats, px));
                 const previewing = state.preview?.transition === transition.id;
                 return (
                   <div key={transition.id} className="tl-change" style={{ left, width: blockWidth + 34 }} data-kind={transition.kind}>
                     <button
                       type="button" className="tl-change-body" data-item={transition.id} aria-pressed={state.selected === transition.id} style={{ width: blockWidth }}
-                      aria-label={`${KIND_LABEL[transition.kind]} into ${title}, ${barSpan(transition.at_beat, transition.beats, bpb)}, ${barsText(transition.beats, bpb)}${transition.locked ? ", locked" : ""}${previewing ? ", previewing" : ""}`}
+                      aria-label={`${KIND_LABEL[transition.kind]} into ${title}, ${barSpan(transition.at_beat, transition.beats, bpb)}, ${barsText(transition.beats, bpb)}${transition.locked ? ", locked" : ""}${previewing ? ", previewing" : ""}${notesText(notes.get(transition.id))}`}
                       title={`${KIND_LABEL[transition.kind]} into ${title} · ${barsText(transition.beats, bpb)}`}
                       onClick={() => controller.select(transition.id)}
                       onKeyDown={(event) => {
@@ -306,8 +335,9 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
                       }}
                     >
                       {previewing ? <Icon name="headphones" size={12} /> : null}
+                      <NoteFlag notes={notes.get(transition.id)} />
                       <span className="tl-change-kind">{KIND_LABEL[transition.kind]}</span>
-                      <span className="tl-change-bars">{transition.beats === 0 ? "on the bar" : barsText(transition.beats, bpb)}</span>
+                      {blockWidth >= 96 ? <span className="tl-change-bars">{transition.beats === 0 ? "on the bar" : barsText(transition.beats, bpb)}</span> : null}
                     </button>
                     <button
                       type="button" className="tl-lock" aria-pressed={transition.locked} aria-label={`Lock the ${transition.kind} into ${title}`}
@@ -341,14 +371,16 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
                           <button
                             type="button" className="tl-song-body" data-item={song.id} aria-pressed={state.selected === song.id}
                             aria-roledescription="song block"
-                            aria-label={`Song ${order.get(song.id)}, ${title}${artist ? ` by ${artist}` : ""}, ${barSpan(song.at_beat, song.beats, bpb)}${song.locked ? ", locked" : ""}`}
+                            aria-label={`Song ${order.get(song.id)}, ${title}${artist ? ` by ${artist}` : ""}, ${barSpan(song.at_beat, song.beats, bpb)}${song.locked ? ", locked" : ""}${notesText(notes.get(song.id))}`}
                             aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Alt+ArrowLeft Alt+ArrowRight Control+Alt+ArrowLeft Control+Alt+ArrowRight Delete L"
                             data-hint="Drag to move, drag an edge to trim; ←/→ move a bar, Alt+←/→ trim the end (Ctrl+Alt the start), L locks, Delete removes"
+                            title={artist ? `${title} · ${artist}` : title}
                             onClick={() => controller.select(song.id)}
                             onPointerDown={(event) => startDrag(event, song, "move")} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={() => setDrag(null)}
                             onKeyDown={(event) => songKeys(event, song)}
                           >
-                            <span className="tl-song-index">{order.get(song.id)}</span>
+                            {blockWidth >= 96 ? <span className="tl-song-index">{order.get(song.id)}</span> : null}
+                            <NoteFlag notes={notes.get(song.id)} />
                             <span className="tl-song-text">
                               <span className="tl-song-title">{title}</span>
                               {blockWidth > 160 ? <span className="tl-song-artist">{artist}</span> : null}
@@ -356,7 +388,7 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
                             {moving ? <span className="tl-song-delta">{drag.mode === "move" ? `${drag.delta > 0 ? "+" : "−"}${barsText(Math.abs(drag.delta), bpb)}` : barsText(beats, bpb)}</span> : null}
                             {song.origin === "user" && blockWidth > 280 ? <span className="tl-song-mark">edited</span> : null}
                           </button>
-                          {blockWidth >= 110 ? (
+                          {blockWidth >= 176 ? (
                             <button type="button" className="tl-lock" aria-pressed={song.locked} aria-label={`Lock ${title} in place`}
                               data-hint={song.locked ? "Locked: replanning keeps this song where it is (L)" : "Lock this song so replanning keeps it (L)"}
                               onClick={() => controller.toggleSongLock(song.id)}><Icon name={song.locked ? "lock" : "unlock"} size={14} /></button>

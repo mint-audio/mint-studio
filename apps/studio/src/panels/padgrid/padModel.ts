@@ -1,4 +1,4 @@
-import { PAD_INDICES, type LaunchMode, type PadIndex, type Quantize } from "../../bridge/engine";
+import { PAD_INDICES, STEM_NAMES, type LaunchMode, type PadIndex, type Quantize, type StemName } from "../../bridge/engine";
 import type { LibraryClip } from "../../bridge/library";
 import type { PadCell } from "../../state/pads";
 
@@ -21,6 +21,58 @@ export const QUANTIZE_LABEL: Readonly<Record<Quantize, string>> = { off: "Off", 
 
 export const CAPTURE_BARS = [1, 2, 4, 8, 16] as const;
 export type CaptureBars = (typeof CAPTURE_BARS)[number];
+
+/**
+ * Whole bars a capture can take before the playhead (docs/engine-protocol.md, Clip capture: the span ends at the last bar start at or
+ * before the playhead, and fewer bars than asked is refused). From the latest `deck.state`: on an edit list its timeline beat, else the
+ * source beat counted from the grid's downbeat. Null on a gridless deck.
+ */
+export function barsPlayed(input: { readonly beat: number | null; readonly timelineBeat: number | null; readonly downbeat: number; readonly beatsPerBar: number }): number | null {
+  const { beat, timelineBeat, downbeat, beatsPerBar } = input;
+  if (beatsPerBar <= 0) return null;
+  if (timelineBeat !== null) return Math.max(0, Math.floor(timelineBeat / beatsPerBar + 1e-9));
+  if (beat === null) return null;
+  const end = Math.floor((beat - downbeat) / beatsPerBar + 1e-9) * beatsPerBar + downbeat;
+  return Math.max(0, Math.floor(end / beatsPerBar + 1e-9));
+}
+
+/** The longest capture choice that fits in `played` bars, or null when not even one bar has played. */
+export const fitBars = (played: number): CaptureBars | null => [...CAPTURE_BARS].reverse().find((bars) => bars <= played) ?? null;
+
+const STEM_TAG: Readonly<Record<StemName, string>> = { voice: "Vox", drums: "Drums", bass: "Bass", rest: "Music" };
+
+/**
+ * What a capture holds, said in its name so a vocal capture never reads like a full one at arm's length: one or two stems by name
+ * ("Vox", "Drums+Bass"), three as the one left out ("No Vox"), all four or a mix-only deck as "Full".
+ */
+export function stemTag(stems: "mix" | readonly StemName[]): string {
+  if (stems === "mix" || stems.length === 0 || stems.length >= STEM_NAMES.length) return "Full";
+  if (stems.length === STEM_NAMES.length - 1) return `No ${STEM_TAG[STEM_NAMES.find((one) => !stems.includes(one))!]}`;
+  return STEM_NAMES.filter((one) => stems.includes(one)).map((one) => STEM_TAG[one]).join("+");
+}
+
+/** The library name of a captured clip: its stems, then the track ("Vox · Slow Night Bus"). */
+export const captureName = (stems: "mix" | readonly StemName[], title: string): string => `${stemTag(stems)} · ${title}`;
+
+/** The stems a clip holds when they are fewer than all four, for the pad's stem glyph; null for a full or unknown clip. */
+export function clipStems(clip: LibraryClip | null): readonly StemName[] | null {
+  const stems = clip?.source?.stems;
+  if (!stems || stems === "mix" || stems.length === 0 || stems.length >= STEM_NAMES.length) return null;
+  return STEM_NAMES.filter((one) => stems.includes(one));
+}
+
+const SEPARATOR = / (?:·|–|—|-) /;
+
+/**
+ * A pad's name in two lines that keep the part that tells pads apart: split at its first separator ("Vocal chop – hey" → "Vocal chop",
+ * "hey"; "Vox · Slow Night Bus" → "Vox", "Slow Night Bus"), each line cut on its own. Null for a name without one (it wraps instead).
+ */
+export function nameLines(name: string): readonly [head: string, tail: string] | null {
+  const match = SEPARATOR.exec(name);
+  if (!match || match.index === 0) return null;
+  const tail = name.slice(match.index + match[0].length).trim();
+  return tail ? [name.slice(0, match.index), tail] : null;
+}
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
@@ -164,9 +216,6 @@ export function padForKey(mode: KeyMapMode, code: string, shift: boolean, focus:
   return { row: (r + 1 + (shift ? 4 : 0)) as PadIndex, column: (c + 1) as PadIndex };
 }
 
-/** Every pad in grid order. */
-export const ALL_PADS: readonly PadAt[] = PAD_INDICES.flatMap((row) => PAD_INDICES.map((column) => ({ row, column })));
-
 /**
  * A mini waveform of a captured clip: the peaks of its source regions in the track's mix waveform, `columns` bars, 0–1. Beats are seconds
  * from the track's grid (`beats`, seconds of each beat); a region past the last listed beat continues at the grid's tempo.
@@ -220,15 +269,21 @@ export interface Cursor {
   readonly col: ColumnId;
 }
 
-/** The grid's columns left to right: Studio adds the row gain (DESIGN.md, Pad grid). */
-export const gridColumns = (studio: boolean): readonly ColumnId[] => [...(studio ? (["stop", "mute", "cue", "gain"] as const) : (["stop", "mute", "cue"] as const)), ...PAD_INDICES];
+/**
+ * The grid's columns left to right: Studio adds the row gain (DESIGN.md, Pad grid). `folded`: the Studio clip browser is open in a panel
+ * too narrow for both, so the row's mute, cue and gain fold away and only its stop stays (the browser is for preparing, not mixing rows).
+ */
+export const gridColumns = (studio: boolean, folded = false): readonly ColumnId[] => {
+  const controls: readonly RowControl[] = folded ? ["stop"] : studio ? ["stop", "mute", "cue", "gain"] : ["stop", "mute", "cue"];
+  return [...controls, ...PAD_INDICES];
+};
 
 /** Whether a cursor names a cell that can hold focus: the header row has only the column launch buttons. */
 export const focusable = (cursor: Cursor): boolean => cursor.row !== 0 || typeof cursor.col === "number";
 
 /**
- * Where an arrow, Home or End key moves the cursor (DESIGN.md, Pad grid keyboard): by one cell, to the row's ends, or with Ctrl to the
- * corners of the pads. Answers null for keys it does not handle.
+ * Where an arrow, Home or End key moves the cursor (DESIGN.md, Pad grid keyboard): by one cell, to the row's first or last pad (never
+ * onto its controls), or with Ctrl to the corners of the pads. Answers null for keys it does not handle.
  */
 export function moveCursor(cursor: Cursor, key: string, ctrl: boolean, columns: readonly ColumnId[]): Cursor | null {
   const index = Math.max(0, columns.indexOf(cursor.col));
@@ -243,8 +298,8 @@ export function moveCursor(cursor: Cursor, key: string, ctrl: boolean, columns: 
       return { row, col: cursor.col };
     }
     case "ArrowDown": return { row: Math.min(8, cursor.row + 1) as PadIndex, col: cursor.col };
-    case "Home": return ctrl ? pad(1, 1) : { row: cursor.row, col: clampCol(0) };
-    case "End": return ctrl ? pad(8, 8) : { row: cursor.row, col: columns[columns.length - 1]! };
+    case "Home": return ctrl ? pad(1, 1) : { row: cursor.row, col: 1 };
+    case "End": return ctrl ? pad(8, 8) : { row: cursor.row, col: 8 };
     default: return null;
   }
 }

@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AnalysisError } from "../../bridge/analysis";
+import { AnalysisError, type AnalysisEvent } from "../../bridge/analysis";
 import type { DeckId } from "../../bridge/engine";
 import { mockMixWaveformV2, mockStemsWaveformV2 } from "../../bridge/mockWaveform";
 import { parseWaveformV2 } from "../../bridge/waveformV2";
@@ -91,13 +91,96 @@ describe("Waveforms panel", () => {
     expect(screen.getAllByRole("group", { name: /^Deck . lane$/ }).map((lane) => lane.getAttribute("aria-label"))).toEqual(["Deck A lane", "Deck B lane", "Deck C lane", "Deck D lane"]);
   });
 
-  it("an empty deck's lane says so and how to load", async () => {
+  it("an empty deck's lane says so and how to load, in the deck's words, and is not a Tab stop", async () => {
     const services = setup();
     show(services);
     const lane = await screen.findByRole("group", { name: "Deck B lane" });
     expect(within(lane).getByText("Deck B is empty")).toBeInTheDocument();
-    expect(within(lane).getByText("Drop a song here or load one from the library")).toBeInTheDocument();
-    expect(within(lane).getByRole("slider")).toHaveAttribute("aria-valuetext", "No song loaded");
+    expect(within(lane).getByText("Drop a track here, or select one in the library and press Enter.")).toBeInTheDocument();
+    const slider = within(lane).getByRole("slider");
+    expect(slider).toHaveAttribute("aria-valuetext", "No song loaded");
+    expect(slider).toHaveAttribute("tabindex", "-1");
+    expect(slider).not.toHaveAccessibleDescription();
+  });
+
+  it("collapses empty lanes to 28 px strips and gives a loaded lane the height", async () => {
+    const services = setup();
+    await load(services, 1);
+    const { container } = show(services);
+    await screen.findByRole("slider", { name: /^Deck A waveform/ });
+    const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
+    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 28px");
+    expect(container.querySelector('.wave-lane[data-deck="2"] .wave-overview')).toHaveAttribute("hidden");
+    await load(services, 2);
+    await waitFor(() => expect(lanes.style.gridTemplateRows).toBe("minmax(0, 3fr) var(--wave-overview) minmax(0, 1fr) var(--wave-overview)"));
+  });
+
+  it("Focus lane gives the focused deck the row and shrinks the others to strips (Studio)", async () => {
+    const services = setup();
+    await load(services, 1);
+    await load(services, 2);
+    const updateParameters = vi.fn();
+    const { container } = show(services, { api: { updateParameters } });
+    const user = userEvent.setup();
+    const toggle = await screen.findByRole("button", { name: "Focus lane" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await user.click(toggle);
+    expect(updateParameters).toHaveBeenLastCalledWith({ focusLane: true });
+    const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
+    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 28px");
+    // Focusing deck B's lane moves the focus lane to B, and keeps DOM focus on the lane.
+    const b = screen.getByRole("slider", { name: /^Deck B waveform/ });
+    act(() => b.focus());
+    expect(b).toHaveFocus();
+    expect(services.view.get().focusDeck).toBe(2);
+    expect(lanes.style.gridTemplateRows).toBe("28px minmax(0, 1fr) var(--wave-overview)");
+  });
+
+  it("reaches every loaded lane and the toolbar (one stop, arrows inside) by Tab", async () => {
+    const services = setup();
+    await load(services, 1);
+    await load(services, 2);
+    show(services);
+    const user = userEvent.setup();
+    act(() => screen.getByRole("button", { name: /^Deck A lane colours/ }).focus());
+    await user.tab();
+    expect(screen.getByRole("slider", { name: /^Deck A waveform/ })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: /^Deck B lane colours/ })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("slider", { name: /^Deck B waveform/ })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Zoom in" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("button", { name: "Parallel lanes" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole("slider", { name: /^Deck B waveform/ })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Parallel lanes" })).toHaveFocus();
+  });
+
+  it("keeps a waveform still being analysed pending, even when another job's waveform event comes first", async () => {
+    const services = setup();
+    const submit = vi.spyOn(services.mock.analysis, "submit").mockResolvedValue(undefined);
+    const emit = (event: AnalysisEvent) => (services.mock.analysis as unknown as { emit(event: AnalysisEvent): void }).emit(event);
+    await load(services, 1, { waveform: false });
+    show(services);
+    expect(await screen.findByText("Reading the waveform")).toBeInTheDocument();
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    const job = submit.mock.calls[0]![0].job_id;
+    const hash = services.studio.state.get().decks[1].transport.stems!.track_hash;
+    act(() => emit({ type: "analysis.progress", job_id: job, stage: "decode", fraction: 0.05 }));
+    expect(await screen.findByText("Analysing the waveform 33%")).toBeInTheDocument();
+    // The deck's own job writes first; the file is not readable yet: still pending, never "failed".
+    act(() => emit({ type: "analysis.waveform", job_id: "deck-1-other", track_hash: hash }));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Deck A lane" }).querySelector('.wave-status[data-state="pending"]')).not.toBeNull();
+    services.mock.analysis.putWaveform(hash, parseWaveformV2(mockMixWaveformV2({ hash, seconds: 240, bpm: 124, firstBeat: 0.2 })));
+    act(() => emit({ type: "analysis.done", job_id: job, track_hash: hash, cached: false, seconds: 1 }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Deck A lane" }).querySelector(".wave-status")).toBeNull());
   });
 
   it("describes a loaded lane's position and next cue for screen readers, and draws it", async () => {
@@ -146,7 +229,7 @@ describe("Waveforms panel", () => {
     await user.click(await screen.findByRole("button", { name: "Deck A lane colours: Three-band (automatic)" }));
     const menu = screen.getByRole("menu", { name: "Deck A lane colours" });
     expect(within(menu).getByRole("menuitemradio", { name: /Stems/ })).toHaveAttribute("aria-disabled", "true");
-    expect(within(menu).getByText("Split stems first")).toBeInTheDocument();
+    expect(within(menu).getByText("No stems waveform yet")).toBeInTheDocument();
     await user.keyboard("{ArrowDown}{Enter}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deck A lane colours: Mono" })).toHaveFocus();
@@ -198,6 +281,24 @@ describe("Waveforms panel", () => {
     const hash = services.studio.state.get().decks[1].transport.stems!.track_hash;
     services.mock.analysis.putWaveform(hash, parseWaveformV2(mockMixWaveformV2({ hash, seconds: 240, bpm: 124, firstBeat: 0.2 })));
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Waveform failed (decode_failed)")).not.toBeInTheDocument());
+  });
+
+  it("offers Retry in the lane menu too, for lanes too short for the button, and opens the menu outside the panel", async () => {
+    const services = setup();
+    await load(services, 1, { waveform: false });
+    const { container } = show(services);
+    expect(await screen.findByText("Retry the waveform from the lane menu")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Deck A lane colours/ }));
+    const menu = screen.getByRole("menu", { name: "Deck A lane colours" });
+    expect(container.contains(menu)).toBe(false);
+    const hash = services.studio.state.get().decks[1].transport.stems!.track_hash;
+    services.mock.analysis.putWaveform(hash, parseWaveformV2(mockMixWaveformV2({ hash, seconds: 240, bpm: 124, firstBeat: 0.2 })));
+    await user.keyboard("{End}");
+    expect(within(menu).getByRole("menuitem", { name: "Retry the waveform" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Waveform failed (decode_failed)")).not.toBeInTheDocument());
   });
 

@@ -64,7 +64,7 @@ describe("Effects panel", () => {
     expect(within(time).getByRole("radio", { checked: true })).toHaveTextContent("1/2");
     expect(within(slot).getByText("1/2 beat · 250 ms")).toBeInTheDocument();
     expect(within(slot).getByRole("slider", { name: "Feedback, Deck A slot 1" })).toHaveAttribute("aria-valuetext", "Feedback, 50 percent");
-    expect(within(slot).getByRole("slider", { name: "Mix, Deck A slot 1" })).toHaveAttribute("aria-valuetext", "Mix, 0% wet");
+    expect(within(slot).getByRole("slider", { name: "Mix, Deck A slot 1" })).toHaveAttribute("aria-valuetext", "Mix, 50% wet");
 
     await userEvent.click(within(time).getByRole("radio", { name: /^1\/4 beat/ }));
     await waitFor(() => expect(within(time).getByRole("radio", { checked: true })).toHaveTextContent("1/4"));
@@ -124,6 +124,30 @@ describe("Effects panel", () => {
     await waitFor(() => expect(within(master).getByRole("button", { name: "Master slot 2 effect: none" })).toBeInTheDocument());
   });
 
+  it("keeps an effect audible: a chosen unit starts at 50 % mix and On brings a dry slot back to 50 %", async () => {
+    const services = await setup();
+    const send = vi.spyOn(services.mock.engine, "send");
+    await choose("Deck A slot 2", "Flanger");
+    const mix = screen.getByRole("slider", { name: "Mix, Deck A slot 2" });
+    await waitFor(() => expect(mix).toHaveAttribute("aria-valuetext", "Mix, 50% wet"));
+    mix.focus();
+    await userEvent.keyboard("{Home}");
+    await waitFor(() => expect(mix).toHaveAttribute("aria-valuetext", "Mix, 0% wet"));
+    send.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Deck A slot 2 on" }));
+    await waitFor(() => expect(mix).toHaveAttribute("aria-valuetext", "Mix, 50% wet"));
+    expect(send.mock.calls.map(([command]) => command.cmd)).toEqual(["deck.fx.mix", "deck.fx.on"]);
+  });
+
+  it("marks units with echo out by an icon whose name says so", async () => {
+    await setup();
+    await userEvent.click(screen.getByRole("button", { name: "Deck A slot 1 effect: none" }));
+    const list = screen.getByRole("listbox", { name: "Effects for Deck A slot 1" });
+    expect(within(list).getByRole("option", { name: "Echo, has echo out" })).toBeInTheDocument();
+    expect(within(list).getByRole("option", { name: "Flanger" })).toBeInTheDocument();
+    expect(within(list).queryByText("Echo out")).not.toBeInTheDocument();
+  });
+
   it("closes the unit picker with Escape and returns focus to its button", async () => {
     await setup();
     const button = screen.getByRole("button", { name: "Deck A slot 3 effect: none" });
@@ -152,7 +176,7 @@ describe("Effects panel", () => {
     await waitFor(() => expect(within(time).getByRole("status")).toHaveTextContent("3/4 beat · 375 ms"));
     expect(within(detail).getByRole("button", { name: /^Echo out, Deck A slot 2/ })).toHaveAttribute("aria-disabled", "true");
     expect(within(detail).getByRole("slider", { name: "Feedback, Deck A slot 2" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Mix, Deck A slot 2" })).toHaveAttribute("aria-valuetext", "Mix, 0% wet");
+    expect(screen.getByRole("slider", { name: "Mix, Deck A slot 2" })).toHaveAttribute("aria-valuetext", "Mix, 50% wet");
 
     within(chips).getByRole("radio", { name: "Deck A" }).focus();
     await userEvent.keyboard("{ArrowRight}");
@@ -160,5 +184,25 @@ describe("Effects panel", () => {
     expect(services.view.get().focusDeck).toBe(2);
     expect(screen.getByRole("group", { name: "Deck B slot 1" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Deck A slot 1" })).not.toBeInTheDocument();
+  });
+
+  it("Booth follows the master deck until a chip is chosen, and focusing or loading another deck never moves it", async () => {
+    const services = await setup({ booth: true });
+    const chips = await screen.findByRole("radiogroup", { name: "Effects of deck" });
+    const master = (deck: 1 | 2) => act(() => services.studio.state.update((state) => ({ ...state, clock: { ...state.clock!, masterDeck: deck } })));
+    await waitFor(() => expect(services.studio.state.get().clock).not.toBeNull());
+    await loadDeckA(services);
+    master(1);
+    act(() => services.view.update((view) => ({ ...view, focusDeck: 2 })));
+    expect(within(chips).getByRole("radio", { name: "Deck A, master" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("group", { name: "Deck A slot 1" })).toBeInTheDocument();
+
+    master(2);
+    expect(within(chips).getByRole("radio", { name: "Deck B, master" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(chips).getByRole("radio", { name: "Deck A" }));
+    master(1);
+    master(2);
+    expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("group", { name: "Deck A slot 1" })).toBeInTheDocument();
   });
 });

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BeatGrid } from "../../bridge/engine";
 import {
-  barsOf, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, MAX_REGIONS, move, moveTo, regionsOf, remove, repeat, split, totalBars, trim,
-  wholeTrack, type Block, type Outcome,
+  barsOf, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, MAX_REGIONS, move, moveTo, regionsOf, remove, removeSource, repeat, sourceSpans,
+  split, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome,
 } from "./model";
 import { stepSelection } from "./selection";
 
@@ -61,6 +61,25 @@ describe("track editor model", () => {
     expect(blocks(insertSource([{ start: 0, bars: 4 }], 2, { from: 6, to: 8 }))).toEqual([{ start: 0, bars: 2 }, { start: 6, bars: 2 }, { start: 2, bars: 2 }]);
     const many = Array.from({ length: MAX_REGIONS }, () => ({ start: 0, bars: 1 }));
     expect(repeat(many, { from: 0, to: 1 }, 1)).toMatchObject({ ok: false, reason: expect.stringMatching(/at most 512/) });
+  });
+
+  it("maps source bars to where they play and removes them there, not the region at the cursor", () => {
+    const extended = blocks(extendIntro(wholeTrack(bars), 2));
+    expect(sourceSpans(extended, { from: 4, to: 6 })).toEqual([{ from: 6, to: 8 }]);
+    expect(sourceSpans(extended, { from: 1, to: 3 })).toEqual([{ from: 1, to: 2 }, { from: 3, to: 5 }]);
+    expect(removeSource(extended, { from: 4, to: 6 })).toMatchObject({
+      ok: true, blocks: [{ start: 0, bars: 2 }, { start: 0, bars: 2 }, { start: 2, bars: 2 }, { start: 6, bars: 2 }], cursor: 6,
+      message: "Removed source bars 5 to 6 (timeline bars 7 to 8); 4 regions, 8 bars.",
+    });
+    expect(blocks(removeSource(extended, { from: 0, to: 1 }))).toEqual([{ start: 1, bars: 1 }, { start: 1, bars: 1 }, { start: 2, bars: 6 }]);
+    expect(removeSource([{ start: 0, bars: 4 }], { from: 5, to: 7 })).toMatchObject({ ok: false, reason: expect.stringMatching(/not in the edit/) });
+  });
+
+  it("tells an edit that plays the whole track once from one that changes it", () => {
+    expect(unchanged(wholeTrack(bars), bars)).toBe(true);
+    expect(unchanged(blocks(split(wholeTrack(bars), 3)), bars)).toBe(true);
+    expect(unchanged(blocks(extendIntro(wholeTrack(bars), 2)), bars)).toBe(false);
+    expect(unchanged([{ start: 0, bars: 7 }], bars)).toBe(false);
   });
 
   it("extends a selection from its anchor and collapses it when the ends meet", () => {

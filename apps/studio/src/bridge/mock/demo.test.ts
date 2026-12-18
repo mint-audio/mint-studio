@@ -50,6 +50,10 @@ describe("demo collection", () => {
     const library = demo();
     const { tracks } = await library.tracksQuery({ limit: 500 });
     for (const track of tracks) expect(valid("library-track", track)).toBe("valid");
+    const beatless = catalog.find((entry) => entry.bpm === null)!;
+    const [gridless] = (await library.tracksGet([beatless.uid])).tracks;
+    expect(gridless!.analysis).toMatchObject({ bpm: null, beats_per_bar: null, downbeat_index: null });
+    expect(valid("library-track", gridless)).toBe("valid");
     expect(valid("library-crates", await library.cratesTree())).toBe("valid");
     expect(valid("library-tags", await library.tagsCatalog())).toBe("valid");
     for (const clip of (await library.clipsList()).clips) expect(valid("library-clip", clip)).toBe("valid");
@@ -99,6 +103,10 @@ describe("demo collection", () => {
     const club = (await jobEnd(library, () => library.clubExport({ target: "/media/USB stick", scope, render_edits: true }))).end;
     const exported = await library.reportRead(club.report!);
     expect(valid("library-export-report", exported)).toBe("valid");
+    const fridayTracks = new Set((await library.tracksQuery({ limit: 500, scope: { crate: scope.nodes[0]! } })).tracks.filter((track) => track.flags.has_stems).map((track) => track.uid));
+    let saved = 0;
+    for (const uid of fridayTracks) saved += (await library.editsList(uid)).edit_lists.length;
+    expect("totals" in exported && exported.totals.rendered).toBe(saved);
     expect(exported).toMatchObject({ totals: { skipped: expect.any(Number) }, warnings: expect.arrayContaining([expect.objectContaining({ code: "filesystem_fat32" })]) });
     if ("items" in exported) expect(exported.items.some((item) => item.reason === "source_missing")).toBe(true);
     const twice = await library.reportRead((await jobEnd(library, () => library.clubExport({ target: "/media/USB stick", scope }))).end.report!);
@@ -115,6 +123,17 @@ describe("demo collection", () => {
     const [latest] = (await library.historySessions({ limit: 1 })).sessions;
     expect(latest).toMatchObject({ ended_at: null, plays: 1 });
     expect((await library.tracksGet([track.uid])).tracks[0]!.stats.play_count).toBe(track.stats.play_count + 1);
+  });
+  it("spreads recent arrivals over weeks, with energy on every analysed one and only the last two days' waiting", async () => {
+    const library = demo();
+    const { tracks } = await library.tracksQuery({ limit: 60, sort: [{ field: "date_added", dir: "desc" }] });
+    const days = new Set(tracks.map((track) => track.added_at.slice(0, 10)));
+    expect(days.size).toBeGreaterThan(7);
+    const waiting = tracks.filter((track) => track.analysis === null);
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.length).toBeLessThan(15);
+    for (const track of waiting) expect(Date.now() - Date.parse(track.added_at)).toBeLessThan(2 * 86_400_000);
+    for (const track of tracks.filter((one) => one.analysis !== null)) expect(track.analysis!.energy).toEqual(expect.any(Number));
   });
 });
 
@@ -154,6 +173,7 @@ describe("demo analysis", () => {
     expect(progress.map((event) => event.fraction)).toEqual([...progress.map((event) => event.fraction)].sort((a, b) => a - b));
     const after = (await library.tracksGet(todo.map((track) => track.uid))).tracks;
     expect(after.every((track) => track.analysis !== null && track.identity === "content")).toBe(true);
+    for (const track of after) expect(valid("library-track", track)).toBe("valid");
   });
 });
 

@@ -1,4 +1,4 @@
-import { HoldButton, StateBlock } from "@mint-studio/ui";
+import { HoldButton, SegmentedControl, StateBlock } from "@mint-studio/ui";
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { ControlResponse } from "../../bridge/control";
 import { EngineCommandError, type DeckId, type EditRegion } from "../../bridge/engine";
@@ -8,11 +8,12 @@ import { DECK_LETTER, formatTime } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { useServices, useStore, useStudio } from "../../services";
+import type { DeckEdit } from "../../state/studio";
 import { audible } from "../../state/history";
 import { useVisibleDecks } from "../../workspace/useProfile";
 import {
-  barTime, blockAt, blockSpan, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, move, moveTo, regionsOf, remove, repeat, sameRegions, split,
-  totalBars, trim, wholeTrack, type Block, type Outcome, type Span,
+  barTime, blockAt, blockSpan, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, move, moveTo, regionsOf, remove, removeSource, repeat,
+  sameRegions, sourceSpans, split, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome, type Span,
 } from "./model";
 import { RegionStrip } from "./RegionStrip";
 import { commit, draftOf, editorStore, notify, redo, undo, unsaved, updateDraft, type Draft, type EditorState, type Target } from "./session";
@@ -24,6 +25,46 @@ import { VersionsBar } from "./Versions";
 export const APPLY_DEBOUNCE_MS = 150;
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+const barsText = (span: Span) => (span.to - span.from === 1 ? `bar ${span.from + 1}` : `bars ${span.from + 1}–${span.to}`);
+
+/**
+ * What Cut, Delete, Duplicate and Repeat act on: the latest selection (source bars on the ruler, or timeline bars on the strip;
+ * making one clears the other), else the region at the cursor.
+ */
+type OpTarget =
+  | { readonly kind: "source"; readonly source: Span; readonly spans: readonly Span[] }
+  | { readonly kind: "timeline"; readonly span: Span }
+  | { readonly kind: "region"; readonly index: number; readonly span: Span; readonly block: Block };
+
+/** The target as a short key and value for the toolbar chip (the full sentence is its title and the buttons' description). */
+function targetParts(target: OpTarget | null): { readonly key: string; readonly value: string } {
+  if (!target) return { key: "Selected", value: "Nothing" };
+  const range = (span: Span) => (span.to - span.from === 1 ? `${span.from + 1}` : `${span.from + 1}–${span.to}`);
+  switch (target.kind) {
+    case "source": {
+      const where = target.spans.length === 0 ? ", not in the edit" : target.spans.length === 1 ? ` → timeline ${range(target.spans[0]!)}` : `, ${target.spans.length} places`;
+      return { key: target.source.to - target.source.from === 1 ? "Source bar" : "Source bars", value: `${range(target.source)}${where}` };
+    }
+    case "timeline":
+      return { key: target.span.to - target.span.from === 1 ? "Timeline bar" : "Timeline bars", value: range(target.span) };
+    case "region":
+      return { key: `Region ${target.index + 1} at cursor`, value: barsText({ from: target.block.start, to: target.block.start + target.block.bars }) };
+  }
+}
+
+function targetText(target: OpTarget | null): string {
+  if (!target) return "Nothing to act on";
+  switch (target.kind) {
+    case "source": {
+      const where = target.spans.length === 0 ? "not in the edit" : target.spans.length === 1 ? `timeline ${barsText(target.spans[0]!)}` : `${target.spans.length} places in the edit`;
+      return `Source ${barsText(target.source)} (${where})`;
+    }
+    case "timeline":
+      return `Timeline ${barsText(target.span)}`;
+    case "region":
+      return `Region ${target.index + 1}, source ${barsText({ from: target.block.start, to: target.block.start + target.block.bars })}`;
+  }
+}
 const failureText = (response: ControlResponse) =>
   response.ok ? "" : `${response.error.domain_code ?? response.error.code}: ${response.error.message}`;
 
@@ -57,27 +98,13 @@ function DeckPicker({ current, following, onPick }: { current: DeckId | null; fo
   const decks = useVisibleDecks();
   const loaded = useStudio((state) => decks.map((deck) => (state.decks[deck].stage === "empty" ? "-" : "+")).join(""));
   return (
-    <div
-      className="editor-decks"
-      role="radiogroup"
-      aria-label={following ? "Edit the track on deck (following the focused deck)" : "Edit the track on deck"}
-      title={following ? "Following the focused deck; pick one to stay on it" : undefined}
-    >
-      {decks.map((deck, at) => (
-        <button
-          key={deck}
-          type="button"
-          role="radio"
-          aria-checked={current === deck}
-          aria-label={`Deck ${DECK_LETTER[deck]}${loaded[at] === "-" ? ", empty" : ""}`}
-          className="editor-deck"
-          data-deck={deck}
-          onClick={() => onPick(deck)}
-        >
-          {DECK_LETTER[deck]}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl
+      label={following ? "Edit the track on deck (following the focused deck)" : "Edit the track on deck"}
+      size="compact"
+      value={current}
+      onChange={onPick}
+      options={decks.map((deck, at) => ({ value: deck, label: DECK_LETTER[deck], ariaLabel: `Deck ${DECK_LETTER[deck]}${loaded[at] === "-" ? ", empty" : ""}` }))}
+    />
   );
 }
 
@@ -183,21 +210,41 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     change((current) => commit(current, {
       version: current.version, saved: current.saved, regions: regionsOf(outcome.blocks, bars), cursor: outcome.cursor, selection: outcome.selection,
     }));
+    if (draft.sourceSelection) change((current) => ({ ...current, sourceSelection: null }));
     say(outcome.message);
   };
 
-  const range = (): Span | null => {
-    if (!blocks) return null;
-    if (selection) return selection;
-    return blockSpan(blocks, activeIndex);
+  const sourceSelection = draft.sourceSelection;
+  const acting: OpTarget | null = !blocks
+    ? null
+    : sourceSelection
+      ? { kind: "source", source: sourceSelection, spans: sourceSpans(blocks, sourceSelection) }
+      : selection
+        ? { kind: "timeline", span: selection }
+        : activeIndex >= 0
+          ? { kind: "region", index: activeIndex, span: blockSpan(blocks, activeIndex), block: blocks[activeIndex]! }
+          : null;
+  const targetLabel = targetText(acting);
+  const notInEdit = (source: Span): Outcome => ({ ok: false, reason: `Source ${barsText(source)} are not in the edit: use Insert at cursor to add them.` });
+  /** Repeats the target `times` times; a source selection repeats where it first plays on the timeline. */
+  const repeatTarget = (list: readonly Block[], times: number): Outcome => {
+    if (!acting) return { ok: false, reason: "Select bars first." };
+    if (acting.kind !== "source") return repeat(list, acting.span, times);
+    const first = acting.spans[0];
+    return first ? repeat(list, first, times) : notInEdit(acting.source);
   };
+  const removeTarget = (list: readonly Block[]): Outcome => {
+    if (!acting) return { ok: false, reason: "Select bars first." };
+    return acting.kind === "source" ? removeSource(list, acting.source) : remove(list, acting.span);
+  };
+  const cutText = acting?.kind === "region" ? `Split at timeline bar ${cursor + 1}` : `Cut ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)}`;
 
   const ops = {
     split: () => run((list) => split(list, cursor)),
-    cut: () => run((list) => (selection ? remove(list, selection) : split(list, cursor))),
-    remove: () => run((list) => remove(list, range() ?? { from: 0, to: 0 })),
-    duplicate: () => run((list) => repeat(list, range() ?? { from: 0, to: 0 }, 1)),
-    repeat: () => run((list) => repeat(list, range() ?? { from: 0, to: 0 }, repeatTimes)),
+    cut: () => run((list) => (acting?.kind === "region" ? split(list, cursor) : removeTarget(list))),
+    remove: () => run(removeTarget),
+    duplicate: () => run((list) => repeatTarget(list, 1)),
+    repeat: () => run((list) => repeatTarget(list, repeatTimes)),
     intro: () => run((list) => extendIntro(list, extendBars)),
     outro: () => run((list) => extendOutro(list, extendBars)),
     move: (by: -1 | 1) => run((list) => move(list, activeIndex, by)),
@@ -257,6 +304,24 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
 
   const list = versions.state === "ready" ? versions.list : [];
   const current = list.find((one) => one.uid === draft.version);
+  const noChanges = blocks !== null && unchanged(blocks, bars);
+
+  // The deck names the edit it plays ("Edit: name" in its header) once it has taken these regions.
+  const deckEdit = useStudio((state) => (deck === null ? null : state.decks[deck].edit));
+  const isUnsaved = unsaved(draft);
+  useEffect(() => {
+    if (deck === null || !deckHasTrack || draft.pendingApply) return;
+    const regions = draft.regions;
+    const named: DeckEdit | null = regions === null
+      ? null
+      : current && !isUnsaved
+        ? { uid: current.uid, name: current.name, regions }
+        : { uid: null, name: current ? `${current.name} (unsaved)` : "Unsaved", regions };
+    if (deckEdit === named || (deckEdit && named && deckEdit.uid === named.uid && deckEdit.name === named.name && sameRegions(deckEdit.regions, named.regions))) return;
+    studio.state.update((state) => (state.decks[deck].trackUid === track.track
+      ? { ...state, decks: { ...state.decks, [deck]: { ...state.decks[deck], edit: named } } }
+      : state));
+  }, [deck, deckHasTrack, draft.pendingApply, draft.regions, current, isUnsaved, deckEdit, studio, track.track]);
 
   const openVersion = (uid: Uid | null) => {
     const version = list.find((one) => one.uid === uid);
@@ -292,7 +357,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     const edit: EditList = {
       uid: newUid(), track: track.track, name, position: list.length, beats_per_bar: bars.perBar, regions, created_at: stamp(), updated_at: stamp(),
     };
-    const saved = await put(edit, `Saved as ${name}.`);
+    const saved = await put(edit, noChanges ? `Saved as ${name}. It has no changes: it plays the whole track as it is.` : `Saved as ${name}.`);
     if (saved) change((now) => ({ ...now, version: saved.uid, regions, saved: regions }));
   };
   const rename = async (name: string) => {
@@ -329,7 +394,8 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
       return;
     }
     if (draft.pendingApply && !(await apply())) return;
-    const from = Math.min(selection?.from ?? cursor, Math.max(0, total - 1));
+    const start = acting?.kind === "source" ? acting.spans[0]?.from : selection?.from;
+    const from = Math.min(start ?? cursor, Math.max(0, total - 1));
     const edited = draft.regions !== null;
     const sought = await studio.command(edited
       ? { cmd: "deck.seek", deck, to: { beat: from * bars.perBar }, timeline: true }
@@ -376,7 +442,6 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
   const originalSeconds = barTime(bars, bars.count) - barTime(bars, 0);
   const editSeconds = blocks ? lengthSeconds(blocks, bars) : 0;
   const delta = total - bars.count;
-  const sourceSelection = draft.sourceSelection;
   const canEdit = blocks !== null;
   const followedTarget = target === null;
 
@@ -396,6 +461,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           versions={versions}
           open={draft.version}
           unsaved={unsaved(draft)}
+          noChanges={noChanges}
           perBar={bars.perBar}
           busy={busy}
           onOpen={openVersion}
@@ -431,10 +497,10 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           </div>
         ) : null}
         <div className="editor-tool-group" aria-label="Cut and copy">
-          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.split} title="Split the region at the cursor">Split</button>
-          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.cut} aria-keyshortcuts="Control+X" title="Cut the selection, or split at the cursor (Ctrl+X)">Cut</button>
-          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.remove} aria-keyshortcuts="Delete" title="Delete the selection or the region at the cursor (Delete)">Delete</button>
-          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.duplicate} aria-keyshortcuts="Control+D" title="Insert a copy after the selection (Ctrl+D)">Duplicate</button>
+          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.split} title={`Split the region at timeline bar ${cursor + 1}`}>Split</button>
+          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.cut} aria-keyshortcuts="Control+X" aria-describedby="editor-target" title={`${cutText} (Ctrl+X)`}>Cut</button>
+          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.remove} aria-keyshortcuts="Delete" aria-describedby="editor-target" title={`Delete ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)} (Delete)`}>Delete</button>
+          <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.duplicate} aria-keyshortcuts="Control+D" aria-describedby="editor-target" title={`Duplicate ${targetLabel.charAt(0).toLowerCase()}${targetLabel.slice(1)} (Ctrl+D)`}>Duplicate</button>
         </div>
         <div className="editor-tool-group" aria-label="Repeat">
           <button type="button" className="studio-button" disabled={!canEdit} onClick={ops.repeat} aria-keyshortcuts="Control+E" title="Repeat the selection (Ctrl+E)">Repeat</button>
@@ -478,7 +544,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
         wave={wave}
         cursor={draft.source}
         selection={sourceSelection}
-        onChange={(next, picked) => change((now) => ({ ...now, source: next, sourceSelection: picked }))}
+        onChange={(next, picked) => change((now) => ({ ...now, source: next, sourceSelection: picked, selection: picked ? null : now.selection }))}
         onInsert={ops.insert}
       />
 
@@ -488,13 +554,19 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           <span className="editor-figures editor-result">
             <strong>{formatTime(editSeconds)}</strong> · {plural(total, "bar")} · {plural(blocks.length, "region")}
             {delta !== 0 ? <span className="editor-delta"> ({delta > 0 ? "+" : "−"}{plural(Math.abs(delta), "bar")})</span> : null}
+            {noChanges && draft.regions !== null ? <span> · unchanged</span> : null}
           </span>
         ) : null}
         <span className="editor-spacer" />
+        <span className="editor-target" data-kind={acting?.kind} title={`Cut, Delete, Duplicate and Repeat act on: ${targetLabel}`}>
+          <span className="editor-target-key" aria-hidden="true">{targetParts(acting).key}</span>
+          <span className="editor-target-value" aria-hidden="true">{targetParts(acting).value}</span>
+          <span className="visually-hidden" id="editor-target">{targetLabel}</span>
+        </span>
         {deck === null ? null : (
           <button type="button" className="studio-button studio-button-primary editor-play" aria-keyshortcuts="Space" onClick={() => void play()} disabled={!deckHasTrack || !canEdit}>
             <Icon name={playing ? "pause" : "play"} size={14} />
-            {playing ? "Stop" : selection ? "Play selection" : "Play from cursor"}
+            {playing ? "Stop" : selection || acting?.kind === "source" ? "Play selection" : "Play from cursor"}
           </button>
         )}
         <span className="editor-history">
@@ -511,7 +583,8 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           cursor={cursor}
           selection={selection}
           live={deckHasTrack && !draft.pendingApply}
-          onChange={(next, picked) => change((now) => ({ ...now, cursor: next, selection: picked }))}
+          echoes={acting?.kind === "source" ? acting.spans : []}
+          onChange={(next, picked) => change((now) => ({ ...now, cursor: next, selection: picked, sourceSelection: picked ? null : now.sourceSelection }))}
           onMove={(index, to) => run((list) => moveTo(list, index, to))}
         />
       ) : (

@@ -231,8 +231,8 @@ describe("mock engine against the engine protocol schemas", () => {
     const send = async (cmd: EngineCommand) => { commands.push(cmd); await engine.send(cmd); };
     await send({ cmd: "hello", protocol: { major: 1, minor: 0 } });
     await send({ cmd: "state.subscribe", id: "ui", paths: ["deck.*.gain", "mixer.crossfader"], rate_hz: 30 });
-    await send({ cmd: "deck.load", deck: 1, track: prepared.track, stems: prepared.stems, beat_grid: prepared.beat_grid });
-    await send({ cmd: "deck.load", deck: 2, track: second.track, stems: second.stems, beat_grid: second.beat_grid, prepare: true });
+    await send({ cmd: "deck.load", deck: 1, track: prepared.track, stems: prepared.stems, ...(prepared.beat_grid ? { beat_grid: prepared.beat_grid } : {}) });
+    await send({ cmd: "deck.load", deck: 2, track: second.track, stems: second.stems, ...(second.beat_grid ? { beat_grid: second.beat_grid } : {}), prepare: true });
     await wait(20);
     await send({ cmd: "deck.play", deck: 1 });
     await send({ cmd: "deck.stem.gain", deck: 1, stem: "drums", gain: 0.5 });

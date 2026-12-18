@@ -1,0 +1,12 @@
+/* Tooltips: small, on `elevated`, never interactive. */
+.studio-tooltip {
+  position: fixed; z-index: 1100; max-width: 20rem; padding: var(--studio-space-1) var(--studio-space-2); box-sizing: border-box; pointer-events: none;
+  font: 400 var(--studio-text-xs)/var(--studio-text-xs-line) var(--studio-font); color: var(--studio-text); overflow-wrap: anywhere;
+  background: var(--studio-elevated); border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.6); box-shadow: var(--studio-elevation-1);
+  animation: studio-tooltip-in var(--studio-motion-fast) var(--studio-ease);
+}
+@keyframes studio-tooltip-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .studio-tooltip { animation: none; } }
+:root[data-reduced-motion="true"] .studio-tooltip { animation: none; }
+.studio-truncate { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (forced-colors: active) { .studio-tooltip { border-color: CanvasText; } }

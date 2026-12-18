@@ -40,21 +40,6 @@ export function padFrom(event: EngineEventOf<"clip.state">, previous: PadCell): 
   };
 }
 
-export interface RowMix {
-  readonly gain: number;
-  readonly mute: boolean;
-  readonly filter: number;
-  readonly cue: boolean;
-}
-
-/** A row's mixer from the subscribed `row.{row}.*` controls, at the contract defaults until the snapshot arrives. */
-export function rowMix(controls: Readonly<Record<string, ControlValue>>, row: PadIndex): RowMix {
-  return {
-    gain: Number(controls[`row.${row}.gain`] ?? 1), mute: controls[`row.${row}.mute`] === true, filter: Number(controls[`row.${row}.filter`] ?? 0),
-    cue: controls[`row.${row}.cue`] === true,
-  };
-}
-
 /** The grid's launch quantize (`grid.quantize`, default `bar`). */
 export function gridQuantize(controls: Readonly<Record<string, ControlValue>>): Quantize {
   const value = controls["grid.quantize"];

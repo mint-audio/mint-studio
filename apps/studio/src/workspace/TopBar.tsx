@@ -1,4 +1,4 @@
-import { HoldButton, useHold, HoldRing } from "@mint-studio/ui";
+import { HoldButton, HoldRing, SegmentedControl, useHold, type SegmentOption } from "@mint-studio/ui";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { DeckId } from "../bridge/engine";
 import { isMac } from "../commands/keymap";
@@ -10,6 +10,7 @@ import { useServices, useStudio } from "../services";
 import { ClockDisplay } from "../shell/ClockDisplay";
 import { EngineHealth } from "../shell/EngineHealth";
 import { useHint } from "../shell/hints";
+import { HELP_TRIGGER } from "./HelpSheet";
 import type { DimLevel } from "./profiles";
 import { useProfileSettings } from "./useProfile";
 import { useWorkspace } from "./WorkspaceContext";
@@ -53,7 +54,8 @@ function RecordButton() {
   );
 }
 
-function PanelsMenu() {
+/** The Panels menu: each panel of this workspace, a check mark on the ones already open (choosing one of those brings it forward). */
+function PanelsMenu({ openPanels }: { openPanels: ReadonlySet<string> }) {
   const workspace = useWorkspace();
   const { workspace: mode, decks, boothLocked } = useProfileSettings();
   const panels = PANELS.filter((panel) => panelFits(panel, mode, decks));
@@ -99,54 +101,31 @@ function PanelsMenu() {
       </button>
       {open ? (
         <div className="menu-popover" role="menu" aria-label={`${mode === "booth" ? "Booth" : "Studio"} panels`} onKeyDown={moveFocus}>
-          {panels.map((panel) => (
-            <button key={panel.id} type="button" role="menuitem" className="menu-item" onClick={() => choose(() => workspace.openPanel(panel.id))}>
-              {panel.title}{panel.sheet ? <span className="menu-item-note">Sheet</span> : null}
-            </button>
-          ))}
+          {panels.map((panel) => {
+            const shown = openPanels.has(panel.id);
+            return (
+              <button
+                key={panel.id} type="button" role="menuitem" className="menu-item" data-open={shown || undefined}
+                aria-description={shown ? "Open: brings it forward" : undefined} onClick={() => choose(() => workspace.openPanel(panel.id))}
+              >
+                <span className="menu-item-check" aria-hidden="true">{shown ? <Icon name="check" size={14} /> : null}</span>
+                <span className="menu-item-title">{panel.title}</span>
+                {panel.sheet ? <span className="menu-item-note">Sheet</span> : null}
+              </button>
+            );
+          })}
           <hr className="menu-rule" />
           <button
             type="button" role="menuitem" className="menu-item" disabled={locked} data-hint="Restore this workspace's default layout"
             data-hint-disabled="Unlock the Booth layout first" onClick={() => choose(() => workspace.resetLayout())}
-          >Reset layout</button>
+          ><span className="menu-item-check" aria-hidden="true" /><span className="menu-item-title">Reset layout</span></button>
         </div>
       ) : null}
     </div>
   );
 }
 
-interface SegmentedOption<T> {
-  readonly value: T;
-  readonly label: string;
-  readonly hint?: string;
-}
-
-/** A segmented control of radio buttons (arrow keys move the choice, as a radio group does). */
-function Segmented<T extends string | number>({ label, value, options, onChange, hint, command, className }: {
-  label: string; value: T; options: readonly SegmentedOption<T>[]; onChange: (value: T) => void; hint: string; command?: string; className?: string;
-}) {
-  const move = (event: ReactKeyboardEvent, at: number) => {
-    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const next = (at + step + options.length) % options.length;
-    onChange(options[next]!.value);
-    (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
-  };
-  return (
-    <div className={`segmented${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={label}>
-      {options.map((option, at) => (
-        <button
-          key={option.value} type="button" role="radio" className="segmented-option" aria-checked={option.value === value} tabIndex={option.value === value ? 0 : -1}
-          data-hint={option.hint ?? hint} {...(command ? { "data-command": command } : {})}
-          onClick={() => onChange(option.value)} onKeyDown={(event) => move(event, at)}
-        >{option.label}</button>
-      ))}
-    </div>
-  );
-}
-
-const DIMS: readonly SegmentedOption<DimLevel>[] = [
+const DIMS: readonly SegmentOption<DimLevel>[] = [
   { value: 100, label: "100", hint: "Dimmer off: chrome at full brightness" }, { value: 70, label: "70", hint: "Dim chrome and labels to 70 %" },
   { value: 45, label: "45", hint: "Dim chrome and labels to 45 %; decks stay bright" },
 ];
@@ -162,7 +141,7 @@ const toDecks = (ids: string): readonly DeckId[] => [...ids].map((id) => Number(
 function DeckCountSwitch() {
   const workspace = useWorkspace();
   const say = useHint();
-  const { decks } = useProfileSettings();
+  const { decks, workspace: shown } = useProfileSettings();
   // Selectors answer strings ("34"), so an unchanged answer keeps its identity.
   const playing = toDecks(useStudio((state) => HIDDEN.filter((deck) => state.decks[deck].transport.playing).join("")));
   const loaded = toDecks(useStudio((state) => HIDDEN.filter((deck) => state.decks[deck].stage !== "empty").join("")));
@@ -189,14 +168,14 @@ function DeckCountSwitch() {
     else workspace.setDecks(2);
   };
   return (
-    <div className="segmented" role="radiogroup" aria-label="Decks shown">
+    <div className="studio-segmented" data-size={shown === "booth" ? "booth" : "studio"} role="radiogroup" aria-label="Decks shown">
       <button
-        type="button" role="radio" className="segmented-option studio-hold" data-count="2" aria-label="2 decks" aria-checked={decks === 2} tabIndex={decks === 2 ? 0 : -1}
+        type="button" role="radio" className="studio-segment studio-hold" data-count="2" aria-label="2 decks" aria-checked={decks === 2} tabIndex={decks === 2 ? 0 : -1}
         aria-description={needsHold ? "Hold to confirm" : undefined} data-hint={twoHint} data-command="view.decks" data-holding={two.holding || undefined}
         {...two.props} onKeyDown={(event) => { two.props.onKeyDown(event); onKey(event, 2); }}
       >2{needsHold ? <HoldRing /> : null}</button>
       <button
-        type="button" role="radio" className="segmented-option" data-count="4" aria-label="4 decks" aria-checked={decks === 4} tabIndex={decks === 4 ? 0 : -1}
+        type="button" role="radio" className="studio-segment" data-count="4" aria-label="4 decks" aria-checked={decks === 4} tabIndex={decks === 4 ? 0 : -1}
         data-hint="Show decks C, A, B and D" data-command="view.decks" onClick={() => workspace.setDecks(4)} onKeyDown={(event) => onKey(event, 4)}
       >4</button>
     </div>
@@ -255,13 +234,15 @@ export interface QuitPrompt {
 export interface TopBarProps {
   readonly onHelp: () => void;
   readonly quit?: QuitPrompt | null;
+  /** Panels and the sheet on screen now (the Panels menu marks them). */
+  readonly openPanels?: ReadonlySet<string>;
 }
 
 /**
  * The 48 px bar over every layout: workspace switch, the clock in the middle, then the deck count, Booth's dimmer and lock, engine health,
  * record, the palette, panels, help and settings.
  */
-export function TopBar({ onHelp, quit = null }: TopBarProps) {
+export function TopBar({ onHelp, quit = null, openPanels = new Set() }: TopBarProps) {
   const workspace = useWorkspace();
   const { commands } = useServices();
   const settings = useProfileSettings();
@@ -273,9 +254,8 @@ export function TopBar({ onHelp, quit = null }: TopBarProps) {
           <Logo />
           <span className="brand-name" aria-hidden="true">Mint</span>
         </div>
-        <Segmented
-          label="Workspace" value={settings.workspace} command="view.workspace.toggle" className="workspace-switch"
-          hint="Switch workspace; audio keeps playing"
+        <SegmentedControl
+          label="Workspace" value={settings.workspace} command="view.workspace.toggle" className="workspace-switch" size={booth ? "booth" : "studio"}
           options={[{ value: "studio", label: "Studio", hint: "Studio: prepare your library, grids, cues and sets" }, { value: "booth", label: "Booth", hint: "Booth: perform with large fixed decks" }]}
           onChange={workspace.setWorkspace}
         />
@@ -293,7 +273,7 @@ export function TopBar({ onHelp, quit = null }: TopBarProps) {
               <>
                 <span className="topbar-field">
                   <span className="topbar-label" aria-hidden="true">Dim</span>
-                  <Segmented label="Dimmer, percent" value={settings.dim} options={DIMS} onChange={workspace.setDim} hint="Booth dimmer" command="view.dim" />
+                  <SegmentedControl label="Dimmer, percent" value={settings.dim} options={DIMS} onChange={workspace.setDim} command="view.dim" size="booth" />
                 </span>
                 <button
                   type="button" className="studio-button studio-button-ghost icon-button lock-button" aria-pressed={settings.boothLocked}
@@ -313,10 +293,13 @@ export function TopBar({ onHelp, quit = null }: TopBarProps) {
             >
               <Icon name="search" size={16} /><kbd className="topbar-kbd" aria-hidden="true">{keyOf("view.palette")}</kbd>
             </button>
-            <PanelsMenu />
-            <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Keyboard shortcuts" data-command="view.help" data-hint="Keyboard shortcuts" onClick={onHelp}><Icon name="help" size={18} /></button>
+            <PanelsMenu openPanels={openPanels} />
+            <button
+              type="button" className="studio-button studio-button-ghost icon-button" aria-label="Keyboard shortcuts" data-command="view.help" data-hint="Keyboard shortcuts"
+              {...{ [HELP_TRIGGER]: "" }} onClick={onHelp}
+            ><Icon name="help" size={18} /></button>
             {booth ? null : (
-              <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Settings" data-command="view.settings" data-hint="Settings" onClick={() => workspace.openPanel("settings")}>
+              <button type="button" className="studio-button studio-button-ghost icon-button" aria-label="Settings" data-command="view.settings" data-hint="Settings" onClick={() => void commands.run("view.settings")}>
                 <Icon name="settings" size={18} />
               </button>
             )}

@@ -8,6 +8,7 @@ import { useFrame } from "../components/useFrame";
 import { useServices, useStore, useStudio } from "../services";
 import { barBeatText, liveBarBeat } from "./clockText";
 import { SPOKEN_HINT_MS, useShellHints } from "./hints";
+import { RestoreDecks } from "./RestoreDecks";
 import { useJobs } from "./useJobs";
 
 /** How long a notification stays in the centre slot unless another replaces it (DESIGN.md, Hint bar). */
@@ -40,26 +41,35 @@ export function describeControl(element: Element | null, mac = isMac()): string 
   return parts.join(" · ");
 }
 
-/** Follows the pointer and keyboard focus over the whole window and answers the description of the control under either. */
-function useControlHint(): string | null {
+/**
+ * Follows the pointer and keyboard focus over the whole window and answers the description of the control under either. The pointer's
+ * hint clears when it leaves the window, when the window loses focus, and when the workspace changes under a still pointer.
+ */
+function useControlHint(workspace: Workspace): string | null {
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   useEffect(() => {
     const onOver = (event: PointerEvent) => setHovered(describeControl(event.target as Element | null));
+    const onOut = (event: PointerEvent) => { if (event.relatedTarget === null) setHovered(null); };
     const onLeave = () => setHovered(null);
     const onFocus = (event: FocusEvent) => setFocused((event.target as HTMLElement).matches?.(":focus-visible") ? describeControl(event.target as Element) : null);
     const onBlur = () => setFocused(null);
     document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointerout", onOut);
     document.documentElement.addEventListener("pointerleave", onLeave);
+    window.addEventListener("blur", onLeave);
     document.addEventListener("focusin", onFocus);
     document.addEventListener("focusout", onBlur);
     return () => {
       document.removeEventListener("pointerover", onOver);
+      document.removeEventListener("pointerout", onOut);
       document.documentElement.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("blur", onLeave);
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("focusout", onBlur);
     };
   }, []);
+  useEffect(() => setHovered(null), [workspace]);
   return hovered ?? focused;
 }
 
@@ -96,28 +106,37 @@ function WindowTooSmall({ workspace, decks }: { workspace: Workspace; decks: Dec
   return <span className="hint-pill hint-pill-danger" role="status"><Icon name="warning" size={12} />Window too small for Booth: {need.width}×{need.height} needed</span>;
 }
 
+/** Output device and latency: the device name truncates, the latency never does; rate, buffer and any fallback are in the tooltip. */
 function Output() {
   const output = useStudio((state) => state.output);
   const available = useStudio((state) => state.outputAvailable);
   const connected = useStudio((state) => state.connection === "connected");
   if (!connected) return null;
-  if (!available || !output || output.host === null) return <span className="hint-item">No output device · choose one in Setup</span>;
+  if (!available || !output || output.host === null) return <span className="hint-item hint-output">No output device · choose one in Setup</span>;
   const latency = output.measuredRoundTripMs ?? output.reportedLatencyMs;
+  const device = output.device ?? output.host.toUpperCase();
+  const ms = `${latency.toFixed(1)} ms${output.measuredRoundTripMs === null ? "" : " measured"}`;
+  const full = `${device} · ${(output.sampleRate / 1000).toFixed(1)} kHz · ${output.bufferFrames} frames · ${ms}${output.fallback ? ` · fell back: ${output.fallback}` : ""}`;
   return (
-    <span className="hint-item" title={output.fallback ? `Fell back: ${output.fallback}` : undefined}>
-      {output.device ?? output.host.toUpperCase()} · {(output.sampleRate / 1000).toFixed(1)} kHz · {output.bufferFrames} · {latency.toFixed(1)} ms{output.measuredRoundTripMs === null ? "" : " measured"}
+    <span className="hint-item hint-output" title={full} aria-label={`Output: ${full}`}>
+      <span className="hint-output-device" aria-hidden="true">{device}</span>
+      <span className="hint-output-ms" aria-hidden="true"> · {ms}</span>
     </span>
   );
 }
 
+/** Running jobs: the first job's name truncates, its percentage and the count of others never do. */
 function Jobs() {
   const jobs = useJobs();
   if (jobs.length === 0) return null;
   const [first, ...rest] = jobs;
+  const percent = first!.fraction === null ? null : `${Math.round(first!.fraction * 100)}%`;
   return (
-    <span className="hint-item hint-job" role="status" aria-label={`${jobs.length} job${jobs.length === 1 ? "" : "s"} running`}>
+    <span className="hint-item hint-job" role="status" aria-label={`${jobs.length} job${jobs.length === 1 ? "" : "s"} running: ${first!.label}${percent ? ` ${percent}` : ""}`}>
       <span className="hint-job-bar" aria-hidden="true"><span style={{ width: `${Math.round((first!.fraction ?? 0) * 100)}%` }} data-indeterminate={first!.fraction === null || undefined} /></span>
-      {first!.label}{first!.fraction === null ? "" : ` ${Math.round(first!.fraction * 100)}%`}{rest.length > 0 ? ` · +${rest.length}` : ""}
+      <span className="hint-job-label" aria-hidden="true" title={first!.label}>{first!.label}</span>
+      {percent ? <span className="hint-job-percent" aria-hidden="true">{percent}</span> : null}
+      {rest.length > 0 ? <span className="hint-job-percent" aria-hidden="true">+{rest.length}</span> : null}
     </span>
   );
 }
@@ -130,7 +149,7 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
   const { studio } = useServices();
   const hints = useShellHints();
   const spoken = useStore(hints.spoken, (value) => value);
-  const control = useControlHint();
+  const control = useControlHint(workspace);
   const notice = useStudio((state) => state.notice);
 
   useEffect(() => {
@@ -152,6 +171,7 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
         {left ? <span className="hint-text">{spoken ? <Icon name="help" size={14} /> : null}{left}</span> : <IdleClock />}
       </div>
       <div className="hint-centre" role="status" aria-live="polite">
+        <RestoreDecks />
         {notice ? (
           <span className="hint-notice">
             <Icon name="warning" size={14} />

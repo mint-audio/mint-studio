@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-setup-record-consent"
+description = "Enables the setup_record_consent command without any pre-configured scope."
+commands.allow = ["setup_record_consent"]
+
+[[permission]]
+identifier = "deny-setup-record-consent"
+description = "Denies the setup_record_consent command without any pre-configured scope."
+commands.deny = ["setup_record_consent"]

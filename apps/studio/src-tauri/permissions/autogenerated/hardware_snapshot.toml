@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hardware-snapshot"
+description = "Enables the hardware_snapshot command without any pre-configured scope."
+commands.allow = ["hardware_snapshot"]
+
+[[permission]]
+identifier = "deny-hardware-snapshot"
+description = "Denies the hardware_snapshot command without any pre-configured scope."
+commands.deny = ["hardware_snapshot"]

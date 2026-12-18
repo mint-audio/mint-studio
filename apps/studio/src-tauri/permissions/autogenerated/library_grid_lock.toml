@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-grid-lock"
+description = "Enables the library_grid_lock command without any pre-configured scope."
+commands.allow = ["library_grid_lock"]
+
+[[permission]]
+identifier = "deny-library-grid-lock"
+description = "Denies the library_grid_lock command without any pre-configured scope."
+commands.deny = ["library_grid_lock"]

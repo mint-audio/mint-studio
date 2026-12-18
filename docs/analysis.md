@@ -9,7 +9,7 @@ Contract owner: `analysis`. Status: **Contract v1 (reviewed: no)**. Plan: [ADR 0
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | `1`. Another value is not read; the track is re-analysed. |
-| `analysis_version` | Integer, the crate's `ANALYSIS_VERSION` when written (`3` today). Bumped whenever any output for the same PCM and models changes. |
+| `analysis_version` | Integer, the crate's `ANALYSIS_VERSION` when written (`4` today). Bumped whenever any output for the same PCM and models changes. |
 | `track_hash` | The stems cache hash: SHA-256 of the decoded interleaved f32 PCM, exactly `DecodedTrack.track_hash` from `audio::decode_track`. |
 | `decode_sample_rate`, `duration_seconds` | Of the decoded PCM. |
 | `analysed_at` | RFC 3339 UTC. |
@@ -24,12 +24,7 @@ Contract owner: `analysis`. Status: **Contract v1 (reviewed: no)**. Plan: [ADR 0
 
 ### Metre
 
-`mix::analysis` decides 3 or 4 beats per bar and is not reliable on its own: it calls generated 4/4 drums at 90 bpm (every fourth kick louder) 3/4, and the same drums with every third kick louder 4/4. For a steady DSP grid (`trust ≥ SURE`) this crate checks the metre against the beats' own accents, the RMS level of the 50 ms after each beat:
-
-- The bar is **3** when the loudest of the three beat positions averages at least 15 % of the mean beat level above the three positions' mean, and stands out more than 1.5 times as much as the loudest of four positions does (the waltz rule of `mix::analysis`). The bar then starts on `mix::analysis`'s downbeat if it also said 3, else on that loud position.
-- Otherwise the bar is **4**. If `mix::analysis` said 4, its downbeat stays (it weighs the bass and chord changes too); if it said 3, the bar starts on the loudest of four positions when that clears the same 15 %, else on `mix::analysis`'s downbeat.
-
-A grid below `SURE` keeps `mix::analysis`'s metre. The neural grid takes its bar length from the model's downbeats (3 when more bars are 3 beats long than 4, else 4). Once `mix::analysis` no longer reports 3 for 4/4 material the 3-to-4 correction no longer changes any grid and can be removed; the waltz rule stays.
+The DSP grid takes `mix::analysis`'s metre as it is: 3 or 4 beats per bar and its downbeat (`crates/mix/tests/beats.rs` covers 4/4 clicks, four-on-the-floor and breakbeats, and waltzes, at 90 to 174 bpm). The neural grid takes its bar length from the model's downbeats (3 when more bars are 3 beats long than 4, else 4).
 
 ### Sections
 
@@ -114,7 +109,7 @@ Total size `32 + lanes × (detail_bins + overview_bins)`; a file of another size
 ## Rust API
 
 ```rust
-pub const ANALYSIS_VERSION: u32;                  // 3
+pub const ANALYSIS_VERSION: u32;                  // 4
 pub enum Input { Path { path: PathBuf, track_hash: Option<String> }, Decoded(Arc<DecodedTrack /* stems: { pcm: PcmBuffer, track_hash } */>) }
 pub struct Options { target_lufs: f64 /* -10 */, voice: Option<StemsRef /* {model_id} */>, force: bool }
 pub struct Control { progress: Box<dyn Fn(Stage, f32) + Send + Sync>, waveform_ready: Box<dyn Fn(&str) + Send + Sync>, cancel: CancelToken }
@@ -152,7 +147,7 @@ impl Cache { result, waveform_mix(h) -> Option<Vec<u8>>, waveform_stems(h, model
 
 | Part | Now | With ADR 0006 models |
 | --- | --- | --- |
-| Beats, downbeats, tempo | `mix::analysis::analyse` (port of Mint v3 with Studio's tempo fixes), with this crate's double-time check (a steady grid at or below 100 bpm whose half-beats hit onsets at least 0.7 as strong as its beats is refitted at double tempo and kept if still `SURE`) and [metre](#metre) check | `beat-this-small0` beat and downbeat activations → peak picking → `mix::grid::fit` with the first downbeat; same `trust`, `SURE` and output shape; `source: neural` |
+| Beats, downbeats, tempo | `mix::analysis::analyse` (port of Mint v3 with Studio's tempo fixes), as it reports them (tempo and [metre](#metre) included) | `beat-this-small0` beat and downbeat activations → peak picking → `mix::grid::fit` with the first downbeat; same `trust`, `SURE` and output shape; `source: neural` |
 | Key | This crate's HPCP (`key.rs`, about 0.19 s frames, 50 Hz–5 kHz) against Krumhansl–Kessler profiles; not `mix::analysis`'s chroma, whose key estimate is private and missing when it finds no beat | **Not built.** `keycnn` needs a constant-Q front end that matches its reference, and the crate has none. The key is always `dsp`, `models.key` always `null`, and `Installed.key` always `None` |
 | Sections, energy, loudness, waveform | DSP | DSP |
 

@@ -1,0 +1,24 @@
+/* Tabs: an underline marks the selected tab, with bold text, so colour is not the only signal. */
+.studio-tabs { display: flex; flex-direction: column; min-height: 0; }
+.studio-tablist { display: flex; gap: var(--studio-space-1); border-bottom: 1px solid var(--studio-line); overflow-x: auto; scrollbar-width: none; }
+.studio-tab {
+  position: relative; display: inline-flex; align-items: center; gap: var(--studio-space-2); min-height: 2rem; padding: 0 var(--studio-space-3);
+  font: 400 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font); white-space: nowrap; color: var(--studio-muted);
+  background: transparent; border: 0; border-radius: var(--studio-radius-control) var(--studio-radius-control) 0 0; cursor: pointer;
+  transition: color var(--studio-motion-fast) var(--studio-ease), background var(--studio-motion-fast) var(--studio-ease);
+}
+.studio-tab::after { content: ""; position: absolute; left: var(--studio-space-2); right: var(--studio-space-2); bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: transparent; }
+.studio-tab:hover:not(:disabled) { color: var(--studio-text); background: var(--studio-hover); }
+.studio-tab[aria-selected="true"] { font-weight: 600; color: var(--studio-text); }
+.studio-tab[aria-selected="true"]::after { background: var(--studio-accent); }
+.studio-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+.studio-tab:focus-visible { outline: var(--studio-focus-ring); outline-offset: -2px; }
+.studio-tab-badge {
+  display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.125rem; padding: 0 var(--studio-space-1); box-sizing: border-box;
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
+  background: var(--studio-elevated); border-radius: var(--studio-radius-pill);
+}
+.studio-tabpanel { flex: 1; min-height: 0; padding-top: var(--studio-space-3); }
+.studio-tabpanel:focus-visible { outline: var(--studio-focus-ring); outline-offset: -2px; }
+.studio-tabs[data-size="booth"] .studio-tab { min-height: var(--studio-target-booth); font-size: var(--studio-text-md); }
+@media (forced-colors: active) { .studio-tab[aria-selected="true"]::after { background: Highlight; } }

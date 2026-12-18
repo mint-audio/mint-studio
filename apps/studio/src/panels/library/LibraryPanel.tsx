@@ -3,62 +3,38 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ControlResponse } from "../../bridge/control";
 import type { DeckId } from "../../bridge/engine";
 import type { PluginInfo } from "../../bridge/host";
-import { TRACK_COLOURS, type CrateKind, type CrateNode, type LibraryTrack, type Rating, type SmartRules, type SortField, type SortKey, type TrackColour, type Uid } from "../../bridge/library";
+import { TRACK_COLOURS, type CrateKind, type CrateNode, type LibraryTrack, type Rating, type SmartRules, type SortField, type SortKey, type Uid } from "../../bridge/library";
 import { allowedIn, commandSpec } from "../../commands/registry";
-import { DECK_LETTER, ratioSemitones } from "../../components/format";
+import { DECK_LETTER } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { usePlugins } from "../../components/usePlugins";
 import { useServices, useStore, useStudio } from "../../services";
 import { audibleDecks } from "../../shell/audible";
-import { masterDeck } from "../../state/studio";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
 import { COLOUR_NAME, Swatch } from "./cells";
 import { ClipList } from "./ClipList";
 import { ColumnChooser } from "./ColumnChooser";
 import { columnSpec, BOOTH_COLUMNS, type ColumnId } from "./columns";
 import { jobTracker } from "./jobs";
-import { shifted, keyText } from "./keys";
+import { keyText } from "./keys";
 import { Menu, type MenuItem } from "./Menu";
-import { libraryUi, sameNode, type LibraryNode, type LibraryUi, type RailOptions } from "./model";
+import { libraryUi, NO_FILTERS, sameNode, type LibraryNode, type LibraryUi, type RailOptions } from "./model";
 import { Popover } from "./Popover";
-import { buildQuery, filtered, type Reference } from "./query";
-import { RuleEditor } from "./RuleEditor";
+import { buildQuery, filtered } from "./query";
+import { heardKey, referenceDeck, useDeckFacts, useLibraryTrack } from "./reference";
+import { RuleEditor, RuleSummary } from "./RuleEditor";
 import { SEARCH_PREFIXES } from "./search";
 import { SourceTree, type TreeEdits } from "./SourceTree";
 import { SuggestionsRail, type Outgoing } from "./SuggestionsRail";
 import { TagBar } from "./TagBar";
 import { TagPicker } from "./TagPicker";
-import { ROW_HEIGHT, TrackTable, type TableEdits } from "./TrackTable";
-import { loadBlocker, useLibraryActions } from "./useLibraryActions";
+import { ROW_HEIGHT, TrackTable, type TableEdits, type TableReference } from "./TrackTable";
+import { fileMissing, loadBlocker, useLibraryActions } from "./useLibraryActions";
 import { useClips, useCrateTree, useHistorySessions, useSourceAuth, useTagCatalog } from "./useLibraryData";
 import { usePagedTracks } from "./usePagedTracks";
 
 const SEARCH_DEBOUNCE_MS = 150;
-
-/** The master deck's facts the library measures against, as one string so the store selector keeps its identity. */
-function referenceOf(state: Parameters<typeof masterDeck>[0], deck: DeckId | null): string {
-  if (deck === null) return "";
-  const slot = state.decks[deck];
-  if (slot.stage === "empty" || !slot.trackUid && !slot.track) return "";
-  const key = slot.analysis?.key ?? null;
-  const semitones = slot.transport.keylock ? slot.transport.pitchSemitones : slot.transport.pitchSemitones + ratioSemitones(slot.transport.tempoRatio);
-  return JSON.stringify({
-    deck, uid: slot.trackUid, title: slot.track?.title ?? null, playing: slot.transport.playing, pitch: Math.round(semitones * 10) / 10,
-    bpm: slot.transport.bpm, beatsPerBar: slot.transport.beatsPerBar, key: key ? shifted({ tonic: key.tonic, mode: key.mode }, semitones) : null,
-  });
-}
-
-interface ReferenceFacts {
-  readonly deck: DeckId;
-  readonly uid: Uid | null;
-  readonly title: string | null;
-  readonly playing: boolean;
-  readonly pitch: number;
-  readonly bpm: number | null;
-  readonly beatsPerBar: number;
-  readonly key: { tonic: number; mode: "major" | "minor" } | null;
-}
 
 const uniqueName = (taken: readonly string[], base: string) => {
   const lower = new Set(taken.map((name) => name.toLowerCase()));
@@ -95,10 +71,12 @@ export function LibraryPanel() {
   const audibleKey = useStudio((state) => audibleDecks(state).join(","));
   const audible = useMemo(() => new Set(audibleKey ? audibleKey.split(",").map(Number) as DeckId[] : []), [audibleKey]);
   const focusDeck = useStore(view, (state) => state.focusDeck);
-  const masterText = useStudio((state) => referenceOf(state, masterDeck(state)));
-  const focusText = useStudio((state) => referenceOf(state, focusDeck));
-  const master = useMemo(() => (masterText ? (JSON.parse(masterText) as ReferenceFacts) : null), [masterText]);
-  const focused = useMemo(() => (focusText ? (JSON.parse(focusText) as ReferenceFacts) : null), [focusText]);
+  const master = useDeckFacts(useStudio(referenceDeck));
+  const focused = useDeckFacts(focusDeck);
+  const masterTrack = useLibraryTrack(master?.uid ?? null);
+  const masterKey = master ? heardKey(master, masterTrack) : null;
+  const outgoingFacts = variant === "studio" && focused?.uid ? focused : master;
+  const outgoingTrack = useLibraryTrack(outgoingFacts?.uid ?? null);
   const [search, setSearch] = useState(ui.search);
   const searchInput = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ label: string; items: readonly MenuItem[]; at: { x: number; y: number } } | null>(null);
@@ -120,15 +98,22 @@ export function LibraryPanel() {
     if (event.type === "library.recovered") setRecovered(event.corrupt_copy);
   }), [library]);
 
-  const reference: Reference & { name: string | null } = {
-    key: master?.key ?? null, bpm: master?.bpm ?? null, name: master ? `deck ${DECK_LETTER[master.deck]}` : null,
-  };
+  const tableDecks = useMemo((): readonly DeckId[] => (visible.length === 4 ? [3, 1, 2, 4] : [1, 2]), [visible.length]);
+  const reference = useMemo((): TableReference => ({
+    key: masterKey?.key ?? null, bpm: master?.bpm ?? null, name: master ? `deck ${DECK_LETTER[master.deck]}` : null,
+  }), [master, masterKey?.key]);
   const node = ui.node;
   const nodeSource: PluginInfo | null = node.kind === "source" ? sources?.find((plugin) => plugin.id === node.plugin) ?? null : null;
   const crates = tree.kind === "ready" ? tree.value.nodes : [];
   const crateNode = node.kind === "crate" ? crates.find((one) => one.uid === node.uid) ?? null : null;
   const sourceBlocked = node.kind === "source" && (!nodeSource || !["ready", "degraded"].includes(nodeSource.lifecycle) || (auth[nodeSource.id] && auth[nodeSource.id]!.state !== "signed-in"));
   const built = buildQuery(ui, catalog, reference);
+  // A fit filter that is on while the deck has no key or tempo yet filters nothing: say so rather than show everything silently.
+  const deckName = master ? `Deck ${DECK_LETTER[master.deck]}` : null;
+  const unmet = [
+    ...(ui.keyFits && deckName && !reference.key ? [`Key fits is waiting: ${deckName} has no key yet`] : []),
+    ...(ui.bpmNear && deckName && !reference.bpm ? [`BPM near is waiting: ${deckName} has no tempo yet`] : []),
+  ];
   const listing = node.kind !== "clips" && !sourceBlocked && !(node.kind === "source" && !auth[node.plugin]) && !(node.kind === "crate" && tree.kind !== "ready");
   const paged = usePagedTracks(library, listing ? built.query : null);
   const columns = variant === "booth" ? BOOTH_COLUMNS : ui.columns;
@@ -188,7 +173,7 @@ export function LibraryPanel() {
       }),
       commands.provide("library_reveal", ({ track }) => {
         setSearch("");
-        update({ node: { kind: "all" }, search: "", tags: {}, keyFits: false, bpmNear: false, colours: [], sort: [], active: 0, selected: [], scrollTop: 0 });
+        update({ ...NO_FILTERS, node: { kind: "all" }, sort: [], active: 0, selected: [], scrollTop: 0 });
         setReveal(track);
       }),
     ];
@@ -269,15 +254,21 @@ export function LibraryPanel() {
       items.push({ id: "tags", label: `${label("track.tag", "Tag")}…`, onSelect: () => menuReturn.current && setPopover({ kind: "tags", anchor: menuReturn.current, tracks }) });
     }
     if (allowed("analysis.run")) {
-      items.push({ id: "analyse", label: label("analysis.run", "Analyse"), detail: tracks.length > 1 ? `${tracks.length} tracks` : undefined, onSelect: () => void actions.analyse(uids) });
-      if (tracks.some((track) => track.analysis)) items.push({ id: "reanalyse", label: `${label("analysis.run", "Analyse")} again`, onSelect: () => void actions.analyse(uids, true) });
+      // Analysis reads the file: a missing one cannot be analysed until it is relocated.
+      const present = tracks.filter((track) => !fileMissing(track)).map((track) => track.uid);
+      const none = present.length === 0;
+      const detail = none ? "File missing" : present.length > 1 ? `${present.length} tracks` : present.length < tracks.length ? "1 track" : undefined;
+      items.push({ id: "analyse", label: label("analysis.run", "Analyse"), detail, disabled: none, onSelect: () => void actions.analyse(present) });
+      if (tracks.some((track) => track.analysis)) {
+        items.push({ id: "reanalyse", label: `${label("analysis.run", "Analyse")} again`, disabled: none, detail: none ? "File missing" : undefined, onSelect: () => void actions.analyse(present, true) });
+      }
     }
     if (allowed("stems.split")) {
       const loadable = tracks.filter((track) => !loadBlocker(plugins, track));
       items.push({ id: "split", label: label("stems.split", "Prepare stems"), disabled: loadable.length === 0, detail: loadable.length === 0 ? "Not loadable" : undefined, onSelect: () => void actions.splitStems(loadable) });
     }
     if (one && allowed("view.editor")) items.push({ id: "editor", label: label("view.editor", "Open track editor"), onSelect: () => void run("Editor", "view.editor", { track: one.uid }) });
-    if (one && (one.flags.missing) && variant === "studio") items.push({ id: "relocate", label: `${label("track.relocate", "Relocate file")}…`, onSelect: () => void actions.relocate(one) });
+    if (one && fileMissing(one) && variant === "studio") items.push({ id: "relocate", label: `${label("track.relocate", "Relocate file")}…`, onSelect: () => void actions.relocate(one) });
     if (variant === "studio" && commandSpec("track.remove") && allowedIn(commandSpec("track.remove")!, workspace)) {
       items.push({ id: "remove", label: label("track.remove", "Remove from library"), hold: true, detail: "Hold", onSelect: () => void run("Library", "track.remove", { uids }) });
     }
@@ -292,17 +283,26 @@ export function LibraryPanel() {
     setMenu({ label: send ? "Send to" : `${tracks.length === 1 ? tracks[0]!.meta.title : `${tracks.length} tracks`}`, items: send ? [...sendItems(tracks), pad] : rowMenu(tracks), at });
   };
 
+  // One creation at a time: a second press (or Enter landing on the button) waits for the first, so default names never collide.
+  const [creating, setCreating] = useState(false);
+  // Names just created, until the tree lists them, so a quick second press cannot pick the same default.
+  const createdNames = useRef(new Set<string>());
   const createNode = async (kind: CrateKind) => {
+    if (creating) return;
     const parent = crateNode?.kind === "folder" ? crateNode.uid : null;
-    const name = uniqueName(crates.filter((one) => one.parent === parent).map((one) => one.name), kind === "folder" ? "New folder" : kind === "smart" ? "New smart crate" : "New crate");
-    const response = kind === "smart"
-      ? await run("Library", "crate.create_smart", { name, parent, smart: { rules: { match: "all", rules: [{ field: "bpm", op: "between", value: [120, 128] }] } } satisfies SmartRules })
-      : await run("Library", "crate.create", { name, kind, parent });
+    for (const listed of crates) createdNames.current.delete(listed.name);
+    const name = uniqueName([...crates.filter((one) => one.parent === parent).map((one) => one.name), ...createdNames.current], kind === "folder" ? "New folder" : kind === "smart" ? "New smart crate" : "New crate");
+    setCreating(true);
+    const response = await (kind === "smart"
+      ? run("Library", "crate.create_smart", { name, parent, smart: { rules: { match: "all", rules: [{ field: "bpm", op: "between", value: [120, 128] }] } } satisfies SmartRules })
+      : run("Library", "crate.create", { name, kind, parent })).finally(() => setCreating(false));
     if (!response.ok) return;
     const created = response.result as CrateNode;
+    createdNames.current.add(created.name);
     if (parent) update({ expanded: [...new Set([...store.get().expanded, parent])] });
+    // Every new node is named in place first (its default name selected); a smart crate also opens its rules beside the list.
     if (kind === "smart") update({ node: { kind: "crate", uid: created.uid }, editing: created.uid, selected: [], active: 0, scrollTop: 0 });
-    else setRenaming(created.uid);
+    setRenaming(created.uid);
   };
 
   const treeEdits: TreeEdits | null = variant === "studio" ? {
@@ -361,7 +361,7 @@ export function LibraryPanel() {
   };
 
   const content = () => {
-    if (node.kind === "clips") return <ClipList clips={clips} onRetry={() => setClipsAttempt((now) => now + 1)} variant={variant} actions={actions} />;
+    if (node.kind === "clips") return <ClipList clips={clips} search={ui.search} onRetry={() => setClipsAttempt((now) => now + 1)} variant={variant} actions={actions} />;
     if (node.kind === "source") {
       if (sources === null) return <Skeleton label="Loading sources" lines={8} />;
       if (!nodeSource) return <StateBlock kind="unavailable" title="This source is not installed" detail="Install or turn on a source plugin in Plugins." />;
@@ -407,7 +407,7 @@ export function LibraryPanel() {
       if (filtered(built)) {
         return (
           <StateBlock kind="empty" title="No results" detail={built.search.problems.length > 0 ? built.search.problems.join(" · ") : "Nothing in this view matches the search and filters."}>
-            <button type="button" className="studio-button" onClick={() => { setSearch(""); update({ search: "", tags: {}, keyFits: false, bpmNear: false, colours: [] }); }}>Clear search and filters</button>
+            <button type="button" className="studio-button" onClick={() => { setSearch(""); update({ ...NO_FILTERS, active: 0, scrollTop: 0 }); }}>Clear search and filters</button>
           </StateBlock>
         );
       }
@@ -452,7 +452,7 @@ export function LibraryPanel() {
         catalog={catalog}
         plugins={plugins}
         jobs={jobs}
-        decks={visible.length === 4 ? [3, 1, 2, 4] : [1, 2]}
+        decks={tableDecks}
         audible={audible}
         actions={actions}
         edits={tableEdits}
@@ -461,14 +461,15 @@ export function LibraryPanel() {
     );
   };
 
-  const selectedTracks = paged.rows.filter((row) => ui.selected.includes(row.uid));
+  const selectedSet = new Set(ui.selected);
+  const selectedTracks = ui.selected.length === 0 ? [] : paged.rows.filter((row) => selectedSet.has(row.uid));
   const runningAnalysis = Object.values(jobs.analysis).filter((job) => job.state !== "failed").length;
   const runningStems = Object.values(jobs.stems).filter((job) => job.state !== "failed").length;
-  const outgoing: Outgoing | null = (() => {
-    const source = variant === "studio" && focused?.uid ? focused : master;
-    if (!source) return null;
-    return { deck: source.deck, track: source.uid, title: source.title, playing: source.playing, pitch: source.pitch, bpm: source.bpm, beatsPerBar: source.beatsPerBar };
-  })();
+  const outgoing: Outgoing | null = outgoingFacts ? {
+    deck: outgoingFacts.deck, track: outgoingFacts.uid, title: outgoingFacts.title, playing: outgoingFacts.playing, pitch: outgoingFacts.semitones,
+    bpm: outgoingFacts.bpm, beatsPerBar: outgoingFacts.beatsPerBar,
+    analysedAt: outgoingTrack && outgoingTrack.uid === outgoingFacts.uid ? outgoingTrack.analysis?.analyzed_at ?? null : null,
+  } : null;
 
   const tree$ = (
     <SourceTree
@@ -489,7 +490,7 @@ export function LibraryPanel() {
     />
   );
 
-  const masterLine = master ? `${DECK_LETTER[master.deck]} · ${master.key ? keyText(master.key, ui.keyNotation) : "key ?"} · ${master.bpm ? master.bpm.toFixed(1) : "—"} BPM` : null;
+  const masterLine = master ? `${DECK_LETTER[master.deck]} · ${masterKey ? `${keyText(masterKey.key, ui.keyNotation)}${masterKey.source === "tags" ? " (tag)" : ""}` : "no key yet"} · ${master.bpm ? master.bpm.toFixed(1) : "—"} BPM` : null;
 
   return (
     <PanelBody label="Library" className="library">
@@ -511,9 +512,9 @@ export function LibraryPanel() {
         {variant === "studio" ? (
           <nav className="lib-side" aria-label="Library tree">
             <div className="lib-side-tools" role="toolbar" aria-label="New">
-              <button type="button" className="studio-button studio-button-ghost" disabled={!allowed("crate.create") || readOnly} onClick={() => void createNode("crate")} title="New crate"><Icon name="plus" size={14} /> Crate</button>
-              <button type="button" className="studio-button studio-button-ghost" disabled={!allowed("crate.create") || readOnly} onClick={() => void createNode("folder")} title="New folder"><Icon name="plus" size={14} /> Folder</button>
-              <button type="button" className="studio-button studio-button-ghost" disabled={!allowed("crate.create_smart") || readOnly} onClick={() => void createNode("smart")} title="New smart crate"><Icon name="plus" size={14} /> Smart</button>
+              <button type="button" className="studio-button studio-button-ghost" disabled={!allowed("crate.create") || readOnly || creating} onClick={() => void createNode("crate")} title="New crate"><Icon name="plus" size={14} /> Crate</button>
+              <button type="button" className="studio-button studio-button-ghost" disabled={!allowed("crate.create") || readOnly || creating} onClick={() => void createNode("folder")} title="New folder"><Icon name="plus" size={14} /> Folder</button>
+              <button type="button" className="studio-button studio-button-ghost" disabled={!allowed("crate.create_smart") || readOnly || creating} onClick={() => void createNode("smart")} title="New smart crate"><Icon name="plus" size={14} /> Smart</button>
             </div>
             {tree$}
           </nav>
@@ -535,7 +536,7 @@ export function LibraryPanel() {
                 className="search-input"
                 type="search"
                 value={search}
-                placeholder="Search, or artist: bpm:120-126 key:8A~ tag:"
+                placeholder={node.kind === "clips" ? "Search clips" : "Search · bpm:124 key:8A~ tag:"}
                 aria-describedby="lib-search-help"
                 onChange={(event) => setSearch(event.target.value)}
                 onKeyDown={(event) => {
@@ -548,11 +549,13 @@ export function LibraryPanel() {
                   }
                 }}
               />
-              <kbd aria-hidden="true">Ctrl F</kbd>
+              {variant === "studio" ? <kbd aria-hidden="true">Ctrl F</kbd> : null}
             </label>
             <span id="lib-search-help" className="visually-hidden">Field prefixes: {SEARCH_PREFIXES.join(", ")}</span>
             <span className="lib-count" role="status" aria-live="polite">
-              {paged.status.kind === "ready" && node.kind !== "clips" && listing ? `${paged.total.toLocaleString()} ${paged.total === 1 ? "track" : "tracks"}` : ""}
+              {node.kind === "clips"
+                ? clips.kind === "ready" ? `${clips.value.length.toLocaleString()} ${clips.value.length === 1 ? "clip" : "clips"}` : ""
+                : paged.status.kind === "ready" && listing ? `${paged.total.toLocaleString()} ${paged.total === 1 ? "track" : "tracks"}` : ""}
             </span>
             {variant === "studio" ? (
               <>
@@ -561,40 +564,38 @@ export function LibraryPanel() {
                 </button>
                 {!ui.rail.open ? (
                   <button type="button" className="studio-button studio-button-ghost" aria-label="Show suggestions" title="Show suggestions" onClick={() => update({ rail: { ...ui.rail, open: true } })}>
-                    <Icon name="automix" size={16} />
+                    <Icon name="left" size={16} />
                   </button>
                 ) : null}
               </>
             ) : null}
           </div>
-          <p className="lib-problems" role="status">{built.search.problems.length > 0 ? built.search.problems.join(" · ") : ""}</p>
-          <div className="lib-filterline">
-            {node.kind !== "clips" ? (
+          <p className="lib-problems" role="status">{[...built.search.problems, ...unmet].join(" · ")}</p>
+          {node.kind !== "clips" ? (
+            <div className="lib-filterline">
               <TagBar
                 catalog={catalog}
                 tags={ui.tags}
                 onTags={(next) => update({ tags: next, active: 0, scrollTop: 0 })}
                 against={master ? `deck ${DECK_LETTER[master.deck]}` : null}
+                keyKnown={reference.key !== null}
+                bpmKnown={reference.bpm !== null}
                 keyFits={ui.keyFits}
                 bpmNear={ui.bpmNear}
                 onKeyFits={(keyFits) => update({ keyFits, active: 0, scrollTop: 0 })}
                 onBpmNear={(bpmNear) => update({ bpmNear, active: 0, scrollTop: 0 })}
-                colourFacets={paged.facets.colour}
-                colours={ui.colours}
-                onColours={(colours) => update({ colours: colours as TrackColour[], active: 0, scrollTop: 0 })}
+                facets={paged.facets}
+                chosen={{ bpms: ui.bpms, keys: ui.keys, colours: ui.colours }}
+                onChosen={(chosen) => update({ ...chosen, active: 0, scrollTop: 0 })}
+                notation={ui.keyNotation}
+                large={variant === "booth"}
               />
-            ) : <span className="lib-grow" />}
-            {variant === "studio" ? (
-              <div className="lib-batch" role="group" aria-label="Selected tracks">
-                <button type="button" className="studio-button" disabled={selectedTracks.length === 0 || !allowed("analysis.run")} onClick={() => void actions.analyse(selectedTracks.map((track) => track.uid))}>
-                  <Icon name="wave" size={14} /> {label("analysis.run", "Analyse")}{selectedTracks.length > 1 ? ` ${selectedTracks.length}` : ""}
-                </button>
-                <button type="button" className="studio-button" disabled={selectedTracks.length === 0 || !allowed("stems.split")} onClick={() => void actions.splitStems(selectedTracks.filter((track) => !loadBlocker(plugins, track)))}>
-                  <Icon name="stems" size={14} /> Split stems{selectedTracks.length > 1 ? ` ${selectedTracks.length}` : ""}
-                </button>
-              </div>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
+          {crateNode?.kind === "smart" && !(variant === "studio" && ui.editing === crateNode.uid) ? (
+            <RuleSummary crate={crateNode} total={paged.status.kind === "ready" && listing ? paged.total : null} context={{ tags: catalog, sources: sources ?? [], crates }}
+              onEdit={variant === "studio" ? () => update({ editing: crateNode.uid }) : null} />
+          ) : null}
           {variant === "studio" && ui.editing && crateNode?.uid === ui.editing && crateNode.kind === "smart" ? (
             <RuleEditor
               key={crateNode.uid}
@@ -608,18 +609,37 @@ export function LibraryPanel() {
             />
           ) : null}
           <div className="lib-content">{content()}</div>
-          <div className="lib-foot" aria-hidden={variant === "booth" || undefined}>
-            {variant === "studio" ? (
-              <>
-                <span>{ui.selected.length > 0 ? `${ui.selected.length} selected` : ""}</span>
-                {runningAnalysis > 0 ? <span>Analysing {runningAnalysis}</span> : null}
-                {runningStems > 0 ? <span>Splitting {runningStems}</span> : null}
-                {masterLine ? <span className="lib-foot-master">Against {masterLine}</span> : null}
-                <span className="lib-grow" />
-                <span className="lib-keys"><kbd>Enter</kbd> free deck · <kbd>Shift ←/→</kbd> {DECK_LETTER[actions.pair()[0]]}/{DECK_LETTER[actions.pair()[1]]} · <kbd>Ctrl Enter</kbd> send to · <kbd>Ctrl 0–5</kbd> rate</span>
-              </>
-            ) : null}
-          </div>
+          {variant === "studio" ? (
+            <div className="lib-foot">
+              {selectedTracks.length > 0 ? (
+                <div className="lib-selection" role="group" aria-label={`${selectedTracks.length} selected`}>
+                  <span className="lib-selection-count">{selectedTracks.length.toLocaleString()} selected</span>
+                  <button type="button" className="lib-foot-button" disabled={!allowed("analysis.run") || selectedTracks.every(fileMissing)} title={selectedTracks.every(fileMissing) ? "File missing: relocate it first" : undefined}
+                    onClick={() => void actions.analyse(selectedTracks.filter((track) => !fileMissing(track)).map((track) => track.uid))}>
+                    <Icon name="wave" size={13} /> {label("analysis.run", "Analyse")}
+                  </button>
+                  <button type="button" className="lib-foot-button" disabled={!allowed("stems.split")} onClick={() => void actions.splitStems(selectedTracks.filter((track) => !loadBlocker(plugins, track)))}>
+                    <Icon name="stems" size={13} /> Split stems
+                  </button>
+                  <button type="button" className="lib-foot-button" onClick={(event) => {
+                    const box = event.currentTarget.getBoundingClientRect();
+                    menuReturn.current = event.currentTarget;
+                    setMenu({ label: "Send to", items: [...sendItems(selectedTracks)], at: { x: box.left, y: box.top - 8 } });
+                  }}>
+                    Send to…
+                  </button>
+                  <button type="button" className="lib-foot-button" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={() => update({ selected: [] })}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+              ) : <span className="lib-selection-count">No selection</span>}
+              {runningAnalysis > 0 ? <span className="lib-foot-job"><span className="lib-foot-dot" aria-hidden="true" />Analysing {runningAnalysis}</span> : null}
+              {runningStems > 0 ? <span className="lib-foot-job"><span className="lib-foot-dot" aria-hidden="true" />Splitting {runningStems}</span> : null}
+              <span className="lib-grow" />
+              {masterLine ? <span className="lib-foot-master">Against {masterLine}</span> : null}
+              <span className="lib-keys"><kbd>Enter</kbd> load · <kbd>Shift ←/→</kbd> {DECK_LETTER[actions.pair()[0]]}/{DECK_LETTER[actions.pair()[1]]} · <kbd>Ctrl Enter</kbd> send to</span>
+            </div>
+          ) : null}
         </div>
         {variant === "booth" || ui.rail.open ? (
           <SuggestionsRail
@@ -631,6 +651,8 @@ export function LibraryPanel() {
             actions={actions}
             audible={audible}
             loadable={(track) => loadBlocker(plugins, track)}
+            job={outgoing?.track ? jobs.analysis[outgoing.track] : undefined}
+            deckAnalysing={jobs.deckJobs > 0}
           />
         ) : null}
       </div>
@@ -650,7 +672,7 @@ export function LibraryPanel() {
       {popover?.kind === "tags" && catalog ? (
         <Popover anchor={popover.anchor} label="Tags" onClose={() => setPopover(null)}>
           <TagPicker
-            tracks={paged.rows.filter((row) => popover.tracks.some((track) => track.uid === row.uid))}
+            tracks={popover.tracks.map((track) => paged.rows[paged.indexOf(track.uid)] ?? track)}
             catalog={catalog}
             onChange={(tag, on) => void run("Library", "track.tag", { uids: popover.tracks.map((track) => track.uid), ...(on ? { add: [tag] } : { remove: [tag] }) })}
             onCreate={(category, name) => void run("Library", "library.tag.create", { category, name }).then((response) => {

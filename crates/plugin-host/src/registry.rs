@@ -722,8 +722,8 @@ impl Scan<'_> {
             return Err(client.violation("library.scan set `reset` on a page other than the first".into()));
         }
         self.first_page = false;
-        self.cursor = raw.next;
-        Ok(ScanPage { tracks: raw.tracks, removed: raw.removed, reset: raw.reset, restarted, watermark: raw.watermark })
+        self.cursor = raw.next.clone();
+        Ok(ScanPage { tracks: raw.tracks, removed: raw.removed, reset: raw.reset, restarted, next: raw.next, watermark: raw.watermark })
     }
 }
 

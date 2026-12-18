@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { useServices, useStore } from "../../services";
+import { useHint } from "../../shell/hints";
 import { exportForm, scopeOf, type ExportForm } from "./exportForm";
 import { jobTracker } from "./jobs";
 import { JobStatus } from "./JobStatus";
@@ -41,6 +42,7 @@ function ImportSection() {
   const { system } = services;
   const formStore = exportForm(services);
   const form = useStore(formStore, (state) => state.rbImport);
+  const say = useHint();
   const tracker = jobTracker(services, "rekordbox_import");
   const job = useStore(tracker.view, (state) => state);
   const [tree] = useCrateTree();
@@ -72,7 +74,7 @@ function ImportSection() {
       ...(form.offsetMs !== 0 ? { offset_ms: form.offsetMs } : {}),
       ...(pathMap.length > 0 ? { path_map: pathMap } : {}),
       ...(form.intoFolder ? { into_folder: form.intoFolder } : {}),
-    });
+    }, say);
   };
 
   return (
@@ -157,6 +159,7 @@ function ExportSection() {
   const { system } = services;
   const formStore = exportForm(services);
   const form = useStore(formStore, (state) => state.rbExport);
+  const say = useHint();
   const tracker = jobTracker(services, "rekordbox_export");
   const job = useStore(tracker.view, (state) => state);
   const [pickProblem, setPickProblem] = useState<string | null>(null);
@@ -179,7 +182,7 @@ function ExportSection() {
 
   const start = () => {
     if (!form.path || !scope) return;
-    void tracker.start("library.export_rekordbox", { path: form.path, scope, tags_to_comment: form.tagsToComment });
+    void tracker.start("library.export_rekordbox", { path: form.path, scope, tags_to_comment: form.tagsToComment }, say);
   };
 
   return (
@@ -187,7 +190,7 @@ function ExportSection() {
       <h3 id="rb-export-title">Export to rekordbox</h3>
       <PathLine label="XML file to write" path={form.path} empty="No file chosen" onPick={() => void pick()} disabled={busy} />
       {pickProblem ? <p className="export-line" role="alert" data-tone="bad"><Icon name="warning" size={14} />The file picker failed: {pickProblem}</p> : null}
-      <ScopePicker name="rb-scope" legend="What to export" choice={form.scope} nodes={form.nodes} allowTracks={false} disabled={busy}
+      <ScopePicker legend="What to export" choice={form.scope} nodes={form.nodes} allowTracks={false} disabled={busy}
         onChange={(choice, nodes) => set({ scope: choice === "tracks" ? "all" : choice, nodes })} />
       <label className="export-check">
         <input type="checkbox" checked={form.tagsToComment} disabled={busy} onChange={(event) => set({ tagsToComment: event.target.checked })} />

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-clips-add-captured"
+description = "Enables the library_clips_add_captured command without any pre-configured scope."
+commands.allow = ["library_clips_add_captured"]
+
+[[permission]]
+identifier = "deny-library-clips-add-captured"
+description = "Denies the library_clips_add_captured command without any pre-configured scope."
+commands.deny = ["library_clips_add_captured"]

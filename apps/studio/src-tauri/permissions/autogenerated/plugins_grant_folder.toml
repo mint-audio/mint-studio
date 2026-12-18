@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugins-grant-folder"
+description = "Enables the plugins_grant_folder command without any pre-configured scope."
+commands.allow = ["plugins_grant_folder"]
+
+[[permission]]
+identifier = "deny-plugins-grant-folder"
+description = "Denies the plugins_grant_folder command without any pre-configured scope."
+commands.deny = ["plugins_grant_folder"]

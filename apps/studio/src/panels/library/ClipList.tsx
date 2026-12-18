@@ -11,11 +11,28 @@ import type { LibraryActions } from "./useLibraryActions";
 
 const seconds = (clip: LibraryClip) => clip.frames / clip.sample_rate;
 
+/** "1 beat", "16 beats", "1/2 beat" (a fraction of one beat is read as a part of a beat). */
+export function beatWords(beats: number): string {
+  if (beats > 0 && beats < 1) return `1/${Math.round(1 / beats)} beat`;
+  const shown = Math.round(beats * 100) / 100;
+  return `${shown} ${shown === 1 ? "beat" : "beats"}`;
+}
+
+/** Where a clip came from, in words. */
+export function clipOrigin(clip: LibraryClip): string {
+  if (clip.origin !== "captured") return "Imported";
+  const stems = clip.source?.stems;
+  if (!stems || stems === "mix") return "Captured mix";
+  return stems.length === 1 ? `Captured ${stems[0]}` : `Captured, ${stems.length} stems`;
+}
+
 /**
  * The clip store (DESIGN.md, Library: "Clips"): clips drag onto pads (`clip.load`); Enter or Ctrl+Enter sends the focused clip to the
  * first empty pad, the keyboard's way of dragging.
  */
-export function ClipList({ clips, onRetry, variant, actions }: { clips: Loaded<readonly LibraryClip[]>; onRetry: () => void; variant: "studio" | "booth"; actions: LibraryActions }) {
+export function ClipList({ clips, search, onRetry, variant, actions }: {
+  clips: Loaded<readonly LibraryClip[]>; search: string; onRetry: () => void; variant: "studio" | "booth"; actions: LibraryActions;
+}) {
   const { studio } = useServices();
   const [active, setActive] = useState(0);
   if (clips.kind === "pending") return <Skeleton label="Loading clips" lines={8} />;
@@ -26,8 +43,10 @@ export function ClipList({ clips, onRetry, variant, actions }: { clips: Loaded<r
       </StateBlock>
     );
   }
-  const list = clips.value;
-  if (list.length === 0) return <StateBlock kind="empty" title="No clips yet" detail="Capture from a deck in the pad grid, and the clip lands here." />;
+  if (clips.value.length === 0) return <StateBlock kind="empty" title="No clips yet" detail="Capture from a deck in the pad grid, and the clip lands here." />;
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = words.length === 0 ? clips.value : clips.value.filter((clip) => words.every((word) => clip.name.toLowerCase().includes(word)));
+  if (list.length === 0) return <StateBlock kind="empty" title="No results" detail={`No clip name has “${search.trim()}”.`} />;
 
   const toPad = async (clip: LibraryClip) => {
     if (!studio.has("pad_grid")) return actions.say("This engine does not support the pad grid");
@@ -77,9 +96,9 @@ export function ClipList({ clips, onRetry, variant, actions }: { clips: Loaded<r
           <Swatch colour={clip.colour} />
           <span className="lib-title" title={clip.name}>{clip.name}</span>
           <span className="lib-num">{clip.bpm.toFixed(1)} BPM</span>
-          <span className="lib-num">{clip.beats} beats</span>
+          <span className="lib-num">{beatWords(clip.beats)}</span>
           <span className="lib-num">{seconds(clip).toFixed(1)} s</span>
-          <span className="lib-dim">{clip.origin === "captured" ? (clip.source?.stems === "mix" ? "Captured, mix" : `Captured, ${clip.source?.stems.length ?? 0} stems`) : "Imported"}</span>
+          <span className="lib-text lib-clip-origin">{clipOrigin(clip)}</span>
           <button type="button" tabIndex={-1} className="studio-button lib-clip-send" aria-label={`Send ${clip.name} to the first empty pad`} onClick={(event) => { event.stopPropagation(); void toPad(clip); }}>To pad</button>
         </div>
       ))}

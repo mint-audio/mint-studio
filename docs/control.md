@@ -61,8 +61,8 @@ pub struct McpServer<T: Target>;  // Target: a Local executor or an Attached app
 | `result` | Optional schema of the result; absent means the called owner function's documented output. |
 | `momentary` | Params carry `action` (`press` / `release`); a key sends `press` on key down and `release` on key up; key repeat never re-sends. |
 | `job` | Starts a job; see [Jobs](#jobs). |
-| `paths` | Params naming files or folders and whether they are read or written; checked against the client's grants. |
-| `calls` | `domain:name` of what it runs, for implementers and `dry_run`. Informative; behaviour is the owner's contract. |
+| `paths` | Params naming files or folders and whether they are read or written; checked against the client's grants. `param` is a top-level param or a path into one: `name/field` steps into an object, `name/*` into every array item (`path_map/*/to`). |
+| `calls` | `domain:name` of the owner functions it runs, for implementers and `dry_run`. Informative; behaviour is the owner's contract. |
 | `shortcuts` | Default keys: `code` (`KeyboardEvent.code`, physical, so every layout uses the same hands), `key` (US label; the UI shows Cmd for `primary` on macOS), `mods` (`primary` = Ctrl on Windows/Linux and Cmd on macOS, `shift`, `alt`), `params` bound to the key. A bound value `{"$from": "selection.tracks" \| "selection.crate" \| "focus.deck"}` is filled by the UI when the key fires; with no selection the key does nothing. `code`+`mods` pairs are unique across the registry. `Escape` is never bound. No key fires while a text field has focus (DESIGN.md). |
 | `since` | Registry `revision` that added it. |
 
@@ -75,7 +75,7 @@ pub struct McpServer<T: Target>;  // Target: a Local executor or an Attached app
 - **Request** `{v?: 1, id?, command, params?, dry_run?, detach?}`. `params` absent is `{}`. Unknown `command` is `unknown_command`; params failing the schema `invalid_params`.
 - **Response** `{id?, ok: true, command, result, undo?, job?, ran}` or `{id?, ok: false, command?, error {code, message, domain?, domain_code?, param?, line?}}`. An owner's error is `code: failed` with `domain` (`engine`, `library`, `analysis`, `stems`, `automix`, `app`) and `domain_code` (its own code, e.g. `deck_empty`, `grid_locked`, `model_missing`); every other code is the control layer's own and has no `domain_code`.
 - **Engine commands**: the executor sends them as client `ui` (automix-driven commands, `set.play` and `set.preview`, as client `automix`). Registry commands take no `at`; scheduling belongs to automix: `set.play` and `set.preview` send the compiled commands with tag `control.set`, and `set.stop` withdraws them with `schedule.cancel {match: {tag: "control.set"}}`. The response comes after the engine's `ack` (result `{applied_frame, late?}`) or its `error` (→ `failed`, `domain: engine`), timeout 2 s (`timeout`); `deck.load` and `export.start` answer at `deck.loaded` / `export.done`.
-- **`dry_run`**: validation, permission and Booth checks only; result `{dry_run: true, calls: [...]}`, where `calls` lists the concrete owner calls with params. Nothing runs, no undo entry.
+- **`dry_run`**: validation, permission, Booth and path checks only; result `{dry_run: true, calls, params}`: the registry entry's `calls` (the owner functions the command runs) and the validated params. For `app.script` every line also passes the script's own checks (`script_invalid` with `line` otherwise) and `lines` lists each line's `{command, calls, params}`. Nothing runs, no undo entry.
 - **Order**: requests of one client run in the order received; a job command answers when its job ends unless `detach`.
 
 ### Jobs
@@ -101,11 +101,12 @@ The UI in Booth offers only `booth` commands. For **remote clients** (CLI and MC
 | Refused (`refused_live`) | Allowed |
 | --- | --- |
 | Any `write` with scope `engine` or `app` (decks, mixer, clock, pad grid, effects, set playback, recording, workspace and view changes, undo/redo) | Every `read` (`app.inspect`, search, suggestions, crate and track reads) |
-| Any `heavy` command, headless or not (scans, analysis, splits, installs, exports, renders), because it costs audio headroom | Light library writes: ratings, colours, comments, tags, crate edits, cue and grid puts |
+| Any `heavy` command, headless or not (scans, analysis, splits, installs, exports, renders), because it costs audio headroom | Light library writes: ratings, colours, comments, tags, crate edits, cue and grid puts, `track.add` |
+| `app.script` with a line refused here (each line is judged by this table) | `app.script` whose every line is allowed; `app.job.cancel` (cancelling costs no headroom) |
 
-A headless CLI started with `--headless` while an app runs still reads `workspace` from the channel's `welcome`, and refuses `heavy` commands in Booth the same way. `--allow-live` lifts all of the above; the app shows a persistent "Remote control" indicator while an `allow_live` client is connected. Switching workspace never interrupts audio and never cancels running jobs.
+A headless CLI started with `--headless` while an app runs still reads `workspace` from the channel's `welcome`, and refuses `heavy` commands in Booth the same way; an app that answers but refuses that `hello` (`too_many_clients`, `auth_failed`…) counts as Booth. `--allow-live` lifts all of the above; the app shows a persistent "Remote control" indicator while an `allow_live` client is connected. Switching workspace never interrupts audio and never cancels running jobs.
 
-## Registry (initial, revision 1)
+## Registry (initial, revision 2)
 
 Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s` stops music, `S` Studio only (otherwise Studio and Booth). Params with `?` are optional; "one of a \| b" means exactly one. Keys show the default binding and its bound params in `registry.json` (deck 1 on the left hand, deck 2 on the right, as today's keymap; decks 3 and 4 have no default keys).
 
@@ -208,7 +209,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `fx.master.param` | Master effect parameter | slot, param, value | engine | w |  |
 | `library.search` | Search the library | query | library | rh |  |
 | `library.suggest` | Suggest next tracks | track?, deck?, crate?, limit?, direction?, bold?, max_shift_semitones?, require_stems? | library | rh |  |
-| `library.scan` | Scan a source | plugin_id, full? | library | whHjS |  |
+| `library.scan` | Scan a source | plugin_id?, full? | library | whHjS |  |
 | `library.import_rekordbox` | Import rekordbox XML | path, on_conflict?, path_map?, offset_ms?, grids?, into_folder? | library | whHjS |  |
 | `library.export_rekordbox` | Export rekordbox XML | path, scope, tags_to_comment? | library | whjS |  |
 | `library.tags` | Tag catalog | – | library | rh |  |
@@ -234,6 +235,8 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `crate.remove` | Remove from crate | crate, tracks | library | wuh |  |
 | `crate.reorder` | Reorder crate | crate, tracks | library | wuh |  |
 | `track.show` | Track details | uids | library | rh |  |
+| `track.lookup` | Find track by file | path | library | rh |  |
+| `track.add` | Add file | path | library | wh |  |
 | `track.rate` | Rate | uids, rating | library | wuh | Ctrl 0 · Ctrl 1 · Ctrl 2 · Ctrl 3 · Ctrl 4 · Ctrl 5 |
 | `track.colour` | Colour | uids, colour | library | wuh |  |
 | `track.comment` | Comment | uid, comment | library | wuh |  |
@@ -341,11 +344,11 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 | `--allow-live` | Sent in `hello`; lifts [Booth rules](#booth-rules). |
 | `--detach` | Job commands return the job id at once (attached only). |
 
-**Attach or headless.** Without `--headless`, the CLI reads `<data dir>/control/port.json`; if the app answers, **every** command runs in the app (one owner of the GPU, queues and undo stack; the UI shows the jobs). If there is no port file, or the pid is gone, or the connection is refused, headless commands run in-process and the rest answer `no_app`. A port file whose app does not answer within 2 s is ignored (stale).
+**Attach or headless.** Without `--headless`, the CLI reads `<data dir>/control/port.json`; if the app answers, **every** command runs in the app (one owner of the GPU, queues and undo stack; the UI shows the jobs). If there is no port file, or the pid is gone (then nothing is sent to its port), or the connection is refused, headless commands run in-process and the rest answer `no_app`. A port file whose app does not answer within 2 s is ignored (stale).
 
 **Exit codes**: `0` every command succeeded; `1` a command failed or was refused (any error response other than below), including `no_app`, `cancelled` and `script_rolled_back`; `2` usage: bad flags or arguments, `unknown_command`, `invalid_params`, `script_invalid`.
 
-**Track arguments** (`<track>`): a library uid (26-character ULID); otherwise a file path, looked up by location (`tracks_lookup`, Local files or `app.mint.studio.file`), then by content hash. Unknown paths are `failed`/`not_found`, except for `analyze` and `stems split`, which add them (`tracks_ensure` with the file) first. Directories passed to those two are walked for `wav`, `aif`, `aiff`, `flac`, `mp3`, `m4a`, `ogg`, `opus`. **Crate arguments** (`<crate>`): a uid or a slash path of names from the root (`Sets/Friday`), matched case-insensitively; ambiguous is `invalid_params`.
+**Track arguments** (`<track>`): a library uid (26-character ULID); otherwise a file path, looked up by location (`tracks_lookup`, Local files or `app.mint.studio.file`), then by content hash. Unknown paths are `failed`/`not_found`, except for `analyze` and `stems split`, which add them (`tracks_ensure` with the file) first. The CLI resolves files with `track.lookup` and adds them with `track.add`, run like every other command (in the app when attached), so it never opens the library itself. Path arguments (files, `-o` outputs, XML, export targets, `--map` targets) are relative to the working directory; the CLI makes them absolute before sending them. Directories passed to those two are walked for `wav`, `aif`, `aiff`, `flac`, `mp3`, `m4a`, `ogg`, `opus`. **Crate arguments** (`<crate>`): a uid or a slash path of names from the root (`Sets/Friday`), matched case-insensitively; ambiguous is `invalid_params`.
 
 | Subcommand | Runs | Headless |
 | --- | --- | --- |
@@ -367,9 +370,9 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 | `mint track cues <track> [--set <cues json>]` | `track.cues` / `track.cues.put` | yes |
 | `mint analyze (<path\|track>… \| --crate <crate> \| --all) [--jobs n] [--force]` | `analysis.run` (`--jobs` 1–16, default the analysis queue's) | yes |
 | `mint stems status` | `stems.status` | yes |
-| `mint stems setup [--model <id>] [--analysis] [--accept-license]` | `stems.setup.plan`, then `stems.setup.consent` (only with `--accept-license`; otherwise a `needs_consent` step prints the licence and exits 1) and `stems.setup.install` | yes |
+| `mint stems setup [--model <id>] [--analysis] [--accept-license]` | `stems.setup.plan`, then `stems.setup.consent` (only with `--accept-license`; otherwise a `needs_consent` step exits 1 after the plan, whose response carries the licence; the licence line goes to stderr except with `--json`) and `stems.setup.install` | yes |
 | `mint stems split (<path\|track>… \| --crate <crate>) [--model <id>] [--analyze]` | `stems.split` (`--analyze` feeds each decoded track to analysis, decoding once) | yes |
-| `mint suggest [<track>] [--deck n] [--crate <crate>] [--limit n] [--direction d] [--bold b] [--require-stems]` | `library.suggest` (no track: the master deck's, attached only) | yes |
+| `mint suggest [<track>] [--deck n] [--crate <crate>] [--limit n] [--direction d] [--bold b] [--require-stems]` | `library.suggest` (no track: the master deck's, attached only: `no_app`, or `not_headless` with `--headless`) | yes |
 | `mint set plan <name> (--crate <crate> \| --tracks <track>…) [--options <json>] [--seed n]` | `set.plan` | yes |
 | `mint set show <set>` | `set.show` (`<set>` a uid or a unique name) | yes |
 | `mint set render <set> -o <file.wav> [--rate 44100\|48000\|96000] [--bits 16\|24]` | `export.set` | yes |
@@ -386,17 +389,18 @@ Commands that need a running app: every `engine` scope command (`deck.*`, `mixer
 
 A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `dry_run`, `detach` not allowed; lines starting with `#` are comments). `mint script` turns the file into `app.script {requests}` (≤ 1000 lines) and runs it like any command.
 
-- **Validation first**: every line is parsed and checked (command known, params valid, permissions, Booth) before any line runs. Allowed lines: `read` commands and `undoable` commands only; anything else (jobs, `stops_music`, non-undoable writes, nested `app.script`) is `script_invalid` with `line`, and nothing runs.
+- **Validation first**: every line is parsed and checked (command known, params valid, permissions, Booth) before any line runs. Allowed lines: `read` commands and `undoable` commands only; anything else (unknown commands, invalid lines, jobs, `stops_music`, non-undoable writes, nested `app.script`) is `script_invalid` with `line`, and nothing runs.
 - **Atomic**: library-scope writes run inside one library write transaction committed after the last line succeeds; engine and app writes apply as reached and are reverted by their recorded inverses, newest first, if a later line fails. A failing line answers `script_rolled_back` with `line` and the owner's error in `message`; nothing of the script remains. Reads see the script's own earlier writes.
+- **`line`** is the 1-based index of the request in `requests`; `mint script` replaces it with the line of the file (comments and blank lines counted). Messages never carry a line number of their own.
 - Result: `{results: [per-line result]}`; one undo entry when attached.
 
 ## Attaching to a running app (control channel)
 
 - **Server**: the app shell starts it at launch: TCP on **127.0.0.1** only (never `0.0.0.0` or `::`), port chosen by the OS. It is newline-delimited JSON (`control-channel`), not HTTP or WebSocket, so a web page cannot reach it; a first line that is not a valid `hello` closes the connection.
-- **Port file** `<data dir>/control/port.json` (`control-port-file`): `pid`, `port`, `token` (32 random bytes, base64url, new each start), `app_version`, `channel` `{major: 1, minor: 0}`, `started_at`. Written to a temp file and renamed; created readable by the user only (mode 0600 on macOS and Linux, an ACL granting only the current user on Windows); removed on clean exit. A second app instance that finds a live port file does not start a channel.
+- **Port file** `<data dir>/control/port.json` (`control-port-file`): `pid`, `port`, `token` (32 random bytes, base64url, new each start), `app_version`, `channel` `{major: 1, minor: 0}`, `started_at`. Written to a temp file and renamed; created readable by the user only (mode 0600 on macOS and Linux, an ACL granting only the current user on Windows); removed on clean exit. A port file whose `pid` is gone is stale: clients send nothing to its port. A second app instance that finds a live port file does not start a channel; live means the pid runs and its port answers the token with `welcome` (any refusal there comes from another process holding the port).
 - **Handshake**: the client sends `hello {channel, token, client {kind: cli | mcp, name}, allow_write?, allow_live?, grants?}` within 2 s; the token is compared in constant time. Wrong token: `closing {reason: auth_failed}`; another major: `version_mismatch`. Success: `welcome {app_version, channel, workspace, registry_revision}`. `allow_write` defaults to true for `cli`, false for `mcp`; `allow_live` to false.
 - **Then**: `request {request}` (with `id`) → `response {response}`; `subscribe {events}` with `workspace` (`workspace.changed`), `jobs` (`job.progress` at most 4 a second per job, `job.done`), `library` (`library.changed`), `decks` (`deck.state` throttled to 4 Hz), `clock` (`clock.state` at 4 Hz), `grid` (`clip.state`) → `event {event, payload}`. Requests of one connection run in order; a job request does not block later requests on the same connection.
-- **Limits**: 8 connections (`too_many_clients`), 1 MiB per message (`message_too_large`), no message for 5 minutes closes it (`timeout`). `app_quit` is sent before the app exits.
+- **Limits**: 8 authenticated connections (`too_many_clients`); a connection counts once its `hello` is accepted, and the `hello` must arrive within 2 s of connecting in total, however slowly it is sent (`timeout`); at most 32 connections may be waiting for theirs (`too_many_clients`), 1 MiB per message (`message_too_large`), no message for 5 minutes closes it (`timeout`). `app_quit` is sent before the app exits.
 - **Audit**: the app logs each remote request as client kind and name, command id and outcome code; never params (they can hold paths and library data).
 
 ## MCP server
@@ -414,8 +418,8 @@ A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `
 | `analyze` | `analysis.run`, always detached (returns `{job}`; poll `inspect`) | `--allow-write` |
 | `export` | `{kind: club \| rekordbox \| track \| set, params}` → `export.club`, `library.export_rekordbox`, `export.track`, `export.set`, detached | `--allow-write` and a `--grant` |
 
-- **Read-only by default**: without `--allow-write`, `build_crate`, `analyze` and `export` are not listed, `commands` lists only `read` commands, and `execute` refuses every `write` with `refused_read_only`. With it, everything the registry allows, subject to Booth rules (`--allow-live`).
-- **Files**: every `paths` param must be absolute and, after resolving symlinks and `..`, lie inside an allowed folder, else `refused_path` (with `param`). Reads: the data dir, the Local files source's folders, and `--grant` folders. Writes: `--grant` folders only. The grants are also sent in `hello`, and the app enforces them for that connection.
+- **Read-only by default**: without `--allow-write`, `build_crate`, `analyze` and `export` are not listed, `commands` lists only `read` commands, and `execute` refuses every `write` with `refused_read_only`. With it, everything the registry allows, subject to Booth rules (`--allow-live`), except `stems.setup.consent`: a model licence is accepted by a person (`mint stems setup --accept-license` or the app), so MCP clients get `refused_read_only` for it.
+- **Files**: every `paths` param must be absolute and, after resolving symlinks and `..`, lie inside an allowed folder, else `refused_path` (with `param`). A part of the path that does not exist yet may not be a link (a dangling link would be followed by the writer), and writers create their output beside it and rename it into place, so the file written is the path checked. Reads: the data dir, the Local files source's folders, and `--grant` folders. Writes: `--grant` folders only. The grants are also sent in `hello`, and the app enforces them for that connection.
 - **Results**: a tool returns `structuredContent` (the result object) and the same JSON as one text item; an error response is a tool result with `isError: true` and the `control-response` error. Library and analysis content goes only to the MCP client on stdout; nothing is logged.
 - A suggestion or search result lists tracks by uid with title, artist, bpm, key and energy; full records via `execute track.show`.
 
@@ -432,7 +436,7 @@ A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `
 | `not_headless` | A command needing the app was run with `--headless` |
 | `no_app` | A command needing the app, and no app answers |
 | `auth_failed` / `version_mismatch` | Wrong token / other channel major |
-| `refused_read_only` | A write from a client without `allow_write` |
+| `refused_read_only` | A write from a client without `allow_write`; `stems.setup.consent` from MCP |
 | `refused_live` | [Booth rules](#booth-rules) |
 | `refused_path` | A path param outside the client's grants, or relative over the channel or MCP |
 | `refused_workspace` | The UI ran a command its workspace does not offer |
@@ -452,3 +456,5 @@ A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `
 - **hardware**: mapping 1.1's closed command list uses these registry ids exactly: `deck.load_selected` (with `deck`), `view.browse.up`, `view.browse.down`, `view.browse.scroll` (`rows`), `view.browse.enter`, `view.browse.back`, `view.workspace.toggle`, `export.record.toggle`; the `app.*` spellings in controller-mapping.md and the mapping schema's command enum are renamed to them.
 - **ui**: menus, palette (`view.palette`), keymap, help sheet and Booth hold-to-confirm read the registry; the app shell starts the channel and shows the "Remote control" indicator; DESIGN.md's keymap section moves to the registry. DESIGN.md binds `view.workspace.toggle` (Ctrl B), `view.decks`, `view.booth.lock` and `view.dim` in place of `app.workspace.toggle`, `app.decks.set`, `app.booth.lock` and `app.dim`; hold-to-confirm duration stays DESIGN.md's (800 ms).
 - **agent-tooling**: glossary entries "command registry", "command id", "control channel".
+- **ui** (registry revision 2): bind `track.lookup` (location, then content hash) and `track.add` (`tracks_ensure` with a file location) in the app's library backend; `library.scan` without `plugin_id` scans every index source; `export.track` and `export.set` render to a temp file beside the target and rename it into place, as the headless backend does; the channel's `read_roots` keep the Local files folders.
+- **plugin-host**: the Local files source's granted folders readable without the app (a documented file or a dependency-free accessor), so headless `mint mcp` can add them to its read folders as this document's Files rule says; until then headless MCP reads only the data dir and `--grant` folders.

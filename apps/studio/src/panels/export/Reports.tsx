@@ -1,5 +1,5 @@
 import { StateBlock } from "@mint-studio/ui";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { ExportReport, ExportReportItem, ExportSkipReason, ExportWarningCode, RekordboxReport, RekordboxWarningCode } from "../../bridge/library";
 import { Icon } from "../../components/Icon";
 import type { ReportLoad } from "./jobs";
@@ -32,6 +32,12 @@ function Group({ tone, title, count, children }: { tone: "warn" | "skip"; title:
   );
 }
 
+/** The library's message for a report-wide warning, after its label unless it already says the same thing. */
+export function warningText(title: string, message: string): { readonly title: string | null; readonly message: string } {
+  const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return plain(message).startsWith(plain(title)) ? { title: null, message } : { title, message };
+}
+
 const itemName = (item: ExportReportItem) => `${item.artist ? `${item.artist} – ` : ""}${item.title}`;
 
 /** Club export report: totals, then items grouped by code, warnings first then skips, each opening to its tracks (DESIGN.md, Export). */
@@ -60,9 +66,14 @@ export function ClubReport({ report, cancelled, onReveal }: { report: ExportRepo
       ]} />
       {warnings.size + skips.size + global.length === 0 ? <p className="export-clean"><Icon name="check" size={16} />Every track copied with no warnings.</p> : (
         <div className="export-groups">
-          {global.map((warning) => (
-            <p key={warning.code} className="export-global" data-tone="warn"><Icon name="warning" size={16} /><span><strong>{EXPORT_WARNING[warning.code]}.</strong> {warning.message}</span></p>
-          ))}
+          {global.map((warning) => {
+            const text = warningText(EXPORT_WARNING[warning.code], warning.message);
+            return (
+              <p key={warning.code} className="export-global" data-tone="warn">
+                <Icon name="warning" size={16} /><span>{text.title ? <><strong>{text.title}.</strong> </> : null}{text.message}</span>
+              </p>
+            );
+          })}
           {[...warnings].map(([code, items]) => (
             <Group key={code} tone="warn" title={EXPORT_WARNING[code]} count={items.length}>
               <ul className="export-items">{items.map((item) => <li key={`${item.track}-${item.edit_list ?? ""}`} title={item.target_path}>{itemName(item)}</li>)}</ul>
@@ -123,10 +134,28 @@ export function RekordboxReportView({ report, onReveal, revealLabel }: { report:
   );
 }
 
-/** A finished job's report, with its own pending and failed states. */
+/**
+ * A finished job's report, with its own pending and failed states. When the report arrives while the sheet is open it is scrolled into
+ * view, so a DJ watching the form's top sees the job end; reopening the sheet on an old report leaves the scroll alone.
+ */
 export function ReportSlot<R>({ load, children }: { load: ReportLoad<R> | null; children: (report: R, path: string) => ReactNode }) {
-  if (!load) return <StateBlock kind="unavailable" title="No report" detail="The library wrote no report for this job." />;
-  if (load.state === "pending") return <StateBlock kind="pending" title="Reading the report" />;
-  if (load.state === "failed") return <StateBlock kind="failed" title="Report could not be read" detail={load.message} />;
-  return <>{children(load.report, load.path)}</>;
+  const slot = useRef<HTMLDivElement>(null);
+  const arrived = useRef(load?.state !== "ready");
+  const state = load?.state ?? "none";
+  useEffect(() => {
+    if (state === "pending") arrived.current = true;
+    if (state === "ready" && arrived.current) {
+      arrived.current = false;
+      const reduced = document.documentElement.dataset["reducedMotion"] === "true";
+      slot.current?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
+    }
+  }, [state]);
+  return (
+    <div ref={slot} className="export-report-slot">
+      {!load ? <StateBlock kind="unavailable" title="No report" detail="The library wrote no report for this job." />
+        : load.state === "pending" ? <StateBlock kind="pending" title="Reading the report" />
+        : load.state === "failed" ? <StateBlock kind="failed" title="Report could not be read" detail={load.message} />
+        : children(load.report, load.path)}
+    </div>
+  );
 }

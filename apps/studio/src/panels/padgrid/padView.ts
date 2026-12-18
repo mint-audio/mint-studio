@@ -14,10 +14,32 @@ export interface CaptureChoice {
   readonly launch: boolean;
 }
 
+/**
+ * Why the last capture did not happen, kept on the armed strip with a way on (DESIGN.md, Pad grid: Capture from a deck). `short`: the deck
+ * has played fewer bars than asked, so the strip offers the bars there are or the next ones; `failed`: the engine or library refused.
+ */
+export type CaptureIssue =
+  | { readonly kind: "short"; readonly row: PadIndex; readonly column: PadIndex; readonly deck: DeckId; readonly played: number; readonly bars: CaptureBars }
+  | { readonly kind: "failed"; readonly row: PadIndex; readonly column: PadIndex; readonly message: string };
+
+/**
+ * A capture waiting for its deck to play the bars it takes: it fires once the deck's latest `deck.state` has `until` bars before the
+ * playhead (the UI follows the engine's position; it never times this itself).
+ */
+export interface CaptureWait {
+  readonly row: PadIndex;
+  readonly column: PadIndex;
+  readonly deck: DeckId;
+  /** The library track on the deck when the wait began: a new load cancels the wait. */
+  readonly track: Uid | null;
+  readonly until: number;
+  readonly choice: CaptureChoice;
+}
+
 /** A loaded pad waiting for a hold before it is replaced (DESIGN.md, Booth rules: Hold to confirm). */
 export type Staged =
   | { readonly row: PadIndex; readonly column: PadIndex; readonly kind: "load"; readonly clip: Uid }
-  | { readonly row: PadIndex; readonly column: PadIndex; readonly kind: "capture" };
+  | { readonly row: PadIndex; readonly column: PadIndex; readonly kind: "capture"; readonly choice: CaptureChoice };
 
 /**
  * The pad grid's window-local view state, kept outside the panel so it survives the workspace switch and a closed tab (DESIGN.md,
@@ -36,6 +58,8 @@ export interface PadViewState {
   readonly choice: CaptureChoice;
   /** Pads a capture is writing into, for the "Capturing" label of their pending look. */
   readonly captures: Readonly<Partial<Record<PadKey, true>>>;
+  readonly issue: CaptureIssue | null;
+  readonly wait: CaptureWait | null;
   readonly staged: Staged | null;
   /** The Studio pad settings popover, open on this pad. */
   readonly settings: { readonly row: PadIndex; readonly column: PadIndex; readonly focusName: boolean } | null;
@@ -45,7 +69,7 @@ export interface PadViewState {
 
 const initial = (): PadViewState => ({
   focus: { row: 1, column: 1 }, cursor: { row: 1, col: 1 }, keys: "off", drawer: false, clipSearch: "", capturing: false,
-  choice: { deck: null, stems: STEM_NAMES, bars: 4, launch: true }, captures: {}, staged: null, settings: null, preset: null,
+  choice: { deck: null, stems: STEM_NAMES, bars: 4, launch: true }, captures: {}, issue: null, wait: null, staged: null, settings: null, preset: null,
 });
 
 const views = new WeakMap<Studio, Store<PadViewState>>();

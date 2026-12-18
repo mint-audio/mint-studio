@@ -1,7 +1,7 @@
 //! Beat grid, track energy and bar-snapped sections from `mix::analysis` (DSP).
 use mint_studio_mix::analysis::{self as mix, SectionKind as MixKind, SURE};
 use mint_studio_mix::audio::{Stereo, RATE};
-use mint_studio_mix::grid::{fit, Onsets, HOP};
+use mint_studio_mix::grid::{fit, Onsets};
 use mint_studio_mix::track::BeatMap;
 
 use crate::types::{Grid, Section, SectionKind, Source};
@@ -10,16 +10,8 @@ use crate::types::{Grid, Section, SectionKind, Source};
 pub const MIN_SECONDS: f64 = 8.0;
 /// Below this share of the mix's power the voice stem does not count as sung.
 const VOICE_SHARE: f64 = 0.02;
-/// The fastest tempo a doubled grid may have.
-const MAX_DOUBLED_BPM: f64 = 200.0;
-/// How strong the onsets halfway between beats must be, against those on the beats, for the beat to be twice as fast.
-const DOUBLE_RATIO: f64 = 0.7;
 /// A build is at most this many bars long.
 const BUILD_BARS: u32 = 16;
-/// How long after each beat its accent is measured, in seconds.
-const ACCENT_SECONDS: f64 = 0.05;
-/// How much louder than the average beat, as a share of its level, one beat of the bar must be for the metre to count.
-const CLEAR_ACCENT: f64 = 0.15;
 
 /// A `mix::analysis` section before it is snapped: its start in fractional track beats and its kind.
 #[derive(Debug, Clone, Copy)]
@@ -44,109 +36,13 @@ pub fn analyse(sound: &Stereo) -> Option<Rhythm> {
         return None;
     }
     let parts: Vec<Part> = found.sections.iter().map(|s| Part { start_beat: s.start_beat, kind: s.kind }).collect();
-    let mut rhythm = Rhythm {
+    let rhythm = Rhythm {
         bpm: if found.trust >= SURE { found.bpm } else { 60.0 / median_interval(&found.beats) },
         grid: Grid { beats: found.beats, downbeat_index: found.downbeat_index, beats_per_bar: found.beats_per_bar, trust: found.trust.clamp(0.0, 1.0), source: Source::Dsp },
         energy: found.energy,
         parts,
     };
-    if rhythm.grid.trust >= SURE {
-        if let Some(doubled) = double_time(&rhythm, sound) {
-            rhythm = doubled;
-        }
-        (rhythm.grid.beats_per_bar, rhythm.grid.downbeat_index) = metre(&rhythm.grid, sound);
-    }
     (20.0..=400.0).contains(&rhythm.bpm).then_some(rhythm)
-}
-
-/// The strongest onset within 20 ms of each time, averaged.
-fn strength(onsets: &Onsets, times: &[f64]) -> f64 {
-    let reach = (0.02 * RATE as f64 / HOP as f64).round() as i64;
-    let sum: f64 = times
-        .iter()
-        .map(|t| {
-            let i = ((t * RATE as f64 - onsets.start as f64) / HOP as f64).round() as i64;
-            (-reach..=reach).filter_map(|d| onsets.values.get(usize::try_from(i + d).ok()?)).copied().fold(0.0f32, f32::max) as f64
-        })
-        .sum();
-    sum / times.len().max(1) as f64
-}
-
-/// The beat tracker favours tempi near 120 and settles on half of a fast tempo (a 174 bpm track found at 87). When the
-/// halfway points of a steady grid hit onsets nearly as strong as its lines, the beat is twice as fast: the grid is fitted
-/// again at double time and kept if it is as sure.
-fn double_time(rhythm: &Rhythm, sound: &Stereo) -> Option<Rhythm> {
-    let grid = &rhythm.grid;
-    if rhythm.bpm * 2.0 > MAX_DOUBLED_BPM {
-        return None;
-    }
-    let duration = sound[0].len() as f64 / RATE as f64;
-    let onsets = Onsets::of(sound, 0, sound[0].len());
-    let halfway: Vec<f64> = grid.beats.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect();
-    let ratio = strength(&onsets, &halfway) / strength(&onsets, &grid.beats).max(1e-9);
-    if ratio < DOUBLE_RATIO {
-        return None;
-    }
-    let doubled: Vec<f64> = grid.beats.iter().zip(halfway.iter().map(Some).chain([None])).flat_map(|(&b, h)| std::iter::once(b).chain(h.copied())).collect();
-    let down = grid.beats[grid.downbeat_index as usize];
-    let fitted = fit(&onsets, &doubled, down, 0.0, duration).filter(|g| g.trust >= SURE)?;
-    let first = (-fitted.origin / fitted.period).ceil() as i64;
-    let beats: Vec<f64> = (first..).map(|k| (fitted.origin + k as f64 * fitted.period) / RATE as f64).take_while(|at| *at < duration).collect();
-    let bar = i64::from(grid.beats_per_bar);
-    // `fit` puts the origin on the downbeat it was given: beat k = 0.
-    let downbeat_index = (-first).rem_euclid(bar) as u32;
-    let (old, new) = (BeatMap::new(grid.beats.clone())?, BeatMap::new(beats.clone())?);
-    let parts = rhythm.parts.iter().map(|p| Part { start_beat: new.beat(old.at(p.start_beat)).max(0.0), kind: p.kind }).collect();
-    let bpm = fitted.bpm();
-    Some(Rhythm {
-        grid: Grid { beats, downbeat_index, beats_per_bar: grid.beats_per_bar, trust: fitted.trust.clamp(0.0, 1.0), source: Source::Dsp },
-        bpm,
-        energy: (rhythm.energy + 0.3 * (tempo_term(bpm) - tempo_term(rhythm.bpm))).clamp(0.0, 1.0),
-        parts,
-    })
-}
-
-/// The metre of a steady DSP grid, checked against the beats' own accents (the level of the first 50 ms after each beat).
-/// `mix::analysis` calls some 4/4 tracks 3/4 (generated drums at 90 bpm with every fourth kick louder) and some waltzes
-/// 4/4 (the same at 90 bpm with every third kick louder). The bar is 3 beats when one beat in three stands out clearly,
-/// and more than one in four does (`mix::analysis`'s own rule for a waltz); else 4. A 4 that `mix::analysis` also found
-/// keeps its downbeat (it weighs the bass and chord changes too); otherwise the bar starts on the beat that stands out, or,
-/// when none does, on `mix::analysis`'s downbeat. Returns beats per bar and the first downbeat's index.
-fn metre(grid: &Grid, sound: &Stereo) -> (u8, u32) {
-    let length = (ACCENT_SECONDS * RATE as f64) as usize;
-    let accents: Vec<f64> = grid
-        .beats
-        .iter()
-        .map(|at| {
-            let from = ((at * RATE as f64) as usize).min(sound[0].len());
-            let to = (from + length).min(sound[0].len());
-            let power = sound[0][from..to].iter().zip(&sound[1][from..to]).map(|(l, r)| f64::from((l + r) * 0.5).powi(2)).sum::<f64>() / (to - from).max(1) as f64;
-            power.sqrt()
-        })
-        .collect();
-    // Levels, not decibels: the silent lines before the first and after the last hit would outweigh every accent in dB.
-    let level = (accents.iter().sum::<f64>() / accents.len() as f64).max(1e-9);
-    // How far the most accented beat of a bar stands out, as a share of the average beat's level, and which beat it is.
-    let standout = |bar: usize| {
-        let means: Vec<f64> = (0..bar)
-            .map(|r| {
-                let of: Vec<f64> = accents.iter().skip(r).step_by(bar).copied().collect();
-                of.iter().sum::<f64>() / of.len().max(1) as f64 / level
-            })
-            .collect();
-        let average = means.iter().sum::<f64>() / bar as f64;
-        means.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or((0.0, 0), |(r, m)| (m - average, r as u32))
-    };
-    let (three, four) = (standout(3), standout(4));
-    if three.0 >= CLEAR_ACCENT && three.0 > four.0 * 1.5 {
-        (3, if grid.beats_per_bar == 3 { grid.downbeat_index } else { three.1 })
-    } else if grid.beats_per_bar == 4 {
-        (4, grid.downbeat_index)
-    } else if four.0 >= CLEAR_ACCENT {
-        (4, four.1)
-    } else {
-        (4, grid.downbeat_index % 4)
-    }
 }
 
 /// The tempo term of `mix::analysis`'s energy.

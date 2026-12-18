@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-track-cancel"
+description = "Enables the track_cancel command without any pre-configured scope."
+commands.allow = ["track_cancel"]
+
+[[permission]]
+identifier = "deny-track-cancel"
+description = "Denies the track_cancel command without any pre-configured scope."
+commands.deny = ["track_cancel"]

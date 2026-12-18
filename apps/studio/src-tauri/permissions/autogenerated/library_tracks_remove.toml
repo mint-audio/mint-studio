@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-tracks-remove"
+description = "Enables the library_tracks_remove command without any pre-configured scope."
+commands.allow = ["library_tracks_remove"]
+
+[[permission]]
+identifier = "deny-library-tracks-remove"
+description = "Denies the library_tracks_remove command without any pre-configured scope."
+commands.deny = ["library_tracks_remove"]

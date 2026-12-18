@@ -361,11 +361,10 @@
         "docs/control.md",
         "schemas/control-*.schema.json",
         "schemas/fixtures/control-*/**",
-        "crates/control/**"
-      ],
-      "planned": [
+        "crates/control/**",
         "apps/cli/**"
       ],
+      "planned": [],
       "dependsOn": [
         "engine",
         "library",

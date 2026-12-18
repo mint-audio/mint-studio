@@ -73,12 +73,24 @@ const lastEnd = (songs: readonly Song[]): number => songs.reduce((end, song) => 
 /** Whole bars, rounded to the nearest. */
 export const snapToBars = (beats: number, beatsPerBar: number): number => Math.round(beats / beatsPerBar) * beatsPerBar;
 
-/** The next revision of `arrangement`: numbered `revision`, made from it, with diagnostics about items that are gone dropped. */
+/**
+ * The next revision of `arrangement`: numbered `revision`, made from it. Diagnostics about items that are gone are dropped, and so are
+ * errors: they are about placement the edit changed, and compile checks the new revision again when it is played (a refusal puts its
+ * diagnostics back on it).
+ */
 function revise(arrangement: Arrangement, revision: number, change: Partial<Arrangement>): Arrangement {
   const next: Arrangement = { ...arrangement, ...change, revision, parent_revision: arrangement.revision };
   const ids = new Set<string>([...next.songs.map((one) => one.id), ...next.parts.map((one) => one.id), ...next.transitions.map((one) => one.id)]);
   const tracks = new Set(next.songs.map((song) => song.track.track_id));
-  return { ...next, diagnostics: next.diagnostics.filter((one) => one.ref === undefined || ids.has(one.ref) || tracks.has(one.ref)), total_beats: Math.max(lastEnd(next.songs), 1) };
+  const kept = next.diagnostics.filter((one) => one.severity !== "error" && (one.ref === undefined || ids.has(one.ref) || tracks.has(one.ref)));
+  return { ...next, diagnostics: kept, total_beats: Math.max(lastEnd(next.songs), 1) };
+}
+
+/** The arrangement with what compile refused it for: its errors replace any it had, its warnings and notes stay. */
+export function withRefusal(arrangement: Arrangement, refusal: readonly Diagnostic[]): Arrangement {
+  const errors = refusal.filter((one) => one.severity === "error");
+  if (errors.length === 0) return arrangement;
+  return { ...arrangement, diagnostics: [...errors, ...arrangement.diagnostics.filter((one) => one.severity !== "error")] };
 }
 
 /** Parts of a song clipped to its span; a part left with nothing is dropped, rise and fall fit what is left. */
@@ -191,6 +203,91 @@ export function setTransitionKind(arrangement: Arrangement, id: string, kind: Tr
   });
 }
 
+/** Transition lengths the change inspector steps through, in bars. */
+export const CHANGE_BARS: readonly number[] = [1, 2, 4, 8, 16, 32];
+
+/**
+ * Why a transition cannot span mix beats `[start, end]`, or null when it can. The outgoing song must keep a bar before the change and
+ * have track left to play to its end (`fromTrackBeats`, the outgoing track's length in its own beats); the incoming song must keep a
+ * bar after it and have track before its entry; and the change may not run into the changes either side of it. A change lasts at least
+ * a bar, except a cut, which stays on the bar when it is moved.
+ */
+export function changeProblem(arrangement: Arrangement, id: string, start: number, end: number, fromTrackBeats?: number): string | null {
+  const transition = arrangement.transitions.find((one) => one.id === id);
+  const from = transition && songById(arrangement, transition.from_song);
+  const to = transition && songById(arrangement, transition.to_song);
+  if (!transition || !from || !to) return "This change is no longer in the set";
+  const bar = arrangement.beats_per_bar;
+  if (end - start < bar && !(transition.beats === 0 && end === start)) return "A change lasts at least a bar";
+  if (start < from.at_beat + bar) return "The outgoing song needs a bar before the change";
+  if (end > songEnd(to) - bar) return "The incoming song needs a bar after the change";
+  if (fromTrackBeats !== undefined && from.start_beat + (end - from.at_beat) * from.counting > fromTrackBeats) return "The outgoing song ends before that";
+  if (to.start_beat + (start - transition.at_beat) * to.counting < 0) return "The incoming song starts after that";
+  const before = arrangement.transitions.find((one) => one.to_song === from.id);
+  if (before && start < before.at_beat + before.beats) return "It would run into the change before it";
+  const after = arrangement.transitions.find((one) => one.from_song === to.id);
+  if (after && end > after.at_beat) return "It would run into the change after it";
+  return null;
+}
+
+/**
+ * Moves a transition to span mix beats `[start, end]` without moving either song's music: the outgoing song now ends at `end`, the
+ * incoming one enters at `start` (its track beat at `start` is unchanged). The two songs' parts that come in or go out inside the old
+ * change are stretched onto the new one, their rises and falls with them, and so is a tempo ramp inside it, so what is heard follows
+ * the change; a cut given a length becomes the fade it now is. The change, its songs and the parts it reshapes become locked user items.
+ * Unchanged when `changeProblem` objects.
+ */
+export function reshapeChange(arrangement: Arrangement, id: string, start: number, end: number, revision: number, fromTrackBeats?: number): Arrangement {
+  const transition = arrangement.transitions.find((one) => one.id === id);
+  if (!transition || changeProblem(arrangement, id, start, end, fromTrackBeats) !== null) return arrangement;
+  const t0 = transition.at_beat;
+  const t1 = t0 + transition.beats;
+  if (start === t0 && end === t1) return arrangement;
+  const scale = transition.beats > 0 ? (end - start) / transition.beats : 0;
+  // A cut has no old window to stretch: what ended at it now goes out over the new change and what entered at it comes in over it.
+  const map = (beat: number) => (scale > 0 ? start + (beat - t0) * scale : beat);
+  const inside = (beat: number) => beat >= t0 && beat <= t1;
+  const fromLanes = new Set(lanesOf(arrangement, transition.from_song).map((lane) => lane.id));
+  const toLanes = new Set(lanesOf(arrangement, transition.to_song).map((lane) => lane.id));
+  const parts = arrangement.parts.map((part) => {
+    if (!fromLanes.has(part.lane) && !toLanes.has(part.lane)) return part;
+    const a = part.at_beat;
+    const b = partEnd(part);
+    if (!inside(a) && !inside(b)) return part;
+    const outgoing = fromLanes.has(part.lane);
+    const at = inside(a) ? Math.round(scale > 0 ? map(a) : start) : a;
+    const stop = inside(b) ? Math.round(scale > 0 ? map(b) : outgoing ? end : b) : b;
+    const beats = Math.max(1, stop - at);
+    const rise = inside(a) ? (scale > 0 ? part.rise * scale : end - start) : part.rise;
+    const fall = inside(b) ? (scale > 0 ? part.fall * scale : outgoing ? end - start : part.fall) : part.fall;
+    return touch({ ...part, at_beat: at, beats, rise: Math.min(beats, Math.round(rise)), fall: Math.min(beats, Math.round(fall)) });
+  });
+  const tempo = arrangement.tempo.map((point) => (point.beat > 0 && point.beat >= t0 && point.beat < Math.max(t1, t0 + 1)
+    ? { ...point, beat: Math.round(map(point.beat)), ...(point.ramp_beats !== undefined && scale > 0 ? { ramp_beats: Math.max(1, Math.round(point.ramp_beats * scale)) } : {}) }
+    : point));
+  for (let at = 1; at < tempo.length; at += 1) {
+    const before = tempo[at - 1]!;
+    if (tempo[at]!.beat <= before.beat) tempo[at] = { ...tempo[at]!, beat: before.beat + 1 };
+  }
+  for (let at = 0; at + 1 < tempo.length; at += 1) {
+    const point = tempo[at]!;
+    const room = tempo[at + 1]!.beat - point.beat - 1;
+    if (point.ramp_beats !== undefined && point.ramp_beats > room) tempo[at] = { ...point, ramp_beats: Math.max(1, room) };
+  }
+  const shift = start - t0;
+  return revise(arrangement, revision, {
+    songs: arrangement.songs.map((song) => {
+      if (song.id === transition.from_song) return touch({ ...song, beats: end - song.at_beat });
+      if (song.id === transition.to_song) return touch({ ...song, at_beat: start, start_beat: song.start_beat + shift * song.counting, beats: song.beats - shift });
+      return song;
+    }),
+    parts,
+    tempo,
+    transitions: arrangement.transitions.map((one) => (one.id === id ? touch({ ...one, kind: one.kind === "cut" && end > start ? "fade" : one.kind, at_beat: start, beats: end - start }) : one)),
+    scenes: arrangement.scenes.map((scene) => (scene.song === transition.to_song && scene.at_beat === t0 ? { ...scene, at_beat: start } : scene)),
+  });
+}
+
 /** Mutes or unmutes a part; it and its song become locked. */
 export function togglePartMute(arrangement: Arrangement, id: string, revision: number): Arrangement {
   const part = arrangement.parts.find((one) => one.id === id);
@@ -269,12 +366,6 @@ export function nextTransition(arrangement: Arrangement, beat: number): { readon
 /** Bars until a change `beats` away, counted up: "in 1 bar" while inside the last bar. */
 export const barsAway = (beats: number, beatsPerBar: number): number => Math.max(0, Math.ceil(beats / beatsPerBar - 1e-6));
 
-/** The song playing at a mix beat (the latest-starting one during a transition), if any. */
-export function songAt(arrangement: Arrangement, beat: number): Song | null {
-  const playing = songsInOrder(arrangement).filter((song) => song.at_beat <= beat && beat < songEnd(song));
-  return playing[playing.length - 1] ?? null;
-}
-
 /** The songs still to come after a mix beat, each with the transition that brings it in. */
 export function upNext(arrangement: Arrangement, beat: number, count: number): readonly { readonly song: Song; readonly transition: Transition | null; readonly beats: number }[] {
   return songsInOrder(arrangement)
@@ -310,4 +401,36 @@ export function packRows(arrangement: Arrangement): Song[][] {
     else rows.push([song]);
   }
   return rows;
+}
+
+/**
+ * The timeline item a diagnostic is about: its `ref` when that names a song or transition, the song of a part it names, or the song
+ * playing its `track` (or a `ref` holding a track id). Null when it is about the set as a whole.
+ */
+export function diagnosticTarget(arrangement: Arrangement, diagnostic: Diagnostic): string | null {
+  const { ref, track } = diagnostic;
+  if (ref !== undefined) {
+    if (arrangement.songs.some((one) => one.id === ref) || arrangement.transitions.some((one) => one.id === ref)) return ref;
+    const part = arrangement.parts.find((one) => one.id === ref);
+    if (part) return arrangement.lanes.find((lane) => lane.id === part.lane)?.song ?? null;
+  }
+  const song = arrangement.songs.find((one) =>
+    (track && one.track.plugin_id === track.plugin_id && one.track.track_id === track.track_id) || (ref !== undefined && one.track.track_id === ref));
+  return song?.id ?? null;
+}
+
+const SEVERITY_RANK: Readonly<Record<Diagnostic["severity"], number>> = { info: 0, warning: 1, error: 2 };
+
+/** Diagnostics by the song or transition they are about, worst first. */
+export function diagnosticsByItem(arrangement: Arrangement): ReadonlyMap<string, readonly Diagnostic[]> {
+  const items = new Map<string, Diagnostic[]>();
+  for (const diagnostic of arrangement.diagnostics) {
+    const target = diagnosticTarget(arrangement, diagnostic);
+    if (target === null) continue;
+    const list = items.get(target) ?? [];
+    list.push(diagnostic);
+    items.set(target, list);
+  }
+  for (const list of items.values()) list.sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+  return items;
 }

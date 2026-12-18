@@ -1,7 +1,8 @@
+import { SegmentedControl } from "@mint-studio/ui";
 import { STEM_NAMES } from "../../bridge/engine";
 import { Icon } from "../../components/Icon";
 import { STEM_LABEL, gainDb } from "../../components/format";
-import { KIND_LABEL, TRANSITION_KINDS, barSpan, barsText, laneOf, partsOf, type Arrangement, type Song } from "./model";
+import { CHANGE_BARS, KIND_LABEL, TRANSITION_KINDS, barSpan, barsText, laneOf, partsOf, type Arrangement, type Song } from "./model";
 import type { SetController, SetState } from "./setStore";
 import type { SongNames } from "./Timeline";
 
@@ -65,6 +66,15 @@ export function Inspector({ controller, arrangement, state, names }: {
     const fromTitle = from ? names(from).title : transition.from_song;
     const intoTitle = into ? names(into).title : transition.to_song;
     const previewing = state.preview?.transition === transition.id;
+    const bars = transition.beats / bpb;
+    const shorter = [...CHANGE_BARS].reverse().find((one) => one < bars);
+    const longer = CHANGE_BARS.find((one) => one > bars);
+    const t0 = transition.at_beat;
+    const t1 = t0 + transition.beats;
+    const shorterWhy = shorter === undefined ? "It is as short as a change gets" : controller.changeProblem(transition.id, t0, t0 + shorter * bpb);
+    const longerWhy = longer === undefined ? `It is as long as a change gets (${CHANGE_BARS[CHANGE_BARS.length - 1]} bars)` : controller.changeProblem(transition.id, t0, t0 + longer * bpb);
+    const earlierWhy = controller.changeProblem(transition.id, t0 - bpb, t1 - bpb);
+    const laterWhy = controller.changeProblem(transition.id, t0 + bpb, t1 + bpb);
     return (
       <div className="set-inspector" role="region" aria-label="Selected change">
         <div className="set-inspector-what">
@@ -72,13 +82,31 @@ export function Inspector({ controller, arrangement, state, names }: {
           <span className="set-inspector-meta">{barSpan(transition.at_beat, transition.beats, bpb)} · {transition.beats === 0 ? "on the bar" : barsText(transition.beats, bpb)} · {transition.origin === "user" ? "edited by you" : "planned"}</span>
         </div>
         <div className="set-inspector-actions">
-          <div className="set-segmented" role="radiogroup" aria-label="Kind of change">
-            {TRANSITION_KINDS.map((kind) => (
-              <button key={kind} type="button" role="radio" aria-checked={transition.kind === kind} className="set-segment"
-                onClick={() => controller.setTransitionKind(transition.id, kind)}>{KIND_LABEL[kind]}</button>
-            ))}
-          </div>
+          <SegmentedControl label="Kind of change" size="compact" value={transition.kind} onChange={(kind) => controller.setTransitionKind(transition.id, kind)}
+            options={TRANSITION_KINDS.map((kind) => ({ value: kind, label: KIND_LABEL[kind] }))} />
           <LockButton locked={transition.locked} label={`Lock the ${transition.kind} into ${intoTitle}`} onToggle={() => controller.toggleTransitionLock(transition.id)} />
+        </div>
+        <div className="set-inspector-actions">
+          <div className="set-stepper" role="group" aria-label="Length of the change">
+            <span className="set-stepper-label" aria-hidden="true">Length</span>
+            <button type="button" className="studio-button icon-button" aria-label={shorter === undefined ? "Shorter" : `Shorter: ${barsText(shorter * bpb, bpb)}`} disabled={shorterWhy !== null}
+              data-hint={shorterWhy ?? `Make it ${barsText(shorter! * bpb, bpb)} long; the songs stay where they are`} title={shorterWhy ?? undefined}
+              onClick={() => controller.setChangeBars(transition.id, shorter!)}><Icon name="minus" size={14} /></button>
+            <output className="set-stepper-value" aria-live="polite">{transition.beats === 0 ? "on the bar" : barsText(transition.beats, bpb)}</output>
+            <button type="button" className="studio-button icon-button" aria-label={longer === undefined ? "Longer" : `Longer: ${barsText(longer * bpb, bpb)}`} disabled={longerWhy !== null}
+              data-hint={longerWhy ?? `Make it ${barsText(longer! * bpb, bpb)} long${transition.kind === "cut" ? " (a cut with a length becomes a fade)" : ""}; the songs stay where they are`} title={longerWhy ?? undefined}
+              onClick={() => controller.setChangeBars(transition.id, longer!)}><Icon name="plus" size={14} /></button>
+          </div>
+          <div className="set-stepper" role="group" aria-label="Start of the change">
+            <span className="set-stepper-label" aria-hidden="true">Starts</span>
+            <button type="button" className="studio-button icon-button" aria-label="Start one bar earlier" disabled={earlierWhy !== null}
+              data-hint={earlierWhy ?? "Start the change a bar earlier; both songs' music stays put"} title={earlierWhy ?? undefined}
+              onClick={() => controller.nudgeChange(transition.id, -1)}><Icon name="left" size={14} /></button>
+            <output className="set-stepper-value" aria-live="polite">bar {Math.floor(t0 / bpb) + 1}</output>
+            <button type="button" className="studio-button icon-button" aria-label="Start one bar later" disabled={laterWhy !== null}
+              data-hint={laterWhy ?? "Start the change a bar later; both songs' music stays put"} title={laterWhy ?? undefined}
+              onClick={() => controller.nudgeChange(transition.id, 1)}><Icon name="right" size={14} /></button>
+          </div>
           {previewing ? (
             <button type="button" className="studio-button" aria-pressed="true" onClick={() => void controller.stopPreview()} data-hint="Stop the preview on the cue output">
               <Icon name="headphones" size={14} /> {state.preview?.state === "pending" ? "Starting preview…" : "Stop preview"}

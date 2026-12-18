@@ -1,5 +1,4 @@
 // Typed mirror of docs/analysis.md (analysis-result.schema.json, analysis-event.schema.json).
-import type { BeatGrid } from "./engine";
 import type { Uid } from "./library";
 import type { MixWaveform, StemsWaveform } from "./waveformV2";
 
@@ -107,10 +106,4 @@ export interface AnalysisBridge {
   waveformStems(trackHash: string, modelId: string): Promise<StemsWaveform>;
   /** Analysis events, pushed. Returns an unsubscribe. */
   subscribe(listener: (event: AnalysisEvent) => void): () => void;
-}
-
-/** The engine's `deck.load` beat grid of a result (`analysis::beat_grid`); null without a grid. */
-export function resultBeatGrid(result: AnalysisResult): BeatGrid | null {
-  if (!result.grid || result.bpm === null) return null;
-  return { beats: result.grid.beats, bpm: result.bpm, downbeat_index: result.grid.downbeat_index, beats_per_bar: result.grid.beats_per_bar };
 }

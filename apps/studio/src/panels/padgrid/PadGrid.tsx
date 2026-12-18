@@ -9,6 +9,7 @@ import { useServices, useStore, useStudio } from "../../services";
 import { useHint } from "../../shell/hints";
 import { padKey, type PadKey as CellKey } from "../../state/pads";
 import { CLIP_MIME, PAD_MIME, usePadActions } from "./clipDrag";
+import { playedFor } from "./padActions";
 import { Pad } from "./Pad";
 import { PadIcon } from "./PadIcon";
 import {
@@ -25,15 +26,20 @@ function RowGain({ row, tabbable, cellRef, onFocusCell }: { row: PadIndex; tabba
   const actions = usePadActions();
   const gain = useStudio((state) => Number(state.controls[`row.${row}.gain`] ?? 1));
   const drag = useRef<{ y: number; gain: number } | null>(null);
+  // The grid's widget mode for this cell: arrows move between cells until Enter hands them to the level; Enter or Esc gives them back.
+  const [editing, setEditing] = useState(false);
   const set = (next: number) => {
     const value = clampGain(next);
     if (value !== gain) actions.rowGain(row, value);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const step = ROW_GAIN_STEP * (event.shiftKey ? 4 : event.altKey ? 0.2 : 1);
-    if (event.key === "PageUp" || event.key === "+" || event.key === "=") set(gain + step);
-    else if (event.key === "PageDown" || event.key === "-") set(gain - step);
+    const up = event.key === "PageUp" || event.key === "+" || event.key === "=" || (editing && (event.key === "ArrowUp" || event.key === "ArrowRight"));
+    const down = event.key === "PageDown" || event.key === "-" || (editing && (event.key === "ArrowDown" || event.key === "ArrowLeft"));
+    if (up) set(gain + step);
+    else if (down) set(gain - step);
     else if (event.key === "Delete" || event.key === "Backspace") set(1);
+    else if (event.key === "Enter" || (editing && event.key === "Escape")) setEditing(!editing && event.key === "Enter");
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -50,9 +56,11 @@ function RowGain({ row, tabbable, cellRef, onFocusCell }: { row: PadIndex; tabba
         aria-valuemax={1.5}
         aria-valuenow={gain}
         aria-valuetext={`Row ${row}, ${gainDb(gain)}`}
-        aria-keyshortcuts="PageUp PageDown"
-        data-hint={`Row ${row} level · PageUp/PageDown, drag or scroll`}
+        aria-keyshortcuts="Enter PageUp PageDown"
+        data-editing={editing || undefined}
+        data-hint={editing ? `Row ${row} level · arrows adjust, Enter or Esc returns to the grid` : `Row ${row} level · Enter, then arrows; PageUp/PageDown, drag or scroll`}
         onFocus={onFocusCell}
+        onBlur={() => setEditing(false)}
         onKeyDown={onKeyDown}
         onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
           event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -92,8 +100,7 @@ function RowToggle({ row, kind, tabbable, cellRef, onFocusCell }: { row: PadInde
         onFocus={onFocusCell}
         onClick={() => (kind === "mute" ? actions.rowMute(row, !on) : actions.rowCue(row, !on))}
       >
-        <PadIcon name={kind} size={14} />
-        <span className="pad-row-letter">{kind === "mute" ? "M" : "C"}</span>
+        <PadIcon name={kind} size={16} />
       </button>
     </div>
   );
@@ -106,13 +113,15 @@ export interface PadGridProps {
   /** Opens the clip drawer for an empty pad pressed in Studio. */
   readonly onEmptyPad: (pad: PadAt) => void;
   readonly captureAvailable: boolean;
+  /** Only the row stop stays left of the pads (the Studio clip browser is open in a narrow panel). */
+  readonly folded: boolean;
 }
 
 /**
  * The 8 × 8 grid as an ARIA grid (DESIGN.md, Pad grid keyboard and screen reader): a header row of column launch buttons, then per row its
  * controls and eight pads. One tab stop; arrows, Home, End and Ctrl+Home/End move; the pad keys launch, stop and capture.
  */
-export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvailable }: PadGridProps) {
+export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvailable, folded }: PadGridProps) {
   const services = useServices();
   const { studio, analysis, library } = services;
   const actions = usePadActions();
@@ -128,8 +137,8 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
   const [waves, setWaves] = useState<ReadonlyMap<Uid, Wave>>(new Map());
   const [deleting, setDeleting] = useState<CellKey | null>(null);
   const deleteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const columns = useMemo(() => gridColumns(isStudio), [isStudio]);
-  const cursor: Cursor = columns.includes(view.cursor.col) ? view.cursor : { row: view.cursor.row === 0 ? 1 : view.cursor.row, col: "cue" };
+  const columns = useMemo(() => gridColumns(isStudio, folded), [isStudio, folded]);
+  const cursor: Cursor = columns.includes(view.cursor.col) ? view.cursor : { row: view.cursor.row === 0 ? 1 : view.cursor.row, col: "stop" };
   const cells = useRef(new Map<string, HTMLElement>());
   const root = useRef<HTMLDivElement>(null);
   const pressed = useRef<PadAt | null>(null);
@@ -184,6 +193,10 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
   const press = useCallback((pad: PadAt) => {
     const { view: current, pads: cells2, isStudio: inStudio } = latest.current;
     const cell = cells2[padKey(pad.row, pad.column)];
+    if (current.wait && current.wait.row === pad.row && current.wait.column === pad.column) {
+      actions.cancelWait();
+      return;
+    }
     if (current.capturing) {
       actions.captureInto(pad);
       return;
@@ -261,9 +274,10 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
 
     const current = viewStore.get();
     const here = columns.includes(current.cursor.col) ? current.cursor : cursor;
-    if (event.key === "Escape" && (current.staged || current.capturing)) {
+    if (event.key === "Escape" && (current.staged || current.capturing || current.wait)) {
       if (current.staged) actions.cancelStaged();
-      else actions.armCapture(false);
+      else if (current.capturing) actions.armCapture(false);
+      else actions.cancelWait();
       done();
       return;
     }
@@ -397,7 +411,7 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
         const span = anchor && cell.atBeat !== null ? Math.max(1e-6, cell.atBeat - anchor.beat) : 1;
         node.querySelector<HTMLElement>(".pad-count > span")?.style.setProperty("transform", `scaleX(${Math.max(0, Math.min(1, 1 - left / span))})`);
         const text = countdownText(left);
-        if (live) live.textContent = look === "stopping" ? `Stop ${text}` : text;
+        if (live) live.textContent = text;
         if (of) of.textContent = "";
         label = padName({ row, column, cell, clip, beat: null, countdown: Math.ceil(left - 1e-6) });
       }
@@ -417,11 +431,13 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
     }
   }, root);
 
-  const playingRows = useMemo(() => new Set(PAD_INDICES.filter((row) => PAD_INDICES.some((column) => pads[padKey(row, column)].state === "playing"))), [pads]);
+  const activeRows = useMemo(() => new Set(PAD_INDICES.filter((row) => PAD_INDICES.some((column) => isBusy(pads[padKey(row, column)])))), [pads]);
   const loadedColumns = useMemo(() => new Set(PAD_INDICES.filter((column) => PAD_INDICES.some((row) => pads[padKey(row, column)].state !== "empty"))), [pads]);
   const rowControls = columns.filter((col): col is Exclude<ColumnId, number> => typeof col !== "number");
   const tabbable = (row: number, col: ColumnId) => cursor.row === row && cursor.col === col;
   const naming = clips.state === "pending";
+  const wait = view.wait;
+  const waitBars = useStudio((state) => (wait ? Math.max(0, wait.until - (playedFor(state.decks[wait.deck]) ?? 0)) : null));
 
   return (
     <div
@@ -432,6 +448,7 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
       aria-rowcount={PAD_INDICES.length + 1}
       aria-colcount={columns.length}
       data-variant={isStudio ? "studio" : "booth"}
+      data-folded={folded || undefined}
       data-capturing={view.capturing || undefined}
       data-quantize={typeof quantize === "string" ? quantize : "bar"}
       style={{ "--row-controls": rowControls.length } as CSSProperties}
@@ -468,7 +485,7 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
         ))}
       </div>
       {PAD_INDICES.map((row) => (
-        <div key={row} role="row" className="pad-grid-row" data-playing={playingRows.has(row) || undefined}>
+        <div key={row} role="row" className="pad-grid-row" data-active={activeRows.has(row) || undefined}>
           <div role="rowheader" className="pad-row-cell pad-row-head">
             <button
               ref={refs.get(cellId(row, "stop"))}
@@ -486,9 +503,9 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
               <span className="pad-row-meter" aria-hidden="true"><span ref={refs.get(`meter:${row}`)} /></span>
             </button>
           </div>
-          <RowToggle row={row} kind="mute" tabbable={tabbable(row, "mute")} cellRef={refs.get(cellId(row, "mute"))!} onFocusCell={() => focusCell({ row, col: "mute" })} />
-          <RowToggle row={row} kind="cue" tabbable={tabbable(row, "cue")} cellRef={refs.get(cellId(row, "cue"))!} onFocusCell={() => focusCell({ row, col: "cue" })} />
-          {isStudio ? <RowGain row={row} tabbable={tabbable(row, "gain")} cellRef={refs.get(cellId(row, "gain"))!} onFocusCell={() => focusCell({ row, col: "gain" })} /> : null}
+          {folded ? null : <RowToggle row={row} kind="mute" tabbable={tabbable(row, "mute")} cellRef={refs.get(cellId(row, "mute"))!} onFocusCell={() => focusCell({ row, col: "mute" })} />}
+          {folded ? null : <RowToggle row={row} kind="cue" tabbable={tabbable(row, "cue")} cellRef={refs.get(cellId(row, "cue"))!} onFocusCell={() => focusCell({ row, col: "cue" })} />}
+          {isStudio && !folded ? <RowGain row={row} tabbable={tabbable(row, "gain")} cellRef={refs.get(cellId(row, "gain"))!} onFocusCell={() => focusCell({ row, col: "gain" })} /> : null}
           {PAD_INDICES.map((column) => {
             const key = padKey(row, column);
             const cell = pads[key];
@@ -506,6 +523,7 @@ export function PadGrid({ studio: isStudio, onSettings, onEmptyPad, captureAvail
                 tabbable={tabbable(row, column)}
                 keyLabel={keyForPad(view.keys, { row, column }, view.focus)}
                 capturing={view.captures[key] === true}
+                waitBars={view.wait !== null && view.wait.row === row && view.wait.column === column ? waitBars : null}
                 armed={view.capturing}
                 staged={staged}
                 holding={deleting === key}

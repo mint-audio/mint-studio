@@ -158,7 +158,7 @@ function Recorder() {
   );
 }
 
-/** Master level, crossfader curve and the recorder; headphones (mix and level); the two master effect slots. */
+/** Master level and meter, crossfader curve and the recorder; headphones (mix, level and meter); the two master effect slots. */
 export function MasterPage() {
   const { studio } = useServices();
   const master = useStudio((state) => numberOf(state.controls["mixer.master.gain"], 1));
@@ -168,24 +168,24 @@ export function MasterPage() {
   return (
     <div className="mx-master">
       <section className="mx-master-group" aria-label="Master">
-        <h4 className="mx-group-title">Master</h4>
         <div className="mx-row">
           <Knob label="Master level" value={master} min={0} max={1.5} defaultValue={1} step={0.01} size="sm" valueText={`Master, ${gainDb(master)}`} onChange={(gain) => void studio.command({ cmd: "mixer.master.gain", gain })} />
-          <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Level</span><span className="mx-key-value">{gainDb(master)}</span></span>
+          <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Master</span><span className="mx-key-value">{gainDb(master)}</span></span>
         </div>
+        <MixerMeter pick={(frame) => frame?.master} orientation="horizontal" className="mx-meter-wide" />
         <CurvePicker />
         <Recorder />
       </section>
       <section className="mx-master-group" aria-label="Headphones">
-        <h4 className="mx-group-title"><Icon name="headphones" size={12} /> Phones</h4>
         <div className="mx-row">
           <Knob label="Headphone mix, cue to master" value={cueMix} min={0} max={1} defaultValue={0.5} step={0.01} bipolar size="sm" valueText={`Headphones ${Math.round((1 - cueMix) * 100)}% cue, ${Math.round(cueMix * 100)}% master`} onChange={(value) => void studio.command({ cmd: "mixer.cue.mix", value })} />
-          <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Mix</span><span className="mx-key-value">{cueMix < 0.005 ? "Cue" : cueMix > 0.995 ? "Master" : `${Math.round((1 - cueMix) * 100)}/${Math.round(cueMix * 100)}`}</span></span>
+          <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Cue mix</span><span className="mx-key-value">{cueMix < 0.005 ? "Cue" : cueMix > 0.995 ? "Master" : `${Math.round((1 - cueMix) * 100)}/${Math.round(cueMix * 100)}`}</span></span>
         </div>
         <div className="mx-row">
           <Knob label="Headphone level" value={cueGain} min={0} max={1.5} defaultValue={1} step={0.01} size="sm" valueText={`Headphones, ${gainDb(cueGain)}`} onChange={(gain) => void studio.command({ cmd: "mixer.cue.gain", gain })} />
-          <span className="mx-caption" aria-hidden="true"><span className="mx-key-name">Level</span><span className="mx-key-value">{gainDb(cueGain)}</span></span>
+          <span className="mx-caption" aria-hidden="true"><span className="mx-key-name"><Icon name="headphones" size={11} /> Phones</span><span className="mx-key-value">{gainDb(cueGain)}</span></span>
         </div>
+        <MixerMeter pick={(frame) => frame?.cue} orientation="horizontal" className="mx-meter-wide" />
       </section>
       <section className="mx-master-group mx-master-fx" aria-label="Master effects">
         <h4 className="mx-group-title">Master FX</h4>

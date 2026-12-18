@@ -135,8 +135,10 @@ impl Executor {
         };
         let params = request.params.clone().unwrap_or_else(|| json!({}));
         if request.dry_run {
-            let calls: Vec<Value> = spec.calls.iter().map(|c| json!({"call": c, "params": params})).collect();
-            return Response::ok(&spec.id, json!({"dry_run": true, "calls": calls}), self.ran());
+            return match self.dry_run(spec, &params, who) {
+                Ok(result) => Response::ok(&spec.id, result, self.ran()),
+                Err(error) => Response::error(Some(&spec.id), error),
+            };
         }
         if spec.job {
             return self.run_job(spec, params, request.detach);
@@ -169,7 +171,11 @@ impl Executor {
         };
         let empty = json!({});
         let params = request.params.as_ref().unwrap_or(&empty);
-        self.registry.validate_params(&spec.id, params)?;
+        if spec.id == "app.script" {
+            self.validate_script(params)?;
+        } else {
+            self.registry.validate_params(&spec.id, params)?;
+        }
         if request.detach {
             if !spec.job {
                 return Err(ErrorBody::new(ErrorCode::InvalidParams, format!("{} is not a job; detach applies to jobs only.", spec.id)));
@@ -179,7 +185,7 @@ impl Executor {
             }
         }
         if let Mode::Headless { refusal, .. } = self.mode {
-            if !spec.headless {
+            if !spec.headless || needs_app(spec, params) {
                 return Err(match refusal {
                     Refusal::NotHeadless => ErrorBody::new(ErrorCode::NotHeadless, format!("{} needs the app; run without --headless.", spec.id)),
                     Refusal::NoApp => ErrorBody::new(ErrorCode::NoApp, format!("{} needs the app, and no app is running.", spec.id)),
@@ -189,15 +195,53 @@ impl Executor {
         if spec.effect == Effect::Write && !who.allow_write {
             return Err(ErrorBody::new(ErrorCode::RefusedReadOnly, format!("{} changes state; this client is read-only (--allow-write).", spec.id)));
         }
+        if spec.id == "stems.setup.consent" && who.kind == ClientKind::Mcp {
+            return Err(ErrorBody::new(
+                ErrorCode::RefusedReadOnly,
+                "A model licence is accepted by a person, not an MCP client: run `mint stems setup --accept-license` or accept it in the app.",
+            ));
+        }
         if self.backend.workspace() == Some(Workspace::Booth) {
             self.check_booth(spec, who)?;
         }
         for path in &spec.paths {
-            if let Some(raw) = params.get(&path.param).and_then(Value::as_str) {
-                who.check_path(raw, path.access, &format!("/{}", path.param))?;
+            for (pointer, raw) in path_values(params, &path.param) {
+                who.check_path(raw, path.access, &pointer)?;
             }
         }
         Ok(spec)
+    }
+
+    /// `app.script` params: every line's command must be known before the schema checks the lines, and a line the
+    /// schema refuses is `script_invalid` with its (1-based) index.
+    fn validate_script(&self, params: &Value) -> Result<(), ErrorBody> {
+        let lines = params["requests"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for (i, line) in lines.iter().enumerate() {
+            if let Some(command) = line["command"].as_str().filter(|c| self.registry.get(c).is_none()) {
+                return Err(ErrorBody::new(ErrorCode::ScriptInvalid, format!("Unknown command {command}.")).with_line(i as u32 + 1));
+            }
+        }
+        self.registry.validate_params("app.script", params).map_err(|error| {
+            let index = error.param.as_deref().and_then(|p| p.strip_prefix("/requests/")).and_then(|rest| rest.split('/').next()?.parse::<u32>().ok());
+            match index {
+                Some(i) => ErrorBody::new(ErrorCode::ScriptInvalid, error.message).with_line(i + 1),
+                None => error,
+            }
+        })
+    }
+
+    /// `dry_run`: the registry's owner calls with the validated params; for `app.script`, each line's after the
+    /// script's own checks.
+    fn dry_run(&self, spec: &'static CommandSpec, params: &Value, who: &Client) -> Result<Value, ErrorBody> {
+        if spec.id == "app.script" {
+            let lines: Vec<Value> = self
+                .plan_script(params, who)?
+                .into_iter()
+                .map(|(_, line, params)| json!({"command": line.id, "calls": line.calls, "params": params}))
+                .collect();
+            return Ok(json!({"dry_run": true, "calls": spec.calls, "params": params, "lines": lines}));
+        }
+        Ok(json!({"dry_run": true, "calls": spec.calls, "params": params}))
     }
 
     fn check_booth(&self, spec: &CommandSpec, who: &Client) -> Result<(), ErrorBody> {
@@ -207,7 +251,8 @@ impl Executor {
             }
             return Ok(());
         }
-        if who.allow_live {
+        // A script's lines are checked one by one; cancelling a job never costs audio headroom.
+        if who.allow_live || spec.id == "app.script" || spec.id == "app.job.cancel" {
             return Ok(());
         }
         let live_write = self.mode == Mode::Attached && spec.effect == Effect::Write && spec.scope != Scope::Library;
@@ -389,8 +434,9 @@ impl Executor {
         failure
     }
 
-    /// `app.script`: every line checked before any runs, then all lines atomically.
-    fn script(&self, params: &Value, who: &Client) -> Result<(Value, bool), ErrorBody> {
+    /// Every line of an `app.script` parsed and checked (command, params, permissions, Booth, paths) and refused if
+    /// it may not run in a script; the plan is each line's index, command and params.
+    fn plan_script(&self, params: &Value, who: &Client) -> Result<Vec<(u32, &'static CommandSpec, Value)>, ErrorBody> {
         let lines = params["requests"].as_array().map(Vec::as_slice).unwrap_or_default();
         if lines.len() > SCRIPT_MAX {
             return Err(ErrorBody::new(ErrorCode::ScriptInvalid, format!("A script has at most {SCRIPT_MAX} lines.")));
@@ -420,7 +466,12 @@ impl Executor {
             }
             plan.push((n, spec, request.params.unwrap_or_else(|| json!({}))));
         }
+        Ok(plan)
+    }
 
+    /// `app.script`: every line checked before any runs, then all lines atomically.
+    fn script(&self, params: &Value, who: &Client) -> Result<(Value, bool), ErrorBody> {
+        let plan = self.plan_script(params, who)?;
         let mut steps: Vec<Step> = Vec::new();
         let mut results: Vec<Value> = Vec::with_capacity(plan.len());
         let mut failure: Option<ErrorBody> = None;
@@ -439,7 +490,7 @@ impl Executor {
                 match outcome {
                     Ok(result) => results.push(result),
                     Err(error) => {
-                        let mut message = format!("Line {n} ({}) failed: {}", spec.id, error.message);
+                        let mut message = format!("{} failed: {}", spec.id, error.message);
                         if let Some(e) = self.revert_all(tx, &steps, |s| s.spec.scope != Scope::Library) {
                             message.push_str(&format!("; {}", e.message));
                         }
@@ -474,6 +525,30 @@ impl Executor {
             }
         }
     }
+}
+
+/// Whether these params of a headless command still need the app: `library.suggest` without a track suggests from
+/// the master deck.
+fn needs_app(spec: &CommandSpec, params: &Value) -> bool {
+    spec.id == "library.suggest" && params.get("track").is_none()
+}
+
+/// The strings a registry `paths` entry names in `params` (`name`, or `name/*/field` through arrays), each with its
+/// JSON pointer.
+fn path_values<'a>(params: &'a Value, param: &str) -> Vec<(String, &'a str)> {
+    let mut found = vec![(String::new(), params)];
+    for segment in param.split('/') {
+        let mut next = Vec::new();
+        for (at, value) in found {
+            if segment == "*" {
+                next.extend(value.as_array().into_iter().flatten().enumerate().map(|(i, item)| (format!("{at}/{i}"), item)));
+            } else if let Some(item) = value.get(segment) {
+                next.push((format!("{at}/{segment}"), item));
+            }
+        }
+        found = next;
+    }
+    found.into_iter().filter_map(|(at, value)| value.as_str().map(|raw| (at, raw))).collect()
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

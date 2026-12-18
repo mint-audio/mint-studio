@@ -1,3 +1,4 @@
+import { TRACK_COLOURS, TRACK_COLOUR_NAMES, trackColourVar, type TrackColour } from "@mint-studio/ui";
 import type { AnalysisKey, AnalysisResult, Section } from "../../bridge/analysis";
 import { beatTime, type BeatGrid } from "../../bridge/engine";
 import { camelot, ratioSemitones, shiftKey } from "../../components/format";
@@ -7,13 +8,26 @@ import type { DeckSlot } from "../../state/studio";
 export const JUMP_SIZES = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32] as const;
 /** Loop sizes the loop control steps through. */
 export const LOOP_SIZES = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32] as const;
-/** Loop roll pads: 1/16 to 8 beats, one per pad. */
-export const ROLL_SIZES = [0.0625, 0.125, 0.25, 0.5, 1, 2, 4, 8] as const;
+/** Loop roll pads: 1/16 to 2 beats (DESIGN.md, Deck: Pad modes); the last two pads of the mode are reverse and censor. */
+export const ROLL_SIZES = [0.0625, 0.125, 0.25, 0.5, 1, 2] as const;
+/** Key pads: shifts in semitones, then key match. */
+export const KEY_SHIFTS = [-3, -2, -1, 0, 1, 2, 3] as const;
 /** Beat jump pads: back 8, 4, 2, 1 then forward 1, 2, 4, 8, so the far left is the far jump back in either pad layout. */
 export const JUMP_PADS = [-8, -4, -2, -1, 1, 2, 4, 8] as const;
 /** Tempo fader ranges, ± fraction. */
 export const TEMPO_RANGES = [0.08, 0.16, 0.5] as const;
 export type TempoRange = (typeof TEMPO_RANGES)[number];
+/** Beyond this the tempo readout warns: the pitch is far from the song's own tempo. */
+export const TEMPO_WARN = 0.08;
+
+/**
+ * The fader range in use: the chosen one, widened to the next range when the deck's tempo (after a sync, a key or a script) lies outside
+ * it, so the fader always shows where the deck really is.
+ */
+export function effectiveRange(chosen: TempoRange, ratio: number): TempoRange {
+  const off = Math.abs(ratio - 1) - 1e-9;
+  return TEMPO_RANGES.find((range) => range >= chosen && range >= off) ?? TEMPO_RANGES[TEMPO_RANGES.length - 1]!;
+}
 
 export const END_WARN_SECONDS = 30;
 export const END_ALARM_SECONDS = 15;
@@ -21,9 +35,6 @@ export type EndLevel = 0 | 30 | 15;
 
 /** "1/8", "1/2", "4". */
 export const beatsLabel = (beats: number): string => (beats >= 1 ? String(beats) : `1/${Math.round(1 / beats)}`);
-
-/** Spoken: "one eighth", "4". */
-export const beatsSpoken = (beats: number): string => (beats >= 1 ? `${beats}` : `1/${Math.round(1 / beats)}`);
 
 const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"] as const;
 
@@ -128,4 +139,29 @@ export const SECTION_LABEL: Readonly<Record<Section["kind"], string>> = {
 export function dbText(db: number): string {
   const rounded = Math.round(db * 10) / 10;
   return `${rounded > 0 ? "+" : rounded < 0 ? "−" : ""}${Math.abs(rounded).toFixed(1)} dB`;
+}
+
+/** The RGB the library-track schema gives each track colour. */
+const TRACK_RGB_TABLE = { pink: "#ff007f", red: "#ff0000", orange: "#ffa500", yellow: "#ffff00", green: "#00ff00", aqua: "#25fde9", blue: "#0000ff", purple: "#660099" } as const;
+
+/**
+ * Cue colours offered by the deck: the eight library track colours (library-track `$defs/colour`) under their names, stored on a cue as
+ * the schema's RGB (library cues take any `#rrggbb`), so rekordbox and other apps read the same colour.
+ */
+export const CUE_COLOURS: readonly { readonly colour: TrackColour; readonly name: string; readonly rgb: string }[] = TRACK_COLOURS.map((colour) => ({
+  colour, name: TRACK_COLOUR_NAMES[colour], rgb: TRACK_RGB_TABLE[colour],
+}));
+
+/** The named colour a stored cue colour is, or null for none or another RGB (an imported cue). */
+export function cueColourName(stored: string | null | undefined): TrackColour | null {
+  if (!stored) return null;
+  const lower = stored.toLowerCase();
+  return CUE_COLOURS.find((one) => one.rgb === lower)?.colour ?? null;
+}
+
+/** How to paint a stored cue colour: a named one follows the theme (`--track-*`); any other RGB is shown as stored. */
+export function cueColourPaint(stored: string | null | undefined): string | null {
+  if (!stored) return null;
+  const named = cueColourName(stored);
+  return named ? trackColourVar(named) : stored;
 }

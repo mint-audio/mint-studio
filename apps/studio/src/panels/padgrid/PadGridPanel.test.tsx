@@ -78,12 +78,44 @@ describe("pad grid panel", () => {
     fireEvent.keyDown(pad(1, 2), { key: "End", ctrlKey: true });
     expect(pad(8, 8)).toHaveFocus();
     fireEvent.keyDown(pad(8, 8), { key: "Home" });
-    expect(screen.getByRole("button", { name: "Stop row 8" })).toHaveFocus();
+    expect(pad(8, 1)).toHaveFocus();
+    fireEvent.keyDown(pad(8, 1), { key: "ArrowLeft" });
+    expect(screen.getByRole("slider", { name: "Row 8 level" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: "Home", ctrlKey: true });
     expect(pad(1, 1)).toHaveFocus();
     fireEvent.keyDown(pad(1, 1), { key: "ArrowUp" });
     expect(screen.getByRole("button", { name: "Launch column 1" })).toHaveFocus();
     expect(screen.getAllByRole("gridcell").filter((cell) => cell.getAttribute("tabindex") === "0")).toHaveLength(0);
+  });
+
+  it("keeps arrows on the grid at the row level until Enter hands them to it; Enter or Esc gives them back", async () => {
+    const { services } = await setup();
+    pad(2, 1).focus();
+    fireEvent.keyDown(pad(2, 1), { key: "ArrowLeft" });
+    const level = screen.getByRole("slider", { name: "Row 2 level" });
+    expect(level).toHaveFocus();
+    fireEvent.keyDown(level, { key: "ArrowLeft" });
+    expect(screen.getByRole("button", { name: "Cue row 2" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(level).toHaveFocus();
+    fireEvent.keyDown(level, { key: "Enter" });
+    fireEvent.keyDown(level, { key: "ArrowUp" });
+    await waitFor(() => expect(Number(services.studio.state.get().controls["row.2.gain"])).toBeCloseTo(1.05));
+    fireEvent.keyDown(level, { key: "ArrowLeft" });
+    expect(level).toHaveFocus();
+    fireEvent.keyDown(level, { key: "Escape" });
+    fireEvent.keyDown(level, { key: "ArrowRight" });
+    expect(pad(2, 1)).toHaveFocus();
+  });
+
+  it("says the grid is empty in the corner beside the column launches, never over a pad", async () => {
+    await setup("booth");
+    const note = screen.getByRole("status");
+    expect(note).toHaveTextContent("All 64 pads are empty. Drop a clip or capture from a deck.");
+    expect(screen.getByRole("grid", { name: "Pad grid" })).not.toContainElement(note);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Capture from a deck" }));
+    expect(screen.queryByText(/All 64 pads are empty/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop all pads" })).toBeVisible();
   });
 
   it("drops a library clip on a pad, refuses a track with a hint, and waits for a hold before replacing a loaded pad", async () => {
@@ -136,6 +168,58 @@ describe("pad grid panel", () => {
     expect(clips[0]!.beats).toBe(8);
     expect(pad(3, 2)).toHaveAccessibleName(new RegExp(`^Row 3, column 2, ${clips[0]!.name}, loop, loaded$`));
     expect(screen.queryByRole("group", { name: "Capture from a deck" })).not.toBeInTheDocument();
+  });
+
+  it("offers the bars a deck has played, names the capture by its stems, and keeps Stop all while armed", async () => {
+    const { services, user } = await setup();
+    const { tracks } = await services.host.search(SOURCE, "");
+    await services.studio.loadTrack(1, SOURCE, tracks[0]!);
+    await waitFor(() => expect(services.studio.state.get().decks[1].stage).toBe("ready"));
+    await services.studio.command({ cmd: "deck.seek", deck: 1, to: { beat: 9.5 } });
+    await waitFor(() => expect(services.studio.state.get().decks[1].transport.beat).toBeGreaterThan(9));
+    await user.click(screen.getByRole("button", { name: "Capture from a deck" }));
+    const strip = screen.getByRole("group", { name: "Capture from a deck" });
+    for (const stem of ["Drums", "Bass", "Music"]) await user.click(within(strip).getByRole("button", { name: stem }));
+    fireEvent.pointerDown(pad(2, 2), { button: 0, pointerId: 1 });
+    expect(within(strip).getByRole("status")).toHaveTextContent(/Deck A has 2 of 4 bars/);
+    expect(screen.getByRole("button", { name: "Stop all pads" })).toBeInTheDocument();
+    expect(services.studio.state.get().pads["2.2"].pending).toBe(false);
+    await user.click(within(strip).getByRole("button", { name: "Take 2 bars" }));
+    await waitFor(() => expect(services.studio.state.get().pads["2.2"].clip).not.toBeNull());
+    const { clips } = await services.library.clipsList();
+    expect(clips[0]!.beats).toBe(8);
+    expect(clips[0]!.name).toBe(`Vox · ${tracks[0]!.title}`);
+    await waitFor(() => expect(pad(2, 2)).toHaveAccessibleName(new RegExp(`^Row 2, column 2, Vox · ${tracks[0]!.title}, loop, `)));
+  });
+
+  it("waits for the next bars when a deck has played none, counting them down on the pad, and fires from the deck's position", async () => {
+    const { services, user } = await setup();
+    const { tracks } = await services.host.search(SOURCE, "");
+    await services.studio.loadTrack(1, SOURCE, tracks[0]!);
+    await waitFor(() => expect(services.studio.state.get().decks[1].stage).toBe("ready"));
+    await user.click(screen.getByRole("button", { name: "Capture from a deck" }));
+    const strip = screen.getByRole("group", { name: "Capture from a deck" });
+    fireEvent.pointerDown(pad(4, 1), { button: 0, pointerId: 1 });
+    expect(within(strip).getByRole("status")).toHaveTextContent(/Deck A has 0 of 4 bars/);
+    expect(within(strip).queryByRole("button", { name: /^Take/ })).not.toBeInTheDocument();
+    await user.click(within(strip).getByRole("button", { name: "Next 4 bars" }));
+    expect(screen.queryByRole("group", { name: "Capture from a deck" })).not.toBeInTheDocument();
+    expect(pad(4, 1)).toHaveAccessibleName("Row 4, column 1, empty, capture in 4 bars");
+    await services.studio.command({ cmd: "deck.seek", deck: 1, to: { beat: 32 } });
+    await waitFor(() => expect(services.studio.state.get().pads["4.1"].clip).not.toBeNull());
+    expect((await services.library.clipsList()).clips[0]!.name).toBe(`Full · ${tracks[0]!.title}`);
+  });
+
+  it("keeps the strip armed with its choices after a refused capture and says why", async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole("button", { name: "Capture from a deck" }));
+    const strip = screen.getByRole("group", { name: "Capture from a deck" });
+    await user.click(within(strip).getByRole("radio", { name: "Deck B, is empty" }));
+    await user.click(within(strip).getByRole("radio", { name: "2 bars" }));
+    fireEvent.pointerDown(pad(1, 3), { button: 0, pointerId: 1 });
+    await waitFor(() => expect(within(screen.getByRole("group", { name: "Capture from a deck" })).getByRole("status")).toHaveTextContent(/^Failed/));
+    expect(within(screen.getByRole("group", { name: "Capture from a deck" })).getByRole("radio", { name: "2 bars" })).toHaveAttribute("aria-checked", "true");
+    expect(pad(1, 3)).toHaveAttribute("data-armed", "empty");
   });
 
   it("refuses to capture into a playing pad: stop it first", async () => {

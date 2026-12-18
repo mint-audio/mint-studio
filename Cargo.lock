@@ -1812,6 +1812,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mint-studio-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "hound",
+ "mint-studio-control",
+ "mint-studio-stems",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mint-studio-control"
 version = "0.1.0"
 dependencies = [
@@ -1819,6 +1832,11 @@ dependencies = [
  "chrono",
  "getrandom 0.3.4",
  "jsonschema 0.30.0",
+ "mint-studio-analysis",
+ "mint-studio-automix",
+ "mint-studio-engine",
+ "mint-studio-library",
+ "mint-studio-stems",
  "serde",
  "serde_json",
  "tempfile",

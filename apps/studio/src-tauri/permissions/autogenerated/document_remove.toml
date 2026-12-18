@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-remove"
+description = "Enables the document_remove command without any pre-configured scope."
+commands.allow = ["document_remove"]
+
+[[permission]]
+identifier = "deny-document-remove"
+description = "Denies the document_remove command without any pre-configured scope."
+commands.deny = ["document_remove"]

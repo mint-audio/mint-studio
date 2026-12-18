@@ -4,7 +4,7 @@ import type { WaveformData } from "./waveform";
 
 export type ExtensionPoint = "source" | "mapping" | "effect" | "panel" | "theme" | "analyzer" | "stem-model" | "export-target";
 export type Lifecycle = "installed" | "enabled" | "starting" | "ready" | "degraded" | "failed" | "disabled";
-export type SourceCapability = "browse" | "search" | "metadata" | "resolve" | "likes.read";
+export type SourceCapability = "browse" | "search" | "metadata" | "resolve" | "likes.read" | "index" | "locate";
 export type FolderPermission = "user-selected" | "plugin-data";
 
 export interface PluginPermissions {
@@ -85,7 +85,8 @@ export type StemJobEvent =
 export interface PreparedTrack {
   readonly track: TrackRef;
   readonly stems: StemCacheRef;
-  readonly beat_grid: BeatGrid;
+  /** Null when analysis found no grid (beatless, or under 8 s): the deck loads gridless. */
+  readonly beat_grid: BeatGrid | null;
   readonly job_id: string;
   readonly duration_seconds?: number;
   /** 0 to 1 from the grid fit; absent when no grid could be fitted. */

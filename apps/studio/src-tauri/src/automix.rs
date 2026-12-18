@@ -2,8 +2,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use mint_studio_automix::{compile, plan, validate, Arrangement, At, CompileOptions, Diagnostic, Error, Playback, Request, Severity};
-use mint_studio_engine::protocol::Event;
+use mint_studio_automix::{compile, plan, validate, Arrangement, At, CompileOptions, Diagnostic, Error, Playback, Request, ScheduledCommand, Severity};
+use mint_studio_engine::protocol::{Event, EventBody};
 use mint_studio_engine::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -48,7 +48,7 @@ pub fn check(arrangement: Value, tracks: Value, sample_rate: u32) -> Result<Vec<
     Ok(validate(&arrangement, &tracks, &CompileOptions::new(sample_rate, Playback::Live)))
 }
 
-fn parse_set(arrangement: Value, tracks: Value) -> Result<(Arrangement, Vec<mint_studio_automix::Track>), AutomixError> {
+pub fn parse_set(arrangement: Value, tracks: Value) -> Result<(Arrangement, Vec<mint_studio_automix::Track>), AutomixError> {
     let bad = |e: serde_json::Error| AutomixError { code: "invalid_request", message: e.to_string(), diagnostics: Vec::new() };
     Ok((serde_json::from_value(arrangement).map_err(bad)?, serde_json::from_value(tracks).map_err(bad)?))
 }
@@ -58,7 +58,18 @@ struct Queued {
     text: String,
 }
 
+/// Seqs of automix-client commands start here, far from the webview's and the shell's own, so answers never cross.
+const SEQ_BASE: u64 = 1 << 41;
+
+/// One compiled run for the sender, with what to send when it has played out (`on_finish`) or is stopped early
+/// (`on_stop`, after its scheduled commands are withdrawn).
 #[derive(Default)]
+pub struct Run {
+    pub commands: Vec<ScheduledCommand>,
+    pub on_finish: Vec<Value>,
+    pub on_stop: Vec<Value>,
+}
+
 struct State {
     queue: VecDeque<Queued>,
     /// `(deck, beat)` of scheduled commands the engine holds and has not yet fired.
@@ -66,6 +77,27 @@ struct State {
     total: usize,
     sent: usize,
     active: bool,
+    seq: u64,
+    /// Unscheduled commands for the next pump turn.
+    outbox: Vec<String>,
+    on_finish: Vec<Value>,
+    on_stop: Vec<Value>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State { queue: VecDeque::new(), pending: Vec::new(), total: 0, sent: 0, active: false, seq: SEQ_BASE, outbox: Vec::new(), on_finish: Vec::new(), on_stop: Vec::new() }
+    }
+}
+
+impl State {
+    fn envelope(&mut self, mut command: Value) -> String {
+        self.seq += 1;
+        command["v"] = json!(1);
+        command["seq"] = json!(self.seq);
+        command["client"] = json!("automix");
+        command.to_string()
+    }
 }
 
 /// Shared between the Tauri commands and the engine thread's pump.
@@ -77,6 +109,10 @@ impl Automix {
         Box::new(self.clone())
     }
 
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     /// Compiles the arrangement for live playback and queues its commands; the pump sends them as room allows.
     pub fn apply(&self, arrangement: Value, tracks: Value, sample_rate: u32, load_lead_ms: Option<f64>) -> Result<Value, AutomixError> {
         let (arrangement, tracks) = parse_set(arrangement, tracks)?;
@@ -86,27 +122,62 @@ impl Automix {
         }
         let commands = compile(&arrangement, &tracks, &options)?;
         let diagnostics: Vec<&Diagnostic> = arrangement.diagnostics.iter().filter(|d| d.severity != Severity::Error).collect();
-        let queue: VecDeque<Queued> = commands.iter().zip(1u64..).map(|(c, seq)| Queued { at: c.at, text: serde_json::to_string(&c.wire(seq)).expect("a command serializes") }).collect();
-        let total = queue.len();
-        *self.0.lock().expect("automix state") = State { queue, total, active: true, ..State::default() };
+        let total = self.play(Run { commands, ..Run::default() });
         Ok(json!({"commands": total, "warnings": diagnostics}))
     }
 
+    /// Replaces whatever was queued with `run` (a run still playing should be stopped first); answers its command count.
+    pub fn play(&self, run: Run) -> usize {
+        let mut state = self.state();
+        let first = state.seq + 1;
+        let queue: VecDeque<Queued> = run.commands.iter().zip(first..).map(|(c, seq)| Queued { at: c.at, text: serde_json::to_string(&c.wire(seq)).expect("a command serializes") }).collect();
+        let total = queue.len();
+        state.seq += total as u64;
+        state.queue = queue;
+        state.pending.clear();
+        state.total = total;
+        state.sent = 0;
+        state.active = true;
+        state.on_finish = run.on_finish;
+        state.on_stop = run.on_stop;
+        total
+    }
+
+    /// Stops sending, withdraws what the engine still holds from automix (`schedule.cancel`), then sends the run's
+    /// `on_stop` commands.
     pub fn stop(&self) {
-        let mut state = self.0.lock().expect("automix state");
+        let mut state = self.state();
         state.queue.clear();
-        state.active = false;
+        state.pending.clear();
+        let was_active = std::mem::replace(&mut state.active, false);
+        let cancel = state.envelope(json!({"cmd": "schedule.cancel", "match": {"client": "automix"}}));
+        state.outbox.push(cancel);
+        if was_active {
+            let restore = std::mem::take(&mut state.on_stop);
+            state.on_finish.clear();
+            for command in restore {
+                let text = state.envelope(command);
+                state.outbox.push(text);
+            }
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.state().active
     }
 
     pub fn status(&self) -> Value {
-        let state = self.0.lock().expect("automix state");
+        let state = self.state();
         json!({"active": state.active, "total": state.total, "sent": state.sent, "waiting": state.queue.len(), "pending": state.pending.len()})
     }
 }
 
 impl Pump for Automix {
     fn before(&mut self, engine: &mut Engine) {
-        let mut state = self.0.lock().expect("automix state");
+        let mut state = self.state();
+        for text in std::mem::take(&mut state.outbox) {
+            engine.handle_text(&text);
+        }
         while state.pending.len() < WINDOW {
             let Some(next) = state.queue.pop_front() else { break };
             if let Some(At::Beat { deck, beat }) = next.at {
@@ -115,21 +186,24 @@ impl Pump for Automix {
             engine.handle_text(&next.text);
             state.sent += 1;
         }
-        if state.queue.is_empty() && state.pending.is_empty() {
+        if state.active && state.queue.is_empty() && state.pending.is_empty() {
             state.active = false;
+            state.on_stop.clear();
+            for command in std::mem::take(&mut state.on_finish) {
+                let text = state.envelope(command);
+                engine.handle_text(&text);
+            }
         }
     }
 
     fn after(&mut self, events: &[Event]) {
-        let mut state = self.0.lock().expect("automix state");
+        let mut state = self.state();
         if state.pending.is_empty() {
             return;
         }
         for event in events {
+            let EventBody::DeckState { .. } = &event.body else { continue };
             let Ok(value) = serde_json::to_value(event) else { continue };
-            if value["event"] != "deck.state" {
-                continue;
-            }
             let (deck, beat) = (value["deck"].as_u64().unwrap_or(0) as u8, value["beat"].as_f64().unwrap_or(0.0));
             let loaded = value["loaded"].as_bool().unwrap_or(false);
             state.pending.retain(|&(d, b)| d != deck || (loaded && beat < b));

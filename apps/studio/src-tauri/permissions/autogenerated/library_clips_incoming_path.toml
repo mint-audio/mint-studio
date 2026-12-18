@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-clips-incoming-path"
+description = "Enables the library_clips_incoming_path command without any pre-configured scope."
+commands.allow = ["library_clips_incoming_path"]
+
+[[permission]]
+identifier = "deny-library-clips-incoming-path"
+description = "Denies the library_clips_incoming_path command without any pre-configured scope."
+commands.deny = ["library_clips_incoming_path"]
