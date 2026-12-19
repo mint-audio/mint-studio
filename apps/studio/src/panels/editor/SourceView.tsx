@@ -48,9 +48,11 @@ export function SourceView({ track, blocks, active, wave, cursor, selection, onC
     drawBarLines(ctx, bars.count, palette, ruler, { x: 0, y: band.y, w: width, h: height - band.y }, xBar);
     if (active) drawSpan(ctx, { from: active.start, to: active.start + active.bars }, palette, { x: 0, y: body.y, w: width, h: 3 }, xBar, 0.7);
     if (selection) drawSpan(ctx, selection, palette, body, xBar);
+    // The cursor runs through the ruler and the waveform, not the section band, so it never cuts a section's name.
     const at = Math.round(xBar(Math.min(cursor, bars.count - 1)));
     ctx.fillStyle = palette.accent;
-    ctx.fillRect(at, 0, 2, height);
+    ctx.fillRect(at, 0, 2, ruler.h);
+    ctx.fillRect(at, body.y, 2, body.h);
   }, [wave, palette, used, bars, duration, track.sections, active, selection, cursor]);
 
   const playhead = useRef<HTMLDivElement | null>(null);

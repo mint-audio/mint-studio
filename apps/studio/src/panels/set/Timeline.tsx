@@ -6,7 +6,7 @@ import { useFrame } from "../../components/useFrame";
 import { useServices } from "../../services";
 import { decksNow } from "./live";
 import {
-  KIND_LABEL, barSpan, barsText, diagnosticsByItem, envelope, laneOf, packRows, partsOf, playheadOf, secondsAt, snapToBars, tempoAt, type Arrangement, type Diagnostic,
+  KIND_LABEL, barSpan, barsText, diagnosticsByItem, envelope, laneOf, packRows, partsOf, playheadOf, secondsAt, snapToBars, songNumbers, tempoAt, type Arrangement, type Diagnostic,
   type Part, type Song,
 } from "./model";
 import type { SetController, SetState } from "./setStore";
@@ -142,7 +142,7 @@ export function Timeline({ controller, arrangement, state, names, onDropTracks, 
   const px = state.pxPerBeat;
   const bpb = arrangement.beats_per_bar;
   const rows = useMemo(() => packRows(arrangement), [arrangement]);
-  const order = useMemo(() => new Map(rows.flat().sort((a, b) => a.at_beat - b.at_beat).map((song, at) => [song.id, at + 1])), [rows]);
+  const order = useMemo(() => songNumbers(arrangement), [arrangement]);
   const scroller = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const readout = useRef<HTMLSpanElement>(null);

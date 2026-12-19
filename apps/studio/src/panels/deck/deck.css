@@ -22,6 +22,9 @@
   --deck-colour: var(--deck-1);
   --deck-ov: calc(1.75rem + 2px);
   display: flex; flex-direction: column; gap: var(--studio-space-1); min-width: 0; min-height: 100%;
+  /* A very wide panel (2560 px windows) keeps the deck's content together, centred, instead of stretching its readouts away from the
+     title and the tempo fader away from the pads. */
+  width: 100%; max-width: 60rem; margin-inline: auto;
 }
 /*
  * The body's height per layout, the same in every state (empty, loading, ready, failed), so the deck's height follows its width only:
@@ -29,6 +32,10 @@
  */
 .deck-frame[data-workspace="studio"][data-size="l"] { --deck-body: calc(var(--deck-ov) + var(--deck-round) + var(--deck-pad) + var(--deck-target) + var(--deck-gap) * 3); }
 .deck-frame[data-workspace="studio"][data-size="s"] { --deck-body: calc(var(--deck-round) + var(--deck-target) * 3 + var(--deck-pad) + var(--deck-gap) * 4); }
+/* An open Studio editor needs its head and three rows (the grid's two rows of tools, three cue rows) without scrolling. */
+.deck-frame { --deck-editor: calc(var(--deck-target) * 4 + var(--deck-gap) * 3 + var(--studio-space-1) * 2 + 2px); }
+.deck-frame[data-workspace="studio"][data-size="l"][data-editor] { --deck-body: calc(var(--deck-ov) + var(--deck-round) + var(--deck-editor) + var(--deck-gap) * 2); }
+.deck-frame[data-workspace="studio"][data-size="s"][data-editor] { --deck-body: calc(var(--deck-round) + var(--deck-target) * 2 + var(--deck-editor) + var(--deck-gap) * 3); }
 .deck-frame[data-workspace="booth"][data-size="l"] { --deck-body: calc(var(--deck-target) * 2 + var(--deck-pad) * 2 + var(--deck-gap) * 3); }
 .deck-frame[data-workspace="booth"][data-size="m"] { --deck-body: calc(var(--deck-round) + var(--deck-target) * 2 + var(--deck-pad) * 2 + var(--deck-gap) * 4); }
 .deck-frame[data-workspace="booth"][data-size="s"] { --deck-body: calc(var(--deck-round) + var(--deck-target) * 4 + var(--deck-pad) * 2 + var(--deck-gap) * 6); }
@@ -54,13 +61,19 @@
 .deck-frame[data-over] { outline: 2px dashed var(--studio-accent); outline-offset: -2px; border-radius: var(--studio-radius-surface); background: var(--studio-accent-soft); }
 
 /* Shared bits */
-.deck-label, .deck-strip-label { font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+.deck-label, .deck-strip-label { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
 .deck-num { font-variant-numeric: tabular-nums; }
 .deck-cluster { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--deck-gap); min-width: 0; }
 .deck-button.studio-button { flex: none; min-width: var(--deck-target); min-height: var(--deck-target); height: var(--deck-target); padding: 0 var(--studio-space-2); gap: var(--studio-space-1); white-space: nowrap; }
 .deck-note { margin: 0; font-size: var(--studio-text-sm); color: var(--studio-muted); }
 .deck-note-failed { color: var(--studio-text); padding: var(--studio-space-1) var(--studio-space-2); border-left: 3px solid var(--studio-danger); }
-.deck-select.studio-input { min-width: 3.5rem; height: var(--deck-target); min-height: var(--deck-target); padding: 0 1.25rem 0 var(--studio-space-2); background-position: right 0.25rem center; font-weight: 700; text-align: left; }
+/* The deck's selects draw their own chevron: a native menu list (WebKitGTK) adds its arrow on top of the padding and clipped the value. */
+.deck-select.studio-input {
+  min-width: 3.5rem; height: var(--deck-target); min-height: var(--deck-target); padding: 0 1.25rem 0 var(--studio-space-2); font-weight: 600; text-align: left;
+  appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 0.75rem center, right 0.45rem center; background-size: 0.3rem 0.3rem; background-repeat: no-repeat;
+}
 
 /* Header: art and letter, title and artist on their own lines (full width); the readouts; the status line; eject. */
 .deck-top {
@@ -70,7 +83,7 @@
 }
 .deck-frame[data-workspace="studio"][data-size="l"] .deck-top { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 2.5rem 1rem; grid-template-areas: "ident readouts actions" "status status status"; }
 .deck-frame[data-workspace="booth"] .deck-top { grid-template-rows: var(--deck-target) calc(var(--studio-text-readout) + 1rem) 1rem; }
-.deck-ident { grid-area: ident; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
+.deck-ident { position: relative; grid-area: ident; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
 .deck-id { position: relative; flex: none; width: 2.5rem; height: 2.5rem; }
 .deck-id .deck-chip { position: absolute; left: -3px; top: -3px; width: 1.125rem; height: 1.125rem; font-size: var(--studio-text-xs); background: var(--deck-colour); box-shadow: 0 0 0 2px var(--studio-surface); }
 .deck-frame[data-focused] .deck-id .deck-chip { box-shadow: 0 0 0 2px var(--studio-surface), 0 0 0 3px var(--studio-text); }
@@ -78,9 +91,10 @@
 .deck-art-blank { color: color-mix(in srgb, var(--deck-colour) 70%, var(--studio-muted)); background: linear-gradient(135deg, color-mix(in srgb, var(--deck-colour) 22%, var(--studio-bg)), var(--studio-bg)); opacity: var(--studio-dim, 1); }
 .deck-meta { display: grid; min-width: 0; flex: 1 1 auto; }
 .deck-title, .deck-artist { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.deck-title { font: 700 var(--studio-text-md)/1.25 var(--studio-font-heading); }
+.deck-title { font: 600 var(--studio-text-md)/1.25 var(--studio-font-heading); }
 .deck-title[data-empty] { color: var(--studio-muted); }
 .deck-artist { font-size: var(--studio-text-sm); line-height: 1.25; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+.deck-artist[data-unknown] { font-style: italic; }
 .deck-frame[data-workspace="booth"] .deck-title { font-size: var(--studio-text-lg); line-height: 1.2; }
 .deck-frame[data-workspace="booth"] .deck-id { width: 2.75rem; height: 2.75rem; }
 .deck-actions { grid-area: actions; display: flex; align-items: center; gap: var(--studio-space-1); }
@@ -90,14 +104,14 @@
 /* The reserved status line: badges, then the deck's status text. One line; badges truncate with the text in their tooltip. */
 .deck-statusline { grid-area: status; display: flex; align-items: center; gap: var(--studio-space-1); height: 1rem; margin: 0; min-width: 0; overflow: hidden; }
 /* Badges and the status pill are one shape: a filled pill (badges on the panel's bg, a refusal in danger with ink text). */
-.deck-badge { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); background: var(--studio-bg); border-radius: var(--studio-radius-pill); }
+.deck-badge { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; font: 600 var(--studio-text-xs)/1.2 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); background: var(--studio-bg); border-radius: var(--studio-radius-pill); }
 .deck-badge[data-on], .deck-badge-on { color: var(--studio-accent); }
 .deck-badge-gain:not([data-on]) { color: var(--studio-muted); }
 .deck-status { flex: 1 1 0; display: inline-flex; align-items: center; gap: var(--studio-space-1); min-width: 0; overflow: hidden; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); white-space: nowrap; }
 .deck-status[data-kind="idle"] { opacity: var(--studio-dim, 1); }
 .deck-status[data-kind="pending"] { color: var(--studio-text); }
 .deck-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.deck-status-pill { flex: none; padding: 1px 6px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
+.deck-status-pill { flex: none; padding: 1px 6px; font: 600 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
 .deck-status[data-kind="error"] .deck-status-text { color: var(--studio-text); }
 
 /* Readouts: key, BPM (with "edited"), Booth's tempo button, remaining time over elapsed. */
@@ -110,35 +124,66 @@
 .deck-box > .deck-sub { grid-area: sub; justify-self: end; }
 .deck-box > .deck-value, .deck-box > .deck-readout, .deck-box > .deck-remain-box { grid-area: value; }
 .deck-box-head { display: inline-flex; align-items: center; gap: var(--studio-space-1); }
-.deck-value, .deck-readout { font: 700 var(--studio-text-lg)/1.1 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.deck-value, .deck-readout { font: 600 var(--studio-text-lg)/1.1 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .deck-sub { display: inline-flex; align-items: center; gap: var(--studio-space-1); font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted); white-space: nowrap; }
-.deck-edited { padding: 0 3px; color: var(--studio-text); border: 1px solid var(--studio-line); border-radius: 2px; font-weight: 700; }
+.deck-edited { padding: 0 3px; color: var(--studio-text); border: 1px solid var(--studio-line); border-radius: 2px; font-weight: 600; }
 .deck-bpm { min-width: 6rem; }
 /*
  * The time box: the remaining time, large, under "REMAIN" (or the END label), and the elapsed time in its own small cell beside it under
- * "ELAPSED". Its sizes are in `ch` of the readout's own face at the readout's size, so a wide face (Terminal's monospace) widens the
- * box instead of overflowing it. Where the box is too narrow for both, the elapsed cell goes first (the hint still names it), then the
- * tenths (Booth's medium and narrow decks at the readout size); the remaining time itself never shrinks or clips.
+ * "ELAPSED", set off by a rule so the two figures never read as one. Its sizes are in `ch` of the readout's own face at the readout's
+ * size, so a wide face (Terminal's monospace) widens the box instead of overflowing it. Where the box is too narrow for the elapsed cell
+ * (Booth's and Studio's narrow decks), the elapsed time moves up to the head line beside "REMAIN"; narrower still, the tenths go. Both
+ * figures always show (DESIGN.md, Deck: elapsed and remaining time).
  */
-.deck-frame { --deck-readout-size: var(--studio-text-lg); }
-.deck-frame[data-workspace="booth"] { --deck-readout-size: var(--studio-text-readout); }
 .deck-box.deck-time {
-  display: flex; align-items: stretch; justify-content: space-between; gap: var(--studio-space-2); flex: 1 1 auto; container: deck-time / inline-size;
-  font: 600 var(--deck-readout-size)/1 var(--studio-font); min-width: calc(5.4ch + var(--studio-space-2) * 2);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); align-items: stretch; column-gap: var(--studio-space-2);
+  flex: 1 1 auto; container: deck-time / inline-size;
+  font: 600 var(--studio-text-lg)/1 var(--studio-font); min-width: calc(5.4ch + var(--studio-space-2) * 2);
 }
-.deck-time-remain { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; gap: 1px; min-width: 0; }
-.deck-time-elapsed { flex: none; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 1px; }
+.deck-frame[data-workspace="booth"] .deck-box.deck-time { font-size: var(--studio-text-readout); }
+.deck-time-remain { display: contents; }
+.deck-time-remain > .deck-box-head { grid-area: 1 / 1 / 2 / 2; }
+.deck-time-remain > .deck-remain-box { grid-area: 2 / 1 / 3 / 2; align-self: end; }
+.deck-time-elapsed {
+  grid-area: 1 / 2 / 3 / 3; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 1px;
+  padding-left: var(--studio-space-2); border-left: 1px solid var(--panel-edge);
+}
 .deck-elapsed { font: 600 var(--studio-text-sm)/1.1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); white-space: nowrap; }
 .deck-frame[data-workspace="booth"] .deck-elapsed { font-size: var(--studio-text-md); }
-.deck-frame[data-workspace="studio"][data-size="l"] .deck-box.deck-time { min-width: calc(10.5ch + var(--studio-space-2) * 2); }
+.deck-frame[data-workspace="studio"][data-size="l"] .deck-box.deck-time { min-width: calc(12.5ch + var(--studio-space-2) * 2 + 2px); }
 .deck-frame[data-workspace="studio"][data-size="s"] .deck-box.deck-time { min-width: calc(7ch + var(--studio-space-2) * 2); }
+/*
+ * Side by side needs the remaining figure with its tenths, the gap and the elapsed cell: about 10ch of Booth's readout face, and 12.5ch
+ * of Studio's smaller lg face, whose small "ELAPSED" cell is more of its width (Terminal's monospace, the widest shipped face, needs
+ * 12.35ch). Studio l decks keep 12.5ch.
+ */
 @container deck-time (width < 10ch) {
-  .deck-time-elapsed { display: none; }
+  .deck-time-remain > .deck-remain-box { grid-column: 1 / 3; }
+  .deck-time-elapsed { grid-row: 1 / 2; flex-direction: row; align-items: center; padding-left: 0; border-left: 0; }
+  .deck-time-elapsed > .deck-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .deck-time-elapsed > .deck-elapsed, .deck-frame[data-workspace="booth"] .deck-time-elapsed > .deck-elapsed { font-size: var(--studio-text-xs); line-height: 1; }
+  /* The END label needs the head line: the elapsed time gives way to it for the warning. */
+  .deck-frame[data-end] .deck-time-elapsed { visibility: hidden; }
 }
-@container deck-time (width < 7ch) {
+@container deck-time (width < 12.4ch) {
+  .deck-frame[data-workspace="studio"] .deck-time-remain > .deck-remain-box { grid-column: 1 / 3; }
+  .deck-frame[data-workspace="studio"] .deck-time-elapsed { grid-row: 1 / 2; flex-direction: row; align-items: center; padding-left: 0; border-left: 0; }
+  .deck-frame[data-workspace="studio"] .deck-time-elapsed > .deck-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .deck-frame[data-workspace="studio"] .deck-time-elapsed > .deck-elapsed { font-size: var(--studio-text-xs); line-height: 1; }
+  .deck-frame[data-workspace="studio"][data-end] .deck-time-elapsed { visibility: hidden; }
+}
+/* Too narrow for "REMAIN" and the elapsed time side by side (Studio's four decks at 1440): the word is only spoken; the big signed figure
+   is the remaining time. */
+@container deck-time (width < 8ch) {
+  .deck-remain-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* Booth's tenths are lg beside a readout-size figure: under 6ch the figure and its tenths no longer fit (Terminal, four Booth decks). */
+@container deck-time (width < 6ch) {
   .deck-tenths { display: none; }
 }
-.deck-tenths { font-size: 0.62em; font-weight: 600; }
+/* The tenths a step or two under their figure: Studio's lg readouts take sm, Booth's readout size takes lg. */
+.deck-tenths { font-size: var(--studio-text-sm); font-weight: 600; }
+.deck-frame[data-workspace="booth"] .deck-readout .deck-tenths { font-size: var(--studio-text-lg); }
 .deck-key { min-width: 3.25rem; }
 .deck-key[data-match="true"] { border-color: color-mix(in srgb, var(--studio-accent) 60%, transparent); }
 .deck-key[data-match="true"] .deck-value, .deck-key[data-match="true"] .deck-sub { color: var(--studio-accent); }
@@ -168,9 +213,10 @@
 /* Remaining time and the end warning: 30 s outlined with "END 30"; 15 s filled danger with ink text, "END 15", the outline blinking at 1 Hz. */
 .deck-remain-box { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 .deck-remaining { display: block; text-align: right; }
-.deck-end-label { font: 800 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; color: var(--studio-text); white-space: nowrap; }
+.deck-end-label { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; color: var(--studio-text); white-space: nowrap; }
 .deck-end-label:empty { display: none; }
-.deck-end-icon { flex: none; display: none; }
+/* Above the shared `.icon { display: block }`, whichever stylesheet the build puts last: only the 15 s warning under reduced motion shows it. */
+.deck-remain-box > .deck-end-icon { flex: none; display: none; }
 /* The END label takes the place of the word REMAIN, so the head never needs more room in the warning. */
 .deck-frame[data-end] .deck-remain-label { display: none; }
 .deck-frame[data-end] .deck-time { border-color: var(--studio-danger); box-shadow: inset 0 0 0 1px var(--studio-danger); }
@@ -211,7 +257,7 @@
 .deck-marks { position: absolute; inset: 0; pointer-events: none; }
 .deck-mark {
   position: absolute; top: 1px; display: block; margin-left: 3px; padding: 1px 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font: 700 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-text);
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-text);
   background: color-mix(in srgb, var(--studio-bg) 80%, transparent); border-left: 2px solid var(--mark, var(--pad-tone, var(--studio-accent))); border-radius: 0 2px 2px 0;
 }
 .deck-mark[data-kind="memory"] { top: auto; bottom: 1px; color: var(--studio-muted); border-left-style: dotted; }
@@ -229,14 +275,14 @@
   grid-template-areas: "ov tempo" "main tempo" "pads tempo" "loops tempo"; align-content: start;
 }
 /* An open editor takes the pads' and loop strip's rows and whatever room the decks row has beyond the minimum. */
-.deck-play[data-layout="studio-l"][data-editor] { grid-template-rows: var(--deck-ov) var(--deck-round) minmax(calc(var(--deck-pad) + var(--deck-target) + var(--deck-gap)), 1fr); grid-template-areas: "ov tempo" "main tempo" "editor tempo"; }
+.deck-play[data-layout="studio-l"][data-editor] { grid-template-rows: var(--deck-ov) var(--deck-round) minmax(0, 1fr); grid-template-areas: "ov tempo" "main tempo" "editor tempo"; }
 /* Studio s: transport, pad mode with Q, slip and key lock, one row of eight pads, the loop strip, then tempo and the prep tools. */
 .deck-play[data-layout="studio-s"] {
   grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--deck-round) var(--deck-target) var(--deck-pad) var(--deck-target) var(--deck-target);
   grid-template-areas: "main" "modes" "pads" "loops" "tools"; align-content: start;
 }
 .deck-play[data-layout="studio-s"][data-editor] {
-  grid-template-rows: var(--deck-round) var(--deck-target) minmax(calc(var(--deck-pad) + var(--deck-target) + var(--deck-gap)), 1fr) var(--deck-target);
+  grid-template-rows: var(--deck-round) var(--deck-target) minmax(0, 1fr) var(--deck-target);
   grid-template-areas: "main" "modes" "editor" "tools";
 }
 .deck-play[data-layout="studio-s"] .deck-transport-row { position: relative; }
@@ -244,7 +290,9 @@
 .deck-tools > .deck-tempo { flex: 1 1 auto; }
 /* Studio s at its least (four decks in a 1440 px window): its rows' groups sit a control gap apart. */
 .deck-play[data-layout="studio-s"] :is(.deck-tools, .deck-loops, .deck-loopstrip) { column-gap: var(--deck-gap); }
-.deck-play[data-layout="studio-s"] :is(.deck-prep, .deck-loops) .deck-button.studio-button { padding-inline: var(--studio-space-1); }
+.deck-play[data-layout="studio-s"] :is(.deck-prep, .deck-loops, .deck-modebar) .deck-button.studio-button { padding-inline: var(--studio-space-1); }
+/* The prep keys keep their words' width (Terminal's monospace needs more) and the tempo fader gives way, down to its 32 px least. */
+.deck-play[data-layout="studio-s"] .deck-tools > .deck-prep { flex: none; }
 .deck-play[data-layout^="studio"] .deck-transport-row { grid-area: main; display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
 .deck-play[data-layout="studio-s"] .deck-transport-row > .deck-transport { flex: 1 1 auto; }
 .deck-play[data-layout^="studio"] .deck-modebar { display: flex; align-items: center; gap: var(--deck-gap); margin-left: auto; min-width: 0; }
@@ -283,7 +331,7 @@
 .deck-play[data-layout="booth-s"] .deck-transport, .deck-play[data-layout="pending"] .deck-transport { align-items: stretch; }
 .deck-round {
   position: relative; display: grid; place-items: center; align-content: center; gap: 1px; flex: none; width: var(--deck-round); height: var(--deck-round); padding: 0;
-  font: 800 var(--studio-text-sm)/1 var(--studio-font); letter-spacing: 0.06em; color: var(--studio-text);
+  font: 600 var(--studio-text-sm)/1 var(--studio-font); letter-spacing: 0.06em; color: var(--studio-text);
   background: radial-gradient(circle at 50% 35%, var(--studio-hover), var(--studio-elevated) 70%); border: 2px solid var(--studio-line); border-radius: 50%;
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--studio-text) 10%, transparent); cursor: pointer; touch-action: none;
   transition: transform var(--studio-motion-fast) var(--studio-ease);
@@ -295,7 +343,7 @@
 .deck-frame[data-workspace="booth"] .deck-round > svg { width: 24px; height: 24px; }
 .deck-round:active:not([aria-disabled="true"]) { transform: scale(0.95); }
 .deck-round[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
-.deck-round-text { font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; }
+.deck-round-text { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; }
 .deck-frame[data-workspace="booth"] .deck-round-text { font-size: var(--studio-text-xs); }
 /* Cue: its own outline in the text colour, filled while held; Play: the accent ring, filled while playing. */
 .deck-cue { border-color: var(--studio-text); }
@@ -306,14 +354,26 @@
 .deck-frame[data-workspace="studio"] .deck-toggle.studio-button { height: var(--deck-target); }
 .deck-frame[data-workspace="studio"][data-size="l"] .deck-toggle.studio-button { flex: none; }
 .deck-frame[data-workspace="booth"] .deck-toggle.studio-button { flex-direction: column; height: auto; min-height: var(--deck-target); gap: 3px; }
-.deck-toggle-name { font-weight: 700; }
-.deck-pill { padding: 1px 5px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-muted); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-pill); }
+.deck-toggle-name { font-weight: 600; }
+/* Studio's narrow transport (four decks at 1440, two at 1440): Sync and Master keep a modest width, never the row's loudest controls, and
+   under 22rem stack their name over the state pill so both fit the 280 px deck. */
+.deck-play[data-layout="studio-s"] .deck-transport { container: deck-transport / inline-size; }
+.deck-play[data-layout="studio-s"] .deck-toggle.studio-button { flex: 0 1 7.5rem; }
+@container deck-transport (width < 22rem) {
+  .deck-toggle.studio-button { flex-direction: column; gap: 1px; padding: 0 2px; }
+  .deck-toggle-name { font-size: var(--studio-text-xs); line-height: 1; }
+  .deck-toggle .deck-pill { padding: 0 4px; line-height: 1.15; }
+}
+.deck-pill { padding: 1px 5px; font: 600 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-muted); background: var(--studio-bg); border: 1px solid var(--panel-edge); border-radius: var(--studio-radius-pill); }
 .deck-toggle[aria-pressed="true"] .deck-pill { color: var(--studio-text); background: color-mix(in srgb, var(--studio-bg) 65%, transparent); border-color: transparent; }
 
 /* Pad modes (Booth l and m): a radio row of chips, every mode one press away. */
 .deck-modes { grid-area: modes; }
 .deck-modes.studio-segmented { gap: 4px; }
-.deck-modes .studio-segment { padding: 0 4px; font-size: var(--studio-text-sm); }
+/* Segments share the row by their labels' widths (a wide face such as Terminal's needs more for "Saved" than for "FX"), and clip rather
+   than run into the next one. */
+.deck-modes .studio-segment { padding: 0 4px; font-size: var(--studio-text-sm); overflow: hidden; }
+.deck-modes.studio-segmented[data-block] .studio-segment { flex: 1 1 auto; }
 .deck-modes .studio-segment + .studio-segment::before { content: ""; position: absolute; left: -3px; top: 25%; bottom: 25%; width: 1px; background: var(--studio-line); }
 .deck-modes .studio-segment[aria-checked="true"]::before, .deck-modes .studio-segment[aria-checked="true"] + .studio-segment::before { display: none; }
 .deck-modes-row { grid-area: modes; display: flex; align-items: stretch; gap: 4px; min-width: 0; }
@@ -324,7 +384,9 @@
 .deck-modes .studio-segment:not([aria-checked="true"]) { opacity: var(--studio-dim, 1); }
 .deck-modebar { grid-area: modes; display: flex; align-items: center; gap: var(--deck-gap); min-width: 0; }
 .deck-mode-select { flex: 1 1 auto; min-width: 7rem; text-align: left; }
-.deck-play[data-layout^="studio"] .deck-mode-select { flex: none; width: 7.5rem; }
+.deck-play[data-layout^="studio"] .deck-mode-select { flex: none; width: auto; min-width: 7.5rem; }
+/* Studio s: the mode select takes what Q, Slip and Key leave, so a wide face never pushes Key off the deck. */
+.deck-play[data-layout="studio-s"] .deck-mode-select { flex: 1 1 0; min-width: 0; }
 
 /* Pads: empty slots are a dashed outline with a muted "+", set ones fill with their colour; name on up to two lines, time in the corner. */
 .deck-pads { grid-area: pads; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: var(--deck-gap); min-width: 0; }
@@ -342,7 +404,7 @@
 .deck-pad[data-tone="5"] { --pad: var(--cue-5); } .deck-pad[data-tone="6"] { --pad: var(--cue-6); } .deck-pad[data-tone="7"] { --pad: var(--cue-7); } .deck-pad[data-tone="8"] { --pad: var(--cue-8); }
 .deck-pad:hover { background: var(--studio-elevated); }
 .deck-pad:active:not([aria-disabled="true"]) { transform: translateY(1px); }
-.deck-pad-top { position: absolute; top: 2px; left: 5px; right: 4px; display: flex; justify-content: space-between; gap: 2px; font: 700 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+.deck-pad-top { position: absolute; top: 2px; left: 5px; right: 4px; display: flex; justify-content: space-between; gap: 2px; font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 .deck-pad-top + .deck-pad-main { margin-top: 0.5rem; }
 /* A pad too narrow for its number and a time keeps the number; the name, time and state stay in its name and the hint bar. */
 @container deck-pad (width < 4.5rem) {
@@ -350,7 +412,7 @@
 }
 .deck-pad-main {
   display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font: 700 var(--studio-text-xs)/1.15 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
+  font: 600 var(--studio-text-xs)/1.15 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
 }
 .deck-frame[data-workspace="booth"] .deck-pad-main { font-size: var(--studio-text-sm); }
 .deck-pad-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; }
@@ -374,7 +436,7 @@
 .deck-frame[data-workspace="booth"] .deck-jump .deck-select { width: 4.25rem; }
 
 /* Key lock: a quiet toggle named "Key" (never the layout lock's padlock); on, its outline and text take the accent, unfilled. */
-.deck-keylock.studio-button { font-weight: 700; letter-spacing: 0.04em; }
+.deck-keylock.studio-button { font-weight: 600; letter-spacing: 0.04em; }
 .deck-keylock.studio-button[aria-pressed="true"] { color: var(--studio-accent); background: var(--studio-bg); border-color: var(--studio-accent); box-shadow: none; }
 .deck-keylock.studio-button[aria-pressed="true"]:hover { background: var(--studio-hover); }
 
@@ -407,7 +469,7 @@
 .deck-tempo-range.studio-button { flex-direction: column; justify-content: center; gap: 1px; padding: 2px var(--studio-space-1); height: auto; }
 .deck-play[data-layout="studio-l"] .deck-tempo .deck-button.studio-button { width: 100%; min-width: 0; padding: 0 2px; }
 .deck-play[data-layout="studio-l"] .deck-tempo-range.studio-button { min-height: 2.5rem; }
-.deck-tempo-value { display: inline-flex; align-items: center; gap: 2px; font: 700 var(--studio-text-xs)/1.1 var(--studio-font); white-space: nowrap; }
+.deck-tempo-value { display: inline-flex; align-items: center; gap: 2px; font: 600 var(--studio-text-xs)/1.1 var(--studio-font); white-space: nowrap; }
 .deck-tempo-span { font: 600 var(--studio-text-xs)/1 var(--studio-font); color: var(--studio-muted); white-space: nowrap; }
 .deck-tempo-range[data-far] { outline: 2px solid var(--studio-danger); outline-offset: -2px; }
 .deck-frame[data-workspace="booth"] .deck-tempo-range.studio-button { flex: none; min-width: 4.5rem; background: var(--studio-bg); border-color: var(--panel-edge); }

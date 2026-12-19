@@ -1,7 +1,7 @@
 import type { CommandShortcut, CommandSpec, ControlResponse, ShortcutMod, Workspace } from "../bridge/control";
 import type { Studio } from "../state/studio";
 import type { Commands } from "./executor";
-import { allowedIn, REGISTRY } from "./registry";
+import { allowedIn, commandSpec, REGISTRY } from "./registry";
 
 export interface KeyBinding {
   readonly spec: CommandSpec;
@@ -12,7 +12,19 @@ export interface KeyBinding {
 export const KEY_BINDINGS: readonly KeyBinding[] = REGISTRY.commands.flatMap((spec) => (spec.shortcuts ?? []).map((shortcut) => ({ spec, shortcut })));
 
 /** Keys that keep firing while held (auto-repeat); every other key fires once per press. */
-const REPEATS = new Set(["deck.beat_jump", "deck.bend", "mixer.crossfader.nudge", "clock.nudge", "view.browse.up", "view.browse.down", "view.waveform.zoom"]);
+const REPEATS = new Set(["deck.beat_jump", "mixer.crossfader.nudge", "clock.nudge", "view.browse.up", "view.browse.down", "view.waveform.zoom"]);
+
+/**
+ * How often a held bend sends one tick (`deck.bend` `delta` ±1: 1 ms of track time per tick), so a hold bends the deck by 5 %. The key
+ * and the on-screen bend button share it.
+ */
+export const BEND_EVERY_MS = 20;
+
+/**
+ * Keys that run their command at a steady rate from keydown to keyup, as the on-screen hold buttons do, instead of at the system's key
+ * repeat (a delay, then a rate the person set): a held bend key nudges the deck like the held button.
+ */
+const TICKS: Readonly<Record<string, number>> = { "deck.bend": BEND_EVERY_MS };
 
 /** Keys a focused control uses itself (a button's Enter and Space, a slider's arrows): never taken from it. */
 const CONTROL_KEYS = new Set(["Enter", "NumpadEnter", "Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
@@ -59,15 +71,43 @@ export interface KeymapOptions {
   /** The keys in use (the profile's, from Settings: Keyboard); the registry's defaults when absent. */
   readonly bindings?: readonly KeyBinding[];
   readonly target?: Window;
+  /** The hint bar's voice, for what undo and redo did. */
+  readonly say?: (text: string) => void;
+  /** The decks on screen: keys for decks C and D are idle while two are shown. All four when absent. */
+  readonly decks?: () => 2 | 4;
+}
+
+/** What an answered `app.undo` or `app.redo` did, for the hint bar: "Undone: Shift grid. Ctrl+Shift+Z redoes it", "Redone: Shift grid". */
+export function historyHint(command: "app.undo" | "app.redo", response: ControlResponse): string | null {
+  if (!response.ok) return null;
+  const result = response.result as { readonly undone?: readonly string[]; readonly redone?: readonly string[] } | null;
+  const ids = (command === "app.undo" ? result?.undone : result?.redone) ?? [];
+  const what = ids.map((id) => commandSpec(id)?.label ?? id).join(", ");
+  if (command === "app.redo") return what ? `Redone: ${what}` : "Redone";
+  return what ? `Undone: ${what}. Ctrl+Shift+Z redoes it` : "Undone";
 }
 
 /**
  * Wires the registry's default keys to `window` (DESIGN.md, Keyboard): physical keys, momentary commands pressed and released with the
  * key, engine keys idle while the engine is away. A refusal shows in the notice line naming who refused. Returns the cleanup.
  */
-export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDINGS, target = window }: KeymapOptions): () => void {
+export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDINGS, target = window, say, decks = () => 4 }: KeymapOptions): () => void {
   const held = new Map<string, { binding: KeyBinding; params: Readonly<Record<string, unknown>> }>();
+  const ticking = new Map<string, ReturnType<typeof setInterval>>();
+  const stopTicking = (code: string) => {
+    const timer = ticking.get(code);
+    if (timer === undefined) return;
+    clearInterval(timer);
+    ticking.delete(code);
+  };
   const report = (spec: CommandSpec, response: ControlResponse) => {
+    if (spec.id === "app.undo" || spec.id === "app.redo") {
+      const words = historyHint(spec.id, response);
+      if (words) say?.(words);
+    }
+    // A UI command that did nothing says why in its answer's `hint` (a zoom already at its end).
+    const hint = response.ok ? (response.result as { readonly hint?: unknown } | null)?.hint : undefined;
+    if (typeof hint === "string") say?.(hint);
     if (response.ok || response.error.domain === "engine") return;
     studio.fail(spec.label, response.error.message);
   };
@@ -78,7 +118,21 @@ export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDING
     if (!commands.available(spec) || (spec.scope === "engine" && studio.state.get().connection !== "connected")) return;
     const params = commands.bind(shortcut.params ?? {});
     if (!params) return;
+    if (typeof params.deck === "number" && params.deck > decks()) return;
     event.preventDefault();
+    const every = TICKS[spec.id];
+    if (every !== undefined) {
+      // The key's own repeats are ignored: the timer runs from the first keydown until the keyup.
+      if (event.repeat || ticking.has(event.code)) return;
+      const tick = () => void commands.run(spec.id, params).then((response) => {
+        if (response.ok) return;
+        stopTicking(event.code);
+        report(spec, response);
+      });
+      tick();
+      ticking.set(event.code, setInterval(tick, every));
+      return;
+    }
     if (event.repeat && !REPEATS.has(spec.id)) return;
     if (spec.momentary) {
       held.set(event.code, { binding, params });
@@ -88,6 +142,7 @@ export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDING
     }
   };
   const onUp = (event: KeyboardEvent) => {
+    stopTicking(event.code);
     const down = held.get(event.code);
     if (!down) return;
     held.delete(event.code);
@@ -95,6 +150,7 @@ export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDING
   };
   // A key released while the window is in the background never sends its keyup: let go of every held key.
   const onBlur = () => {
+    for (const code of [...ticking.keys()]) stopTicking(code);
     for (const [code, down] of held) {
       held.delete(code);
       void commands.run(down.binding.spec.id, { ...down.params, action: "release" });
@@ -104,6 +160,7 @@ export function bindKeymap({ commands, studio, workspace, bindings = KEY_BINDING
   target.addEventListener("keyup", onUp);
   target.addEventListener("blur", onBlur);
   return () => {
+    for (const code of [...ticking.keys()]) stopTicking(code);
     target.removeEventListener("keydown", onDown);
     target.removeEventListener("keyup", onUp);
     target.removeEventListener("blur", onBlur);

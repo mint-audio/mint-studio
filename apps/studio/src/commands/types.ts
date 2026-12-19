@@ -44,8 +44,15 @@ export interface CommandContext {
   readonly suggest: SuggestBridge;
   readonly control: ControlBridge;
   readonly view: Store<ViewState>;
+  /** The workspace on screen. */
+  readonly workspace: () => Workspace;
   /** Calls an app-scope action; fails with `CommandFailure` when nothing on screen serves it. */
   app<Name extends AppCallName>(name: Name, ...params: Parameters<AppCalls[Name]>): unknown;
+  /**
+   * Calls an app-scope action once this command's answer is out: after a remote client has it, at once for the UI's own runs. For actions
+   * that end the window (quit), so the answer is not lost with it. Fails now with `CommandFailure` when nothing on screen serves it.
+   */
+  afterAnswer<Name extends AppCallName>(name: Name, ...params: Parameters<AppCalls[Name]>): void;
 }
 
 /** A failure a handler reports with the domain that refused (docs/control.md, Errors: `failed` with `domain` and `domain_code`). */

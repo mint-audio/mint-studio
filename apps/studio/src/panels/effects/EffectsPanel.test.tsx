@@ -81,7 +81,7 @@ describe("Effects panel", () => {
     await waitFor(() => expect(on).toHaveAttribute("aria-pressed", "true"));
     expect(on).toHaveTextContent("On");
 
-    const routing = screen.getByRole("group", { name: "Stems Deck A slot 2 processes" });
+    const routing = screen.getByRole("toolbar", { name: "Stems Deck A slot 2 processes" });
     for (const stem of ["Vocals", "Drums", "Bass"]) {
       await userEvent.click(within(routing).getByRole("button", { name: `${stem} through Deck A slot 2` }));
     }
@@ -92,11 +92,42 @@ describe("Effects panel", () => {
     expect(within(routing).getByRole("button", { name: "Vocals through Deck A slot 2" })).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("routing chips and Booth's slot choosers are one Tab stop each, with arrows between them", async () => {
+    const services = await setup();
+    await choose("Deck A slot 1", "Echo");
+    const routing = screen.getByRole("toolbar", { name: "Stems Deck A slot 1 processes" });
+    const chips = within(routing).getAllByRole("button");
+    expect(chips.map((chip) => chip.tabIndex)).toEqual([0, -1, -1, -1]);
+    chips[0]!.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(chips[1]).toHaveFocus();
+    expect(chips.map((chip) => chip.tabIndex)).toEqual([-1, 0, -1, -1]);
+    await userEvent.keyboard("{End}");
+    expect(chips[3]).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(chips[0]).toHaveFocus();
+    services.dispose();
+    disposers = [];
+    document.body.innerHTML = "";
+
+    await setup({ booth: true });
+    const rows = await screen.findByRole("toolbar", { name: /^Slots of deck A/ });
+    const choosers = within(rows).getAllByRole("button");
+    expect(choosers.filter((one) => one.tabIndex === 0)).toHaveLength(1);
+    choosers[0]!.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(choosers[1]).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    expect(choosers[choosers.length - 1]).toHaveFocus();
+  });
+
   it("offers echo out on empty slots and echo-out units, saying why it is off, and never on other units in Studio", async () => {
     const services = await setup();
     const release = screen.getByRole("button", { name: /^Echo out, Deck A slot 1/ });
     expect(release).toHaveAttribute("aria-disabled", "true");
     expect(release).toHaveAttribute("data-hint-disabled", "Load a song on the deck first");
+    // Labelled in Studio as in Booth: one slot component in both workspaces.
+    expect(release).toHaveTextContent("Echo out");
     await choose("Deck A slot 1", "Flanger");
     expect(screen.queryByRole("button", { name: /^Echo out, Deck A slot 1/ })).not.toBeInTheDocument();
     await choose("Deck A slot 1", "Delay");
@@ -118,6 +149,44 @@ describe("Effects panel", () => {
     expect(send.mock.calls.map(([command]) => command.cmd)).toEqual(["deck.fx.unit", "deck.fx.mix", "deck.fx.on", "deck.fx.release"]);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ cmd: "deck.fx.unit", deck: 1, slot: 2, unit: "echo" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Deck A slot 2 on" })).toHaveAttribute("aria-pressed", "true"));
+  });
+
+  it("after echo out, puts the slot back as it was once the deck plays again or loads another song", async () => {
+    const services = await setup();
+    await loadDeckA(services);
+    const setting = () => {
+      const state = services.studio.state.get();
+      return { unit: state.fx.decks[1][2].unit, on: state.controls["deck.1.fx.2.on"] === true, mix: Number(state.controls["deck.1.fx.2.mix"] ?? 0) };
+    };
+    const echoOut = async () => {
+      await act(async () => { await services.studio.command({ cmd: "deck.play", deck: 1 }); });
+      await userEvent.click(screen.getByRole("button", { name: /^Echo out, Deck A slot 2/ }));
+      await waitFor(() => expect(services.studio.state.get().decks[1].transport.playing).toBe(false), { timeout: 3000 });
+      expect(setting()).toEqual({ unit: "echo", on: true, mix: 0.5 });
+    };
+    // Playing again ends the tail: the slot goes back to empty, off and dry.
+    await echoOut();
+    await act(async () => { await services.studio.command({ cmd: "deck.play", deck: 1 }); });
+    await waitFor(() => expect(setting()).toEqual({ unit: null, on: false, mix: 0 }));
+    // So does loading the next song, with the Effects panel no longer on screen.
+    await echoOut();
+    const next = (await services.mock.host.search("org.mint.source.local-files", "")).tracks[1]!;
+    await act(() => services.studio.loadTrack(1, "org.mint.source.local-files", next));
+    await waitFor(() => expect(setting()).toEqual({ unit: null, on: false, mix: 0 }));
+  });
+
+  it("leaves a slot the DJ changed after echo out as they set it", async () => {
+    const services = await setup();
+    await loadDeckA(services);
+    await act(async () => { await services.studio.command({ cmd: "deck.play", deck: 1 }); });
+    await userEvent.click(screen.getByRole("button", { name: /^Echo out, Deck A slot 2/ }));
+    await waitFor(() => expect(services.studio.state.get().decks[1].transport.playing).toBe(false), { timeout: 3000 });
+    await waitFor(() => expect(services.studio.state.get().controls["deck.1.fx.2.mix"]).toBe(0.5));
+    await act(async () => { await services.commands.run("fx.deck.mix", { deck: 1, slot: 2, mix: 0.8 }); });
+    await act(async () => { await services.studio.command({ cmd: "deck.play", deck: 1 }); });
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(services.studio.state.get().fx.decks[1][2].unit).toBe("echo");
+    expect(services.studio.state.get().controls["deck.1.fx.2.mix"]).toBeCloseTo(0.8);
   });
 
   it("shows a refused command on the slot's line and a unit the catalog lacks as unavailable", async () => {
@@ -179,7 +248,7 @@ describe("Effects panel", () => {
     const services = await setup({ booth: true });
     const chips = await screen.findByRole("radiogroup", { name: "Effects of deck" });
     expect(within(chips).getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
-    const slots = screen.getByRole("group", { name: "Slots of deck A and the master" });
+    const slots = screen.getByRole("toolbar", { name: "Slots of deck A and the master" });
     for (const name of ["Deck A slot 1", "Deck A slot 4", "Master slot 1", "Master slot 2"]) {
       expect(within(slots).getByRole("button", { name: new RegExp(`^Show ${name}: Empty$`) })).toBeInTheDocument();
     }

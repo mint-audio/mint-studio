@@ -1,4 +1,4 @@
-import { HoldButton, HoldRing, SegmentedControl, useHold, type SegmentOption } from "@mint-studio/ui";
+import { HoldButton, HoldRing, MenuButton, Popover, SegmentedControl, useHold, type MenuEntry, type SegmentOption } from "@mint-studio/ui";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { DeckId } from "../bridge/engine";
 import { isMac } from "../commands/keymap";
@@ -6,6 +6,7 @@ import { commandSpec, shortcutLabel } from "../commands/registry";
 import { DECK_LETTER, formatClock } from "../components/format";
 import { Icon } from "../components/Icon";
 import { PANELS, panelFits } from "../panels/registry";
+import type { PanelDescriptor } from "../panels/types";
 import { SetChip } from "../panels/set/SetChip";
 import { useServices, useStudio } from "../services";
 import { ClockDisplay } from "../shell/ClockDisplay";
@@ -55,83 +56,40 @@ function RecordButton() {
   );
 }
 
-/** The Panels menu: each panel of this workspace, a check mark on the ones already open (choosing one of those brings it forward). */
 /**
- * A top bar popover: closes on a click outside it and on Esc (focus back to its trigger); on opening, focus goes to the first element
- * matching `first`.
+ * The Panels menu: each panel of this workspace as a check item, checked when it is open (choosing an open one brings it forward), the
+ * sheets under their own heading, and Reset layout.
  */
-function usePopover(first: string) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    };
-    window.addEventListener("pointerdown", onPointer);
-    window.addEventListener("keydown", onKey);
-    root.current?.querySelector<HTMLElement>(first)?.focus();
-    return () => {
-      window.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [first, open]);
-  return { open, setOpen, root, trigger };
-}
-
 function PanelsMenu({ openPanels }: { openPanels: ReadonlySet<string> }) {
   const workspace = useWorkspace();
   const { workspace: mode, decks, boothLocked } = useProfileSettings();
   const panels = PANELS.filter((panel) => panelFits(panel, mode, decks));
-  const locked = mode === "booth" && boothLocked;
-  const { open, setOpen, root, trigger } = usePopover("[role=menuitem]");
-  const moveFocus = (event: ReactKeyboardEvent) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const items = [...(root.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  const booth = mode === "booth";
+  const entry = (panel: PanelDescriptor): MenuEntry => {
+    const shown = openPanels.has(panel.id);
+    return {
+      id: panel.id, label: panel.title, checked: shown, onSelect: () => workspace.openPanel(panel.id),
+      hint: shown ? `${panel.title} is open: brings it forward` : `Open ${panel.title}${panel.sheet ? " in the side sheet" : ""}`,
+    };
   };
-  const choose = (run: () => void) => {
-    setOpen(false);
-    run();
-  };
+  const docked = panels.filter((panel) => !panel.sheet);
+  const sheets = panels.filter((panel) => panel.sheet);
+  const items: MenuEntry[] = [
+    ...docked.map(entry),
+    ...(sheets.length > 0 ? [{ kind: "heading", id: "sheets", label: "Sheets" } as const, ...sheets.map(entry)] : []),
+    { kind: "separator", id: "reset-rule" },
+    {
+      id: "reset", label: "Reset layout", hint: "Restore this workspace's default layout", onSelect: () => workspace.resetLayout(),
+      disabled: booth && boothLocked, disabledReason: "Unlock the Booth layout first",
+    },
+  ];
   return (
-    <div className="menu" ref={root}>
-      <button
-        ref={trigger} type="button" className="studio-button studio-button-ghost icon-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={open}
-        data-hint={`Open a panel in ${mode === "booth" ? "Booth" : "Studio"}`} onClick={() => setOpen(!open)}
-      >
-        <Icon name="layout" size={18} />
-      </button>
-      {open ? (
-        <div className="menu-popover" role="menu" aria-label={`${mode === "booth" ? "Booth" : "Studio"} panels`} onKeyDown={moveFocus}>
-          {panels.map((panel) => {
-            const shown = openPanels.has(panel.id);
-            return (
-              <button
-                key={panel.id} type="button" role="menuitem" className="menu-item" data-open={shown || undefined}
-                aria-description={shown ? "Open: brings it forward" : undefined} onClick={() => choose(() => workspace.openPanel(panel.id))}
-              >
-                <span className="menu-item-check" aria-hidden="true">{shown ? <Icon name="check" size={14} /> : null}</span>
-                <span className="menu-item-title">{panel.title}</span>
-                {panel.sheet ? <span className="menu-item-note">Sheet</span> : null}
-              </button>
-            );
-          })}
-          <hr className="menu-rule" />
-          <button
-            type="button" role="menuitem" className="menu-item" disabled={locked} data-hint="Restore this workspace's default layout"
-            data-hint-disabled="Unlock the Booth layout first" onClick={() => choose(() => workspace.resetLayout())}
-          ><span className="menu-item-check" aria-hidden="true" /><span className="menu-item-title">Reset layout</span></button>
-        </div>
-      ) : null}
-    </div>
+    <MenuButton
+      label="Panels" items={items} placement="bottom-end" large={booth}
+      className="studio-button studio-button-ghost icon-button" hint={`Open a panel in ${booth ? "Booth" : "Studio"}`}
+    >
+      <Icon name="layout" size={18} />
+    </MenuButton>
   );
 }
 
@@ -163,13 +121,20 @@ function DeckCountField() {
 
 /**
  * Booth below 1680 px wide: the deck count and dimmer sit under one button that shows both values, so the bar keeps the clock's source
- * and engine health in words (DESIGN.md, Top bar). At 1680 and wider they sit in the bar and this button is hidden.
+ * and engine health in words (DESIGN.md, Top bar). At 1680 and wider they sit in the bar and this button is hidden. Each choice is one
+ * shot, so the popover closes once the deck count or dimmer changes rather than staying over deck B's header.
  */
 function BoothViewMenu() {
   const { decks, dim } = useProfileSettings();
-  const { open, setOpen, root, trigger } = usePopover("[role=radio][tabindex='0']");
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Focus inside the popover goes back to its button, not to the page.
+    if (document.activeElement?.closest(".booth-view-popover")) trigger.current?.focus();
+    setOpen(false);
+  }, [decks, dim]);
   return (
-    <div className="menu booth-view-menu" ref={root}>
+    <div className="booth-view-menu">
       <button
         ref={trigger} type="button" className="studio-button studio-button-ghost topbar-button booth-view-trigger" aria-haspopup="true" aria-expanded={open}
         aria-label={`Decks ${decks}, dimmer ${dim} %`} data-hint="Deck count and dimmer" onClick={() => setOpen(!open)}
@@ -177,12 +142,10 @@ function BoothViewMenu() {
         <span className="topbar-label">Decks</span><strong>{decks}</strong>
         <span className="topbar-label">Dim</span><strong>{dim} %</strong>
       </button>
-      {open ? (
-        <div className="menu-popover booth-view-popover" role="group" aria-label="Deck count and dimmer">
-          <DeckCountField />
-          <DimSwitch />
-        </div>
-      ) : null}
+      <Popover open={open} anchor={trigger.current} onClose={() => setOpen(false)} label="Deck count and dimmer" role="group" placement="bottom-end" large className="booth-view-popover">
+        <DeckCountField />
+        <DimSwitch />
+      </Popover>
     </div>
   );
 }

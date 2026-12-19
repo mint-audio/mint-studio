@@ -21,7 +21,7 @@ use crate::types::{is_model_id, is_track_hash, AnalysisResult, Fallback, Fallbac
 use crate::waveform;
 
 /// Generation of the algorithms; bumped whenever any output for the same PCM and models changes.
-pub const ANALYSIS_VERSION: u32 = 5;
+pub const ANALYSIS_VERSION: u32 = 7;
 
 pub enum Input {
     /// A file, decoded through `mint_studio_stems::audio::decode_track`. A known `track_hash` lets a cached result be
@@ -351,7 +351,7 @@ impl Analyzer {
         };
         run.finished(Stage::Grid)?;
 
-        let key = heard.as_ref().and_then(|heard| key::estimate(&key::chroma(&heard.channels, heard.sample_rate)));
+        let key = heard.as_ref().and_then(|heard| key::of(&heard.channels, heard.sample_rate, rhythm.as_ref().map(|rhythm| &rhythm.grid)));
         drop(heard);
         run.finished(Stage::Key)?;
 

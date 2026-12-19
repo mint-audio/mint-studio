@@ -75,6 +75,7 @@ pub fn summary(bpm: Option<f64>, key: Option<Key>, energy: f64) -> AnalysisSumma
     AnalysisSummary {
         bpm,
         key,
+        key_confidence: key.map(|_| 0.62),
         energy: Some(energy),
         loudness_lufs: Some(-9.0),
         grid_trust: bpm.map(|_| 0.9),

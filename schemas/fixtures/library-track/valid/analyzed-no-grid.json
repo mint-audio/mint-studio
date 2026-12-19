@@ -37,6 +37,7 @@
   "analysis": {
     "bpm": null,
     "key": null,
+    "key_confidence": null,
     "energy": 0.2,
     "loudness_lufs": -8.4,
     "grid_trust": null,

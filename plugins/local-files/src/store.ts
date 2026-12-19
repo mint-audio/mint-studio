@@ -6,7 +6,13 @@ import type { IndexedTrack, LibraryScanResult } from "@mint-studio/plugin-sdk";
 import type { Meta } from "./tags.ts";
 
 const FILE = "index.json";
-const VERSION = 1;
+const VERSION = 2;
+/**
+ * Version 1 stored the placeholder "Unknown artist" for a file without one, where version 2 stores `artist: ""`. Its
+ * entries are kept (ids, first-seen times, sequence) but their change tokens are cleared, so the next walk reads every
+ * file's tags again and reports each as changed.
+ */
+const STALE_TAGS_VERSION = 1;
 /** Removed ids kept for incremental scans; past this the oldest go, and a scan from before them is answered with `reset`. */
 const MAX_TOMBSTONES = 100_000;
 /** The contract allows at most 1000 removed ids per scan page. */
@@ -129,13 +135,14 @@ export class IndexStore {
     }
     try {
       const saved = JSON.parse(text) as Saved;
-      if (saved.version !== VERSION || typeof saved.epoch !== "string" || !Number.isSafeInteger(saved.seq)) throw new Error("unknown index");
+      if ((saved.version !== VERSION && saved.version !== STALE_TAGS_VERSION) || typeof saved.epoch !== "string" || !Number.isSafeInteger(saved.seq)) throw new Error("unknown index");
+      const staleTags = saved.version === STALE_TAGS_VERSION;
       const store = new IndexStore(join(dir, FILE), saved.epoch);
       store.seq = saved.seq;
       store.horizon = saved.horizon;
       for (const root of saved.roots) {
         const files = new Map<string, FileEntry>();
-        for (const [rel, token, size, added, seq, meta] of root.files) files.set(rel, { token, size, added, seq, meta });
+        for (const [rel, token, size, added, seq, meta] of root.files) files.set(rel, { token: staleTags ? "" : token, size, added, seq, meta });
         store.roots.set(root.id, { id: root.id, given: root.given, real: root.real, files });
       }
       for (const [id, seq] of saved.tombstones) store.tombstones.set(id, seq);

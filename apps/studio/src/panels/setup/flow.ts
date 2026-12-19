@@ -1,5 +1,6 @@
-import type { AnalysisEvent } from "../../bridge/analysis";
+import type { AnalysisBridge, AnalysisEvent } from "../../bridge/analysis";
 import type { ControlFailure } from "../../bridge/control";
+import type { HardwareSnapshot, PluginInfo } from "../../bridge/host";
 import type { LibraryJobEvent, Uid } from "../../bridge/library";
 import type { Asset, FirstRun, ProvisionEvent, ProvisionStatus, SetupPlan, SetupStep } from "../../bridge/setup";
 import type { Services } from "../../services";
@@ -90,12 +91,42 @@ export interface AnalysisBatchState {
   readonly since: { readonly at: number; readonly done: number } | null;
 }
 
+/**
+ * What the machine says now, so a step's chip follows real state, not only the DJ's marks (null until read, or when the read failed):
+ * the folders shared with running folder sources, the present songs, those without an analysis, and whether a controller has a mapping.
+ */
+export interface SetupFacts {
+  readonly folders: number | null;
+  readonly songs: number | null;
+  readonly unanalysed: number | null;
+  readonly controller: boolean | null;
+}
+
+/** Sources that read folders the DJ chooses (permission `user-selected`): Local files, and any plugin like it. */
+export const folderSources = (plugins: readonly PluginInfo[]): readonly PluginInfo[] =>
+  plugins.filter((plugin) => plugin.extensionPoints.includes("source") && plugin.permissions.folders.includes("user-selected"));
+
+const RUNNING_SOURCE = new Set(["ready", "degraded", "starting"]);
+
+/** Folders shared with folder sources that are on: a folder of a source that is off adds no music. */
+export const sharedFolders = (plugins: readonly PluginInfo[]): number =>
+  folderSources(plugins).filter((plugin) => RUNNING_SOURCE.has(plugin.lifecycle)).reduce((sum, plugin) => sum + (plugin.grantedFolders?.length ?? 0), 0);
+
+/** A controller is set up when a mapping is pinned to a port or a plugged-in device opened with one. */
+export const controllerSet = (snapshot: HardwareSnapshot): boolean => Object.keys(snapshot.pins).length > 0 || snapshot.devices.length > 0;
+
 export interface SetupFlowState {
   readonly progress: SetupProgress;
+  readonly facts: SetupFacts;
   /** False until the stored progress was read. */
   readonly loaded: boolean;
   readonly provision: ProvisionState;
   readonly scan: ScanState;
+  /**
+   * The latest scan event of every source since the app started, whoever started it (Setup, Settings, Plugins, the start-up scan, a
+   * script), with when it arrived: the Plugins sheet's library index reads it, so it agrees with Settings.
+   */
+  readonly scans: Readonly<Record<string, { readonly event: LibraryJobEvent; readonly at: number }>>;
   readonly analysis: AnalysisBatchState;
 }
 
@@ -158,7 +189,7 @@ export function awaitingConsent(provision: ProvisionState): readonly Extract<Set
 let serial = 0;
 const newJobId = (kind: string) => `setup-${kind}-${Date.now().toString(36)}-${(serial += 1)}`;
 
-type FlowServices = Pick<Services, "setup" | "library" | "analysis" | "commands" | "documents" | "system">;
+type FlowServices = Pick<Services, "setup" | "library" | "commands" | "documents" | "system" | "host"> & { readonly analysis: AnalysisBridge };
 
 /**
  * Setup's state outside the sheet: closing the sheet (or switching to Booth) keeps downloads, the scan and the analysis batch running and
@@ -175,16 +206,67 @@ export class SetupFlow {
 
   constructor(private readonly services: FlowServices) {
     this.state = new Store<SetupFlowState>({
-      progress: INITIAL_PROGRESS, loaded: false,
+      progress: INITIAL_PROGRESS, loaded: false, facts: { folders: null, songs: null, unanalysed: null, controller: null },
       provision: { status: { kind: "pending" }, plan: { kind: "pending" }, jobs: {}, declined: [], refusal: null, benchmark: null },
-      scan: { pluginId: null, job: null, event: null, error: null },
+      scan: { pluginId: null, job: null, event: null, error: null }, scans: {},
       analysis: INITIAL_ANALYSIS,
     });
     this.stops.push(services.setup.subscribe((event) => this.onProvision(event)));
     this.stops.push(services.library.subscribe((event) => { if (event.type === "library.job") this.onLibraryJob(event); }));
     this.stops.push(services.analysis.subscribe((event) => this.onAnalysis(event)));
+    this.stops.push(services.library.subscribe((event) => {
+      if (event.type === "library.changed" && (event.external || event.tracks)) this.refreshSongs();
+    }));
+    this.stops.push(services.host.onPluginsChanged(() => void this.refreshFolders()));
+    this.stops.push(services.host.hardware.onNotice(() => void this.refreshController()));
     void this.loadProgress();
     void this.refreshProvision();
+    void this.refreshFolders();
+    this.refreshSongs();
+    void this.refreshController();
+  }
+
+  // Facts ------------------------------------------------------------------------------------------------------------------------
+
+  private setFact<K extends keyof SetupFacts>(key: K, value: SetupFacts[K]): void {
+    this.patch("facts", (facts) => (facts[key] === value ? facts : { ...facts, [key]: value }));
+  }
+
+  async refreshFolders(): Promise<void> {
+    try { this.setFact("folders", sharedFolders(await this.services.host.listPlugins())); } catch { this.setFact("folders", null); }
+  }
+
+  /** Called after a pin or any hardware notice: the controller step is done once a mapping is in use or pinned. */
+  async refreshController(): Promise<void> {
+    try { this.setFact("controller", controllerSet(await this.services.host.hardware.snapshot())); } catch { this.setFact("controller", null); }
+  }
+
+  private songsRead: Promise<void> | null = null;
+  private songsAgain = false;
+
+  /** Counts present songs and those without an analysis; a change while a count runs counts once more after it, not once per change. */
+  private refreshSongs(): void {
+    if (this.songsRead) {
+      this.songsAgain = true;
+      return;
+    }
+    const present = { field: "missing", op: "is", value: false } as const;
+    this.songsRead = Promise.all([
+      this.services.library.tracksQuery({ limit: 1, filter: { match: "all", rules: [present] } }),
+      this.services.library.tracksQuery({ limit: 1, filter: { match: "all", rules: [{ field: "analyzed", op: "is", value: false }, present] } }),
+    ]).then(([songs, unanalysed]) => {
+      this.setFact("songs", songs.total);
+      this.setFact("unanalysed", unanalysed.total);
+    }, () => {
+      this.setFact("songs", null);
+      this.setFact("unanalysed", null);
+    }).finally(() => {
+      this.songsRead = null;
+      if (this.songsAgain) {
+        this.songsAgain = false;
+        this.refreshSongs();
+      }
+    });
   }
 
   dispose(): void {
@@ -227,15 +309,19 @@ export class SetupFlow {
   }
 
   /**
-   * Finish on the last step: marks the last step, every unmarked step whose work is visibly `finished` done and every other one skipped,
-   * and dismisses Setup. Answers the steps it skipped, so the DJ hears once what was left.
+   * Finish on the last step: marks the last step, every unmarked step whose work is visibly finished done, leaves a step whose work is
+   * still running unmarked (its chip keeps following it: an analysis at 2 % is not done), skips every other one, and dismisses Setup.
+   * Answers the steps it skipped, so the DJ hears once what was left.
    */
-  finish(last: StepMark, finished: (step: StepId) => boolean): readonly StepId[] {
+  finish(last: StepMark, verdict: (step: StepId) => "done" | "working" | "open"): readonly StepId[] {
     const before = this.state.get().progress.marks;
-    const skipped = STEP_IDS.slice(0, -1).filter((id) => !before[id] && !finished(id));
+    const earlier = STEP_IDS.slice(0, -1).filter((id) => !before[id]);
+    const skipped = earlier.filter((id) => verdict(id) === "open");
+    const done = earlier.filter((id) => verdict(id) === "done");
     this.saveProgress((progress) => {
       const marks: Partial<Record<StepId, StepMark>> = { ...progress.marks };
-      for (const id of STEP_IDS.slice(0, -1)) marks[id] ??= skipped.includes(id) ? "skipped" : "done";
+      for (const id of skipped) marks[id] = "skipped";
+      for (const id of done) marks[id] = "done";
       marks[STEP_IDS[STEP_IDS.length - 1]!] = last;
       return { ...progress, marks, dismissed: true };
     });
@@ -432,6 +518,10 @@ export class SetupFlow {
   }
 
   private onLibraryJob(event: LibraryJobEvent): void {
+    if (event.kind === "scan" && event.source) {
+      const source = event.source;
+      this.patch("scans", (scans) => ({ ...scans, [source]: { event, at: Date.now() } }));
+    }
     const { scan } = this.state.get();
     // The scan's job id arrives with the command's answer; events of a scan of the same source before that belong to it too.
     if (event.kind !== "scan" || (scan.job ? event.job !== scan.job : event.source !== scan.pluginId)) return;

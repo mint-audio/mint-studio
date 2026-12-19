@@ -217,6 +217,8 @@ pub enum OverrideField {
 pub struct AnalysisSummary {
     pub bpm: Option<f64>,
     pub key: Option<Key>,
+    /// The analysis result's `key.confidence` (0–1); null exactly when `key` is.
+    pub key_confidence: Option<f64>,
     pub energy: Option<f64>,
     pub loudness_lufs: Option<f64>,
     pub grid_trust: Option<f64>,
@@ -823,10 +825,14 @@ pub struct DeckSavedLoop {
     pub beats: f64,
 }
 
-/// The engine's `deck.cues.changed` event (the `event` tag is accepted and ignored).
+/// The engine's `deck.cues.changed` event, whole or as its body: the envelope (`v`, `frame`, `event`) is accepted and ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeckCuesChanged {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     pub deck: u8,
@@ -888,10 +894,14 @@ pub struct ClipRef {
     pub gain_db: Option<f64>,
 }
 
-/// The engine's `clip.captured` event (the `event` tag is accepted and ignored).
+/// The engine's `clip.captured` event, whole or as its body: the envelope (`v`, `frame`, `event`) is accepted and ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClipCaptured {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     pub seq: u64,

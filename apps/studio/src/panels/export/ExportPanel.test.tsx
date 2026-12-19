@@ -150,6 +150,11 @@ describe("Export sheet: rekordbox XML", () => {
     expect(await within(relink).findByRole("button", { name: "All relinked" })).toBeDisabled();
     expect(within(relink).getByRole("status")).toHaveTextContent("8 relinked");
     expect(relocate).toHaveBeenCalledWith(expect.objectContaining({ track_id: "/Users/dj/Music/Promo 1.mp3" }));
+    // The tile counts down, its name reads cleanly, and each row shows where its file is now.
+    expect(within(report).getByRole("button", { name: "Files missing: 0. Hide" })).toBeInTheDocument();
+    const row = within(within(relink).getByRole("list", { name: "Missing tracks" })).getAllByRole("listitem")[0]!;
+    expect(row).toHaveTextContent("/Users/dj/Music/Promo 1.mp3");
+    expect(row).not.toHaveTextContent("D:/Old Laptop/Music/Promo 1.mp3");
   });
 
   it("exports XML to a chosen file and offers to show it", async () => {

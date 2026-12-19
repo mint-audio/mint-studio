@@ -1,8 +1,7 @@
 //! The serde types against the schemas and fixtures, and the planner's and compiler's output against the schemas.
-mod support;
 use mint_studio_automix::*;
 use serde_json::Value;
-use support::*;
+use crate::support::*;
 
 /// `1` and `1.0` are different JSON values; compare numbers as f64.
 fn normalise(value: Value) -> Value {

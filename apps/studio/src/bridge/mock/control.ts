@@ -36,6 +36,13 @@ function inverseOf(request: ControlRequest, deck: DeckId, before: ChangedBeatGri
   }
 }
 
+/** Runs a request on the UI's runner; what waits for the answer runs once the caller has it. */
+async function answer(runner: LocalRunner, request: ControlRequest): Promise<ControlResponse> {
+  const { response, answered } = await runner(request);
+  if (answered) setTimeout(answered, 0);
+  return response;
+}
+
 /**
  * The browser has no Rust executor: requests run on the UI's own runner and no remote client ever attaches. Undo covers the engine grid
  * edits, inverted as the executor inverts them; any other undoable command applies without a history entry and ends the grid history, so
@@ -56,7 +63,7 @@ export class MockControl implements ControlBridge {
     if (request.command === "export.track" && this.library) return this.renderTrack(request, this.library);
     if (!this.runner) return { ok: false, command: request.command, error: { code: "no_app", message: "The command executor is not running yet." } };
     if (GRID_EDITS.has(request.command) && this.grids && !request.dry_run) return this.recordGridEdit(request, this.runner, this.grids);
-    const response = await this.runner(request);
+    const response = await answer(this.runner, request);
     if (response.ok && commandSpec(request.command)?.undoable && !request.dry_run) {
       this.undoSteps.length = 0;
       this.redoSteps.length = 0;
@@ -68,7 +75,7 @@ export class MockControl implements ControlBridge {
     const deck = request.params?.deck as DeckId;
     const { trackHash, grid } = grids.deckGrid(deck);
     const inverse = inverseOf(request, deck, grid);
-    const response = await runner(request);
+    const response = await answer(runner, request);
     if (!response.ok) return response;
     this.redoSteps.length = 0;
     if (inverse) this.undoSteps.push({ deck, trackHash, request: { command: request.command, params: { ...request.params } }, inverse });
@@ -90,7 +97,7 @@ export class MockControl implements ControlBridge {
       from.length = 0;
       return { ok: false, command, error: { code: "failed", domain: "engine", domain_code: "deck_empty", message: `The deck no longer holds the track whose grid changed, so there is nothing to ${undo ? "undo" : "redo"}.` } };
     }
-    const response = await this.runner(step[run]);
+    const response = await answer(this.runner, step[run]);
     if (!response.ok) return { ...response, command };
     from.pop();
     to.push(step);

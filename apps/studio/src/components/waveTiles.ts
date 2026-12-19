@@ -190,12 +190,15 @@ export const tileZoom = (binsPerPx: number): number => 2 ** Math.round(Math.log2
 
 /**
  * Blits the tiles covering a lane's view, scaled from their power-of-two zoom to the exact one, painting missing tiles within the lane's
- * budget; a tile still missing shows `placeholder(x, width)` (the overview stretched) instead. Answers whether every tile was there.
+ * budget; a tile still missing shows `placeholder(x, width)` (the overview stretched) instead. Answers whether every tile was there (a
+ * lane with no area needs none).
  */
 export function blitTiles(
   target: CanvasRenderingContext2D, cache: TileCache, key: Omit<TileKey, "index" | "zoom">, view: BinView, paint: TilePainter, budget: LaneBudget,
   placeholder: (x: number, width: number) => void,
 ): boolean {
+  // A lane squeezed to no height or width shows nothing: a zero-sized tile cannot be drawn (`drawImage` throws on one).
+  if (view.height <= 0 || view.width <= 0) return true;
   const zoom = tileZoom(view.binsPerPx);
   const scale = zoom / view.binsPerPx;
   const span = TILE_WIDTH * zoom;

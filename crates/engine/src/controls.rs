@@ -335,15 +335,15 @@ pub fn index() -> &'static Index {
     })
 }
 
-/// What a writable mixer control reads before anything has set it.
-pub fn default(kind: Kind) -> ControlValue {
+/// What a writable mixer control of `deck` (0-based) reads before anything has set it.
+pub fn default(kind: Kind, deck: usize) -> ControlValue {
     use Kind::*;
     match kind {
         StemGain | Eq | Gain | MasterGain | CueGain | RowGain => ControlValue::Number(1.0),
         FxParam | MasterFxParam | CueMix => ControlValue::Number(0.5),
         Trim => ControlValue::Number(0.0),
         Fader => ControlValue::Number(1.0),
-        Xfade => ControlValue::Text("center".into()),
+        Xfade => ControlValue::Text(Side::start(deck).name().into()),
         CrossfaderCurve => ControlValue::Text("constant_power".into()),
         StemKill | StemSolo | FxOn | MasterFxOn | EqKill | Pfl | RowMute | RowCue => ControlValue::Bool(false),
         _ => ControlValue::Number(0.0),

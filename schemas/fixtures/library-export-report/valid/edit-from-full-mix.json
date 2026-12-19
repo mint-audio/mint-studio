@@ -8,7 +8,7 @@
   "totals": {
     "tracks": 3,
     "copied": 1,
-    "rendered": 1,
+    "rendered": 2,
     "up_to_date": 0,
     "skipped": 1,
     "bytes_copied": 98566144,
@@ -51,12 +51,15 @@
     },
     {
       "track": "01JF8Z3K7Q0000000000000001",
-      "edit_list": "01JF8Z3K7Q0000000000000401",
-      "title": "Glass Harbour (Extended intro)",
+      "edit_list": "01JF8Z3K7Q0000000000000402",
+      "title": "Glass Harbour (Radio)",
       "artist": "Nova Field",
-      "action": "skipped",
-      "reason": "stems_missing",
-      "warnings": []
+      "action": "rendered",
+      "target_path": "MintStudio/Edits/Nova Field - Glass Harbour (Radio).wav",
+      "warnings": [],
+      "rendered_from": {
+        "sample_rate": 48000
+      }
     }
   ],
   "warnings": [

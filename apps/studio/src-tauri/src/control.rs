@@ -28,7 +28,7 @@ use crate::suggest::{SuggestFailure, Suggester};
 use crate::AppState;
 
 #[path = "control_jobs.rs"]
-mod jobs;
+pub(crate) mod jobs;
 #[path = "control_undo.rs"]
 mod undo;
 
@@ -130,6 +130,15 @@ fn file_location(params: &Value) -> BackendResult<PathBuf> {
     }
 }
 
+/// The result of an engine command from its `ack`: `{applied_frame, late?}`.
+fn ack_result(ack: &Value) -> Value {
+    let mut result = json!({"applied_frame": ack["applied_frame"]});
+    if ack["late"] == true {
+        result["late"] = json!(true);
+    }
+    result
+}
+
 pub(crate) fn invalid(message: impl Into<String>) -> BackendError {
     BackendError::owner(Domain::App, "invalid_params", message)
 }
@@ -228,13 +237,34 @@ impl ShellBackend {
         json_of(self.lib(|tx| tx.tracks_ensure(&ensure))?)
     }
 
+    /// `library.source.grant` / `library.source.revoke` through the plugin host, as the folder picker does: answers
+    /// `{plugin_id, folders, enabled}`, the folders granted afterwards and whether the plugin is on (a plugin that is off
+    /// keeps the grant but reads nothing until it is turned on). The host's refusal is `failed`/`app`/`permission_denied`,
+    /// an unknown plugin `failed`/`app`/`not_found` (docs/control.md).
+    fn source_folder(&self, p: &Value, grant: bool) -> BackendResult<Value> {
+        let id = p["plugin_id"].as_str().unwrap_or_default();
+        let folder = Path::new(p["path"].as_str().unwrap_or_default());
+        let plugin_failure = |e: crate::plugins::PluginError| BackendError::owner(Domain::App, e.code, e.message);
+        tauri::async_runtime::block_on(async {
+            if grant {
+                self.plugins.grant_folder(id, folder).await
+            } else {
+                self.plugins.revoke_folder(id, folder).await
+            }
+        })
+        .map_err(plugin_failure)?;
+        Ok(json!({"plugin_id": id, "folders": self.plugins.granted_folders(id).map_err(plugin_failure)?, "enabled": self.plugins.is_enabled(id)}))
+    }
+
     fn set_workspace(&self, workspace: Workspace) {
         *self.workspace.lock().unwrap_or_else(|p| p.into_inner()) = workspace;
     }
 
-    /// An engine command through the live link, answered at its `ack`.
+    /// An engine command through the live link, answered at its `ack` with `{applied_frame, late?}` (docs/control.md,
+    /// Engine commands), never the protocol envelope.
     pub(crate) fn engine_send(&self, command: Value) -> BackendResult<Value> {
-        self.live.request(command).map_err(|e| if e.is_timeout() { BackendError::Timeout(e.message) } else { BackendError::owner(Domain::Engine, e.code, e.message) })
+        let ack = self.live.request(command).map_err(|e| if e.is_timeout() { BackendError::Timeout(e.message) } else { BackendError::owner(Domain::Engine, e.code, e.message) })?;
+        Ok(ack_result(&ack))
     }
 }
 
@@ -277,6 +307,8 @@ impl Backend for ShellBackend {
         match call.spec.id.as_str() {
             "app.inspect" => self.inspect(),
             "grid.preset.save" => self.save_preset(call.params),
+            "library.source.grant" => self.source_folder(call.params, true),
+            "library.source.revoke" => self.source_folder(call.params, false),
             _ => self.forwarder.run(call),
         }
     }
@@ -433,9 +465,9 @@ fn publish_live(executor: Weak<Executor>, live: Live) {
                 executor.publish(ChannelEvent::new("clip.state", pad));
             }
         }
+        // A payload counts as sent only once the bus published it: one its throttle dropped goes again next round.
         for (key, event, payload) in current {
-            if payload.is_object() && sent.get(&key) != Some(&payload) {
-                executor.publish(ChannelEvent::new(event, payload.clone()));
+            if payload.is_object() && sent.get(&key) != Some(&payload) && executor.publish(ChannelEvent::new(event, payload.clone())) {
                 sent.insert(key, payload);
             }
         }

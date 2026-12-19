@@ -16,13 +16,14 @@ import { deckAudible } from "../../shell/audible";
 import { useHint } from "../../shell/hints";
 import type { DeckSlot } from "../../state/studio";
 import { useWorkspaceMode } from "../../workspace/useProfile";
+import { useStemSetup } from "../set/stemSetup";
 import { DeckIdent, DeckReadouts, DeckStatusLine, GainBadge } from "./DeckHeader";
 import { DeckLoopStrip } from "./DeckLoops";
 import { DeckOverview } from "./DeckOverview";
 import { BoothModeSwitch, DeckPads, PadModeSelect } from "./DeckPads";
 import { BendButton, KeylockButton, TempoButton, TempoFader } from "./DeckTempo";
 import { DeckTransport, EjectButton, QuantizeButton, SlipButton } from "./DeckTransport";
-import { refusalLabel } from "./deckModel";
+import { refusalLabel, stemsState } from "./deckModel";
 import { useDeckView } from "./deckView";
 import { CueEditor, GridStrip, PrepTools } from "./DeckStudioTools";
 import { useDeckAnalysis, useStoredTrack, type DeckAnalysis, type Loadable, type StoredTrack } from "./useDeckData";
@@ -61,10 +62,11 @@ export const DECK_MIN_WIDTH: Readonly<Record<Workspace, number>> = { booth: BOOT
 /**
  * Tells the dock how much room the deck needs (DESIGN.md, Layouts: minimums are enforced by the dock): the header and the body's declared
  * height for its layout, never its state (every row is a fixed height), so the decks row grows once to fit and never moves when a song
- * loads; the library gives up the room. The deck itself fills whatever the row has (Studio's editors take the spare room). It follows the
- * panel when the dock moves it to another group, and keeps the last minimum while hidden.
+ * loads; the library gives up the room. Studio's open editor declares a taller body (deck.css), so the row grows while it is open. The
+ * deck itself fills whatever the row has. It follows the panel when the dock moves it to another group, and keeps the last minimum while
+ * hidden.
  */
-function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTMLElement | null>, workspace: Workspace, size: DeckSize) {
+function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTMLElement | null>, workspace: Workspace, size: DeckSize, editor: boolean) {
   useEffect(() => {
     const element = frame.current;
     const body = element?.parentElement;
@@ -99,7 +101,7 @@ function useDockMinimum(dock: DockviewPanelApi | undefined, frame: RefObject<HTM
       resized.dispose();
       group.setConstraints({ minimumHeight: 0, minimumWidth: 0 });
     };
-  }, [dock, frame, workspace, size]);
+  }, [dock, frame, workspace, size, editor]);
 }
 
 /**
@@ -147,6 +149,7 @@ type PendingDrop =
 function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: DeckAnalysis; stored: Loadable<StoredTrack> }) {
   const output = useStudio((state) => state.outputAvailable);
   const connected = useStudio((state) => state.connection === "connected");
+  const noModel = useStemSetup().missing;
   if (connected && !output && slot.stage !== "empty") {
     return (
       <span className="deck-status" data-kind="error" role="status" title="No output device: the deck plays silently. Choose an output in Setup.">
@@ -156,10 +159,11 @@ function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: Deck
     );
   }
   if (slot.stage === "failed") {
+    // The deck's body says why and what to do; the status line only marks it, so the sentence is said once.
     return (
-      <span className="deck-status" data-kind="error" role="alert" title={slot.failure?.message}>
+      <span className="deck-status" data-kind="error" title={slot.failure?.message}>
         <span className="deck-status-pill">{slot.failure?.component ?? "Deck"}</span>
-        <span className="deck-status-text">{slot.failure?.message ?? "Could not load"}</span>
+        <span className="deck-status-text">Could not load</span>
       </span>
     );
   }
@@ -189,8 +193,8 @@ function DeckStatus({ slot, analysis, stored }: { slot: DeckSlot; analysis: Deck
       </span>
     );
   }
-  const stems = slot.run ? `Stems ${slot.cached ? "from cache" : `split on ${slot.run.provider.toUpperCase()}`}` : slot.transport.stems ? "Stems ready" : "Mix only";
-  return <span className="deck-status" data-kind="idle"><span className="deck-status-text" title={stems}>{stems}</span></span>;
+  const { status, reason } = stemsState(slot, noModel);
+  return <span className="deck-status" data-kind="idle"><span className="deck-status-text" title={reason ?? status}>{status}</span></span>;
 }
 
 /**
@@ -339,12 +343,15 @@ export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelAp
   const analysis = useDeckAnalysis(deck);
   const root = useRef<HTMLDivElement>(null);
   const size = useDeckSize(root, workspace);
-  useDockMinimum(dock, root, workspace, size);
+  // Studio's open editor (grid, cue names) asks the dock for its rows, so its controls show without scrolling a sliver of the deck.
+  const editing = useDeckView(deck)[0].editor !== null && workspace === "studio" && slot.stage === "ready";
+  useDockMinimum(dock, root, workspace, size, editing);
   useFocusKept(root, slot.stage);
   const [over, setOver] = useState(false);
   const [pending, setPending] = useState<PendingDrop | null>(null);
   const say = useHint();
   const letter = DECK_LETTER[deck];
+  const stemSetup = useStemSetup();
 
   const load = (drop: PendingDrop) => {
     setPending(null);
@@ -386,7 +393,20 @@ export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelAp
   const body = () => {
     switch (slot.stage) {
       case "empty":
-        return <StateBlock kind="empty" title="Load a song" detail="Drop a track here, or select one in the library and press Enter." />;
+        // The one call to action for an empty deck (the waveform lane only says it is a drop target): it puts the cursor in the library
+        // search, where Enter on a song loads it onto a free deck.
+        return (
+          <StateBlock kind="empty" title="Load a song" detail="Drop a track here, or select one in the library and press Enter.">
+            <button
+              type="button"
+              className="studio-button deck-button"
+              data-command="view.search"
+              onClick={() => void commands.run("view.search")}
+            >
+              Find a song
+            </button>
+          </StateBlock>
+        );
       case "preparing": {
         const title = slot.splitStage ? STAGE_LABEL[slot.splitStage] : "Preparing stems";
         const eta = slot.etaSeconds !== null && slot.etaSeconds > 0 ? ` · about ${Math.ceil(slot.etaSeconds)} s left` : "";
@@ -395,10 +415,16 @@ export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelAp
       case "loading":
         return <PendingDeck deck={deck} slot={slot} title="Loading track" detail="Handing the song to the engine." />;
       case "failed":
-        return (
+        // Without a stem model a retry would fail the same way: the way out is Setup.
+        return stemSetup.missing ? (
+          <StateBlock kind="failed" title="No stem model installed" detail={`Deck ${letter} cannot split “${slot.track?.title ?? "the song"}” until a stem model is installed.`}>
+            <button type="button" className="studio-button" onClick={stemSetup.open}>Open stem setup</button>
+            <button type="button" className="studio-button" onClick={() => void studio.eject(deck)}>Eject</button>
+          </StateBlock>
+        ) : (
           <StateBlock kind="failed" title={`${slot.failure?.component ?? "Deck"} could not load the song`} detail={slot.failure?.message}>
             <button type="button" className="studio-button" onClick={() => void studio.retryLoad(deck)}>Retry</button>
-            <button type="button" className="studio-button" onClick={() => void studio.eject(deck)}>Clear deck</button>
+            <button type="button" className="studio-button" onClick={() => void studio.eject(deck)}>Eject</button>
           </StateBlock>
         );
       case "ready":
@@ -417,6 +443,7 @@ export function DeckPanel({ deck, dock }: { deck: DeckId; dock?: DockviewPanelAp
         data-workspace={workspace}
         data-size={size}
         data-ready={slot.stage === "ready" || undefined}
+        data-editor={editing || undefined}
         data-playing={slot.transport.playing || undefined}
         data-over={over || undefined}
         data-focused={focused || undefined}

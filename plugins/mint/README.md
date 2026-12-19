@@ -31,7 +31,7 @@ Errors: `{"error":{"status","code","message"}}`; 401 → `unauthenticated`, 403 
 | `GET /playlists/{id}?page=N` | `entries[].track`, `hasMore` |
 | `GET /tracks?ids=` | `items[].id,title,artist,album,thumb,duration` (seconds) |
 
-TrackView: `id`, `title`, `artist`, `album`, `durationSec`, `artworkUrl` (relative `/api/artwork/{id}`, made absolute), `explicit`, and for a host at plugin API revision 1 `year` (omitted when null) and `updatedAt` as `contentChangeToken`. Mint exposes no bpm, key, genre or label; the player items of `GET /tracks?ids=` carry neither year nor update stamp, so a track fetched that way has neither.
+TrackView: `id`, `title`, `artist`, `album`, `durationSec`, `artworkUrl` (relative `/api/artwork/{id}`, made absolute), `explicit`, and for a host at plugin API revision 1 `year` (omitted when null) and `updatedAt` as `contentChangeToken`. Mint stores "Unknown Artist" (any case) when it has no artist; the plugin sends that as `artist: ""`, as the contract asks. Mint exposes no bpm, key, genre or label; the player items of `GET /tracks?ids=` carry neither year nor update stamp, so a track fetched that way has neither.
 
 `GET /tracks?ids=` is mounted only when the server runs with `MINT_API_BROWSER_AUDIO=1`; without it, `track.get` for a track not seen while browsing is `not_found`. Artwork is the absolute `/api/artwork/{id}` URL; the host fetches it with the account's token, so it is only emitted for https servers (or http on 127.0.0.1).
 

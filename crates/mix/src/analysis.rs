@@ -2,9 +2,9 @@
 // tracker, the steady grid `fit` slides onto the drum hits and the choice of the first beat of the bar), and `first_of_bar`
 // and `lower` are Mint's (`first_of_bar` changed: it sums the bass onset over each hit instead of taking its peak, hears
 // only the chroma blocks inside each beat, only the tracked beats, and weighs each beat of the bar against its own
-// spread). New in Studio: `metre` (a second look at beats 3/2 or 3/4 apart); the result is shaped for the
-// engine's `beat_grid` and automix's track (beats counted from the first beat); the key comes from the summed chroma as in
-// Mint's v3 analyzer; the track energy, section kinds and `has_voice` are Studio's own rules (see the field docs).
+// spread). New in Studio: `settle` (a second look at grids half a beat off, 3/2 or 3/4 apart, or at twice the tempo);
+// the result is shaped for the engine's `beat_grid` and automix's track (beats counted from the first beat); the key
+// comes from the summed chroma as in Mint's v3 analyzer; the track energy, section kinds and `has_voice` are Studio's own rules (see the field docs).
 //! What a song is like before it is mixed: tempo, beat grid, key, energy and sections.
 mod frontend;
 mod key;
@@ -14,7 +14,7 @@ mod sections;
 pub use key::{Key, Mode};
 
 use crate::audio::{Stereo, RATE};
-use crate::grid::{fit, Grid, Onsets, HOP};
+use crate::grid::{fit, slide, Grid, Onsets, HOP};
 use crate::track::BeatMap;
 use frontend::{chroma_span, frame_time, Frontend, FrontendOutput, BLOCK_SEC, FRAME_RATE};
 
@@ -22,8 +22,13 @@ use frontend::{chroma_span, frame_time, Frontend, FrontendOutput, BLOCK_SEC, FRA
 pub const SURE: f64 = 0.55;
 /// Below this, a section of a song with a voice stem counts as instrumental: the voice's share of the mix's power.
 const VOICE_SHARE: f64 = 0.02;
-/// How much stronger the onsets on another metre's grid must be to replace the one found.
+/// How much stronger the onsets on a neighbouring grid must be to replace the one found.
 const METRE_MARGIN: f64 = 1.15;
+/// The tempi of music made to be mixed: a grid found faster is also tried at half its tempo, and no neighbouring grid
+/// outside them replaces the one found.
+const DJ_BPM: std::ops::RangeInclusive<f64> = 70.0..=180.0;
+/// How far the grid half a beat later slides to meet the kicks: a hi-hat need not fall exactly halfway.
+const SLIDE_SECONDS: f64 = 0.03;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionKind {
@@ -111,7 +116,7 @@ pub fn analyse(sound: &Stereo, voice: Option<&Stereo>) -> Result<Analysis, Analy
     let found = rhythm::track(&heard.onset, &heard.low_onset, &heard.blocks);
     let onsets = Onsets::of(sound, 0, sound[0].len());
     let mut bar = usize::from(found.beats_per_bar);
-    let mut whole = found.downbeats.first().and_then(|down| fit(&onsets, &found.beats, *down, 0.0, duration)).map(|grid| metre(grid, &onsets, duration));
+    let mut whole = found.downbeats.first().and_then(|down| fit(&onsets, &found.beats, *down, 0.0, duration)).map(|grid| settle(grid, &onsets, &heard, duration));
     if let Some(grid) = whole.as_mut().filter(|whole| whole.trust >= SURE) {
         let (four, three) = (first_of_bar(*grid, 4, &heard, &found.beats, &found.downbeats), first_of_bar(*grid, 3, &heard, &found.beats, &found.downbeats));
         // Few songs are waltzes, so it takes a clear one.
@@ -122,8 +127,7 @@ pub fn analyse(sound: &Stereo, voice: Option<&Stereo>) -> Result<Analysis, Analy
     let trust = whole.map_or(0.0, |grid| grid.trust);
     let (beats, downbeats, bpm) = match whole.filter(|whole| whole.trust >= SURE) {
         Some(grid) => {
-            let first = (-grid.origin / grid.period).ceil() as i64;
-            let beats: Vec<(i64, f64)> = (first..).map(|k| (k, (grid.origin + k as f64 * grid.period) / RATE as f64)).take_while(|(_, at)| *at < duration).collect();
+            let beats: Vec<(i64, f64)> = grid.beats(duration).collect();
             (beats.iter().map(|b| b.1).collect(), beats.iter().filter(|(k, _)| k.rem_euclid(bar as i64) == 0).map(|b| b.1).collect(), Some(grid.bpm()))
         }
         None => (found.beats, found.downbeats, found.bpm),
@@ -175,29 +179,43 @@ pub fn analyse(sound: &Stereo, voice: Option<&Stereo>) -> Result<Analysis, Analy
     })
 }
 
-/// The beat tracker can settle on beats 3/2 or 3/4 apart, where every other line of the grid falls between beats and a
-/// hi-hat there still makes the grid look sure. Of the grid and those at 2/3 and 4/3 of its period, the one whose lines
-/// meet the strongest onsets on average is kept; the change must be clear (`METRE_MARGIN`).
-fn metre(grid: Grid, onsets: &Onsets, duration: f64) -> Grid {
+/// The beat tracker hears every onset alike, so where hits come every eighth note (a hi-hat between kicks, a riff) it can
+/// settle on beats 3/2 or 3/4 apart, on twice the tempo, or on the off-beats. The kick marks the beat in music made to
+/// dance to, so of the grid and its neighbours the one whose lines meet the strongest onsets and bass onsets together
+/// (each against its mean over the track) is kept; a neighbour must be clearly stronger (`METRE_MARGIN`). The neighbours
+/// are the grid half a beat later and, above `DJ_BPM`, the two grids on every other line, each slid onto the hits within
+/// `SLIDE_SECONDS`, and the grids at 2/3 and 4/3 of its period fitted with `fit`; one outside `DJ_BPM` is not taken (at
+/// half the tempo a kick on every beat still meets every line).
+fn settle(grid: Grid, onsets: &Onsets, heard: &FrontendOutput, duration: f64) -> Grid {
+    let mean_low = heard.low_onset.iter().map(|v| f64::from(*v)).sum::<f64>() / heard.low_onset.len().max(1) as f64;
+    let (mean, reach) = (onsets.mean(), (0.02 * RATE as f64 / HOP as f64).round() as i64);
     let strength = |grid: &Grid| {
-        let reach = (0.02 * RATE as f64 / HOP as f64).round() as i64;
-        let first = (-grid.origin / grid.period).ceil() as i64;
-        let lines: Vec<f64> = (first..).map(|k| grid.origin + k as f64 * grid.period).take_while(|at| *at < duration * RATE as f64).collect();
-        let sum: f64 = lines
-            .iter()
-            .map(|at| {
-                let i = ((at - onsets.start as f64) / HOP as f64).round() as i64;
-                (-reach..=reach).filter_map(|d| onsets.values.get(usize::try_from(i + d).ok()?)).copied().fold(0.0f32, f32::max) as f64
-            })
-            .sum();
-        sum / lines.len().max(1) as f64
+        let lines: Vec<f64> = grid.beats(duration).map(|(_, at)| at).collect();
+        let (mut all, mut low) = (0.0, 0.0);
+        for at in &lines {
+            let i = ((at * RATE as f64 - onsets.start as f64) / HOP as f64).round() as i64;
+            all += (-reach..=reach).filter_map(|d| onsets.values.get(usize::try_from(i + d).ok()?)).copied().fold(0.0f32, f32::max) as f64;
+            // The bass onset summed over the hit, as in `first_of_bar`.
+            let i = ((at - frame_time(0)) * FRAME_RATE).round() as i64;
+            low += (-2..=2).filter_map(|d| heard.low_onset.get(usize::try_from(i + d).ok()?)).map(|v| f64::from(*v)).sum::<f64>();
+        }
+        let count = lines.len().max(1) as f64;
+        all / count / mean.max(1e-12) + if mean_low > 1e-12 { low / count / mean_low } else { 0.0 }
     };
-    let mut best = (strength(&grid) * METRE_MARGIN, grid);
+    // Moved along its own lines, slid onto the hits nearby: `fit` would slide it back onto louder hats.
+    let moved = |by: f64, period: f64| Some(slide(onsets, Grid { origin: grid.origin + by * grid.period, period, ..grid }, SLIDE_SECONDS * RATE as f64, duration));
+    let mut candidates = vec![moved(0.5, grid.period)];
+    if grid.bpm() > *DJ_BPM.end() {
+        candidates.extend([moved(0.0, 2.0 * grid.period), moved(1.0, 2.0 * grid.period)]);
+    }
     for factor in [2.0 / 3.0, 4.0 / 3.0] {
         let period = grid.period * factor;
         let first = grid.origin.rem_euclid(period);
         let beats: Vec<f64> = (0..).map(|k| (first + k as f64 * period) / RATE as f64).take_while(|at| *at < duration).collect();
-        let Some(other) = fit(onsets, &beats, grid.origin / RATE as f64, 0.0, duration) else { continue };
+        candidates.push(fit(onsets, &beats, grid.origin / RATE as f64, 0.0, duration));
+    }
+    let mut best = (strength(&grid) * METRE_MARGIN, grid);
+    for other in candidates.into_iter().flatten().filter(|other| DJ_BPM.contains(&other.bpm())) {
         let score = strength(&other);
         if score > best.0 {
             best = (score, other);
@@ -342,11 +360,49 @@ mod tests {
                 one[at + i] += ((i as f32) * if k % 2 == 0 { 0.01 } else { 0.6 }).sin() * (-(i as f32) / 700.0).exp() * loud;
             }
         }
-        let onsets = Onsets::of(&[one.clone(), one], 0, 40 * RATE);
+        let sound = [one.clone(), one];
+        let (onsets, heard) = (Onsets::of(&sound, 0, 40 * RATE), Frontend::listen(&lower(&sound)).unwrap());
         let wrong = Grid { origin: first * RATE as f64, period: 1.5 * beat * RATE as f64, trust: 1.0 };
-        let found = metre(wrong, &onsets, 40.0);
+        let found = settle(wrong, &onsets, &heard, 40.0);
         assert!((found.bpm() - 140.0).abs() < 0.2, "{}", found.bpm());
         let right = Grid { period: beat * RATE as f64, ..wrong };
-        assert!((metre(right, &onsets, 40.0).bpm() - 140.0).abs() < 0.2);
+        assert!((settle(right, &onsets, &heard, 40.0).bpm() - 140.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn a_grid_on_the_off_beat_hats_or_at_twice_the_tempo_moves_onto_the_kicks() {
+        // A kick on every beat at 100 bpm from 0.3 s; between them a hi-hat (bright noise) louder to the onset finder.
+        let (first, beat) = (0.3, 60.0 / 100.0);
+        let mut one = vec![0.0f32; 40 * RATE];
+        let (mut seed, mut previous) = (3u32, 0.0f32);
+        for k in 0..130 {
+            let at = ((first + k as f64 * beat / 2.0) * RATE as f64) as usize;
+            for i in 0..6000.min(one.len().saturating_sub(at)) {
+                let t = i as f32 / RATE as f32;
+                one[at + i] += if k % 2 == 0 {
+                    (std::f32::consts::TAU * (50.0 + 100.0 * (-t * 40.0).exp()) * t).sin() * (-t * 25.0).exp() * 0.7
+                } else {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let white = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+                    let bright = white - previous;
+                    previous = white;
+                    bright * (-t * 150.0).exp() * 1.5
+                };
+            }
+        }
+        let sound = [one.clone(), one];
+        let (onsets, heard) = (Onsets::of(&sound, 0, 40 * RATE), Frontend::listen(&lower(&sound)).unwrap());
+        let on_kicks = |grid: Grid| {
+            let x = (grid.origin / RATE as f64 - first) / beat;
+            (grid.bpm() - 100.0).abs() < 0.2 && (x - x.round()).abs() < 0.02
+        };
+        let off_beat = Grid { origin: (first + beat / 2.0) * RATE as f64, period: beat * RATE as f64, trust: 1.0 };
+        let found = settle(off_beat, &onsets, &heard, 40.0);
+        assert!(on_kicks(found), "{} bpm from {} s", found.bpm(), found.origin / RATE as f64);
+        let twice = Grid { period: beat / 2.0 * RATE as f64, ..off_beat };
+        let found = settle(twice, &onsets, &heard, 40.0);
+        assert!(on_kicks(found), "{} bpm from {} s", found.bpm(), found.origin / RATE as f64);
+        let right = Grid { origin: first * RATE as f64, ..off_beat };
+        assert!(on_kicks(settle(right, &onsets, &heard, 40.0)));
     }
 }

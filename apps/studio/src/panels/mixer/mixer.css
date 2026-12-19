@@ -35,7 +35,7 @@
 .mx-key {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex: 1 1 var(--mx-cell);
   min-width: var(--mx-cell); min-height: var(--mx-cell); padding: 0 var(--studio-space-1); overflow: hidden;
-  font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
   color: var(--studio-text); background: var(--studio-elevated); border: 1px solid color-mix(in srgb, var(--studio-line) 70%, transparent); border-radius: var(--studio-radius-control);
   cursor: pointer; transition: background var(--studio-motion-fast) var(--studio-ease), border-color var(--studio-motion-fast) var(--studio-ease);
 }
@@ -68,7 +68,7 @@
   background: var(--mx-strip-bg); border-radius: var(--studio-radius-control); box-shadow: inset 0 0 0 1px var(--panel-edge);
 }
 .mx-strip-body {
-  display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "page pfl" "page fader" "assign assign";
+  display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-areas: "page pfl" "page fader" "filter fader" "assign assign";
   gap: 2px var(--mx-gap); min-width: 0; min-height: 0;
 }
 .mx-page {
@@ -76,8 +76,13 @@
   overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y proximity; scrollbar-width: none;
 }
 /* A page that scrolls (only in a strip narrower than its rows allow) shows an accent edge where rows wait out of sight (useScrollEdges). */
+/* The cells carry the captions' face and size, so the `ch` in their width queries is a caption digit in the theme's own face (a wide
+   monospace needs more room for "−1.3 dB" than the default face). */
+.mx-page-cell, .mx-filter-cell { font: 600 var(--studio-text-xs)/1 var(--studio-font); }
 .mx-page-cell { grid-area: page; container: mx-cell / inline-size; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mx-page-cell > .mx-page { flex: 1; }
+/* The EQ page's filter, under the bands and outside their scroll; it answers the same width queries as the page. */
+.mx-filter-cell { grid-area: filter; container: mx-cell / inline-size; display: flex; flex-direction: column; min-width: 0; }
 .mx-page-cell::before, .mx-page-cell::after { content: ""; position: absolute; left: 0.5rem; right: 0.5rem; height: 3px; border-radius: var(--studio-radius-pill); background: var(--studio-accent); opacity: 0; pointer-events: none; }
 .mx-page-cell::before { top: 0; }
 .mx-page-cell::after { bottom: 0; }
@@ -91,9 +96,14 @@
 .mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 0 0 auto; min-width: var(--mx-cell); margin-left: auto; }
 /* The kill and auto keys are small toggles beside the knob, which is the band's control and carries its name and value. */
 .mx-kill, .mx-auto { padding: 0 var(--studio-space-1); letter-spacing: 0; text-transform: none; }
-.mx-kill-band { display: none; }
-.mx-caption { padding: 0 2px; overflow: hidden; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+.mx-kill-band, .mx-kill-value { display: none; }
+.mx-kill-value { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+.mx-caption { padding: 0 2px; overflow: hidden; font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
 .mx-caption .mx-key-value { color: var(--studio-text); }
+/* The filter's caption takes its words' width: where a wide face (Terminal's monospace) leaves too little beside the knob, it wraps
+   under the knob rather than clip "Filter". */
+.mx-row-filter { flex-wrap: wrap; row-gap: 2px; }
+.mx-row-filter > .mx-caption { flex: 1 0 auto; min-height: 0; }
 .mx-stem-dot { display: block; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--stem-color); }
 .mx-row[data-stem="voice"] { --stem-color: var(--studio-stem-voice); }
 .mx-row[data-stem="drums"] { --stem-color: var(--studio-stem-drums); }
@@ -108,7 +118,8 @@
 .mx-channel { display: contents; }
 .mx-fader-body { grid-area: fader; position: relative; display: grid; grid-template-columns: var(--mx-meter) var(--mx-cell); gap: 2px; min-height: 0; }
 .mx-fader-body > .mx-meter { padding: 0 0 0.5625rem; }
-.mx-fader-body > .mx-meter .mx-clip { height: 0.5625rem; margin-bottom: 0; font-size: 0; }
+.mx-fader-body > .mx-meter .mx-clip { height: 0.5625rem; margin-bottom: 0; }
+.mx-fader-body > .mx-meter .mx-clip-glyph, .mx-bus .mx-meter-pads .mx-clip-glyph { display: none; }
 .mx-fader-body > .mx-meter .mx-meter-bars { gap: 2px; }
 .mx-fader-scale { display: none; position: relative; margin: 0.5625rem 0; }
 .mx-fader-mark {
@@ -151,17 +162,25 @@
 .mx-assign { grid-area: assign; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mx-gap); }
 .mx-assign .mx-key { min-width: 0; padding: 0; }
 .mx-assign .mx-key[data-side="center"] { letter-spacing: 0; text-transform: none; }
+.mx-assign { position: relative; }
+.mx-assign-thru {
+  display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1px 3px; pointer-events: none;
+  font: 600 var(--studio-text-xs)/1.2 var(--studio-font); color: var(--studio-ink); background: var(--studio-accent); border-radius: var(--studio-radius-pill);
+}
 
-/* Meters (aria-hidden data): segmented bars, a peak-hold line, a 0 dBFS tick and a clip lamp carrying "!". */
+/* Meters (aria-hidden data): segmented bars, a peak-hold line, a 0 dBFS tick and a clip lamp carrying "!". The unlit segments follow
+   the Booth dimmer; the lit bar, the hold line and the lamp are critical and stay at full strength. A channel with no song
+   shows no meter or lamp: there is nothing to measure (its room is kept, so nothing moves when a song loads). */
+.mx-strip[data-off] .mx-meter { visibility: hidden; }
 .mx-meter { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-height: 0; }
 .mx-meter[data-orientation="horizontal"] { flex-direction: row-reverse; align-items: stretch; }
-.mx-clip { display: grid; place-items: center; flex: none; height: 0.75rem; border-radius: 2px; font: 800 var(--studio-text-xs)/1 var(--studio-font); color: transparent; background: var(--studio-elevated); }
+.mx-clip { display: grid; place-items: center; flex: none; height: 0.75rem; border-radius: 2px; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: transparent; background: var(--studio-elevated); }
 .mx-meter[data-orientation="horizontal"] .mx-clip { width: 0.875rem; height: auto; }
 .mx-clip[data-on="true"] { color: var(--studio-ink); background: var(--studio-danger); }
 .mx-meter-bars { position: relative; display: flex; gap: 1px; flex: 1; min-width: 0; min-height: 0; }
 .mx-meter[data-orientation="horizontal"] .mx-meter-bars { flex-direction: column; }
 .mx-meter-channel {
-  position: relative; flex: 1; overflow: hidden; border-radius: 1px; background: var(--mx-slot);
+  position: relative; flex: 1; overflow: hidden; border-radius: 1px; background: color-mix(in srgb, var(--mx-slot) calc(var(--studio-dim, 1) * 100%), transparent);
   -webkit-mask: repeating-linear-gradient(0deg, var(--studio-text) 0 3px, transparent 3px 4px); mask: repeating-linear-gradient(0deg, var(--studio-text) 0 3px, transparent 3px 4px);
 }
 .mx-meter[data-orientation="horizontal"] .mx-meter-channel {
@@ -191,7 +210,10 @@
   background: linear-gradient(0deg, transparent calc(50% - 3px), var(--mx-slot) calc(50% - 3px), var(--mx-slot) calc(50% + 3px), transparent calc(50% + 3px));
 }
 .mx-xfader .studio-slider-horizontal .studio-slider-cap { width: 1.5rem; height: calc(100% - 0.5rem); }
-.mx-xfader-side { font: 800 var(--studio-text-sm)/1 var(--studio-font-heading); color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+.mx-xfader-side { font: 600 var(--studio-text-sm)/1 var(--studio-font-heading); color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+/* No loaded deck on either side: the crossfader is outlined dashed and its sides struck, so it reads as doing nothing. */
+.mx-xfader[data-unassigned] { box-shadow: inset 0 0 0 1px var(--studio-muted); outline: 1px dashed var(--studio-muted); outline-offset: -1px; }
+.mx-xfader[data-unassigned] .mx-xfader-side { text-decoration: line-through; }
 
 /* Bus meters: at the bottom row's end, a line per bus: its name, then its bars growing to the right with the clip lamp at their end. */
 .mx-bus {
@@ -205,10 +227,9 @@
 .mx[data-workspace="booth"] .mx-bus .mx-meter-master { height: 0.875rem; }
 .mx[data-workspace="booth"] .mx-bus .mx-meter-pads { height: 0.5rem; }
 .mx-bus .mx-meter-bars { gap: 1px; }
-.mx-bus .mx-clip { width: 1rem; font-size: 0; }
-.mx-bus .mx-meter-master .mx-clip { font-size: var(--studio-text-xs); }
+.mx-bus .mx-clip { width: 1rem; }
 .mx-bus-label {
-  align-self: center; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase;
+  align-self: center; font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--studio-muted); opacity: var(--studio-dim, 1);
 }
 
@@ -218,7 +239,7 @@
 .mx-padrow > .studio-knob { flex: none; }
 .mx-padrow .mx-key { flex: 0 0 var(--mx-cell); padding: 0; }
 .mx-padrow-id { display: flex; align-items: stretch; gap: 3px; align-self: stretch; width: 1.75rem; padding: 3px 0 3px 6px; }
-.mx-padrow-number { align-self: center; font: 800 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); }
+.mx-padrow-number { align-self: center; font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); }
 .mx-padrow[data-muted] .mx-padrow-number { text-decoration: line-through; color: var(--studio-muted); }
 .mx-padrow[data-playing] { box-shadow: inset 2px 0 0 var(--studio-accent), inset 0 0 0 1px var(--panel-edge); }
 .mx-meter-row { width: 0.25rem; }
@@ -229,7 +250,7 @@
 .mx-meter-wide { height: 0.5rem; margin: 0 2px; }
 .mx-caption .mx-key-name { display: inline-flex; align-items: center; gap: 2px; }
 .mx-master-group { display: flex; flex-direction: column; gap: var(--mx-gap); min-width: 0; padding: 2px var(--studio-space-1) var(--studio-space-1); background: var(--mx-strip-bg); border-radius: var(--studio-radius-control); box-shadow: inset 0 0 0 1px var(--panel-edge); }
-.mx-group-title { display: flex; align-items: center; gap: var(--studio-space-1); margin: 0; font: 700 var(--studio-text-xs)/1.4 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
+.mx-group-title { display: flex; align-items: center; gap: var(--studio-space-1); margin: 0; font: 600 var(--studio-text-xs)/1.4 var(--studio-font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--studio-muted); opacity: var(--studio-dim, 1); }
 .mx-mfx .mx-key { flex: 1 1 auto; }
 .mx-curve select { flex: 1 1 auto; min-width: 0; min-height: var(--mx-cell); padding: 0 var(--studio-space-1); font-size: var(--studio-text-sm); }
 .mx-note { margin: 0; font-size: var(--studio-text-sm); color: var(--studio-muted); }
@@ -251,12 +272,19 @@
   .mx-fader-body > .mx-meter .mx-clip { position: absolute; top: 0; left: 0; right: 0; }
   .mx-fader-body > .mx-meter .mx-meter-bars { justify-content: space-between; }
   .mx-fader-body > .mx-meter .mx-meter-channel { flex: none; width: 4px; }
-  .mx-pfl-chip { display: none; }
+  /* The cue key keeps the deck letter, smaller, beside a smaller headphone: the letter is how a strip is told from its neighbours. */
+  .mx-pfl { gap: 1px; }
+  .mx-pfl-chip { width: 1rem; height: 1rem; }
+  .mx-pfl > .icon { width: 12px; height: 12px; }
 }
 /* Too narrow for three assign keys: A and B (pressing the lit one puts the deck back through). Studio 4 + 3 × 32 + 2 × 3. */
 @container mx-strip (max-width: 105.98px) {
   .mx-assign { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mx-assign .mx-key[data-side="center"] { display: none; }
+  .mx-assign[data-side="center"] .mx-assign-thru { display: block; }
+  /* A and B move to the outer edges, clear of the tag. */
+  .mx-assign[data-side="center"] .mx-key[data-side="left"] { justify-content: flex-start; padding-left: 5px; }
+  .mx-assign[data-side="center"] .mx-key[data-side="right"] { justify-content: flex-end; padding-right: 5px; }
 }
 .mx[data-workspace="booth"] .mx-strip { container-name: mx-strip-booth; padding: 1px; }
 .mx[data-workspace="booth"] .mx-row { gap: var(--mx-gap); }
@@ -266,7 +294,8 @@
   .mx-fader-body > .mx-meter .mx-clip { position: absolute; top: 0; left: 0; right: 0; }
   .mx-fader-body > .mx-meter .mx-meter-bars { justify-content: space-between; }
   .mx-fader-body > .mx-meter .mx-meter-channel { flex: none; width: 5px; }
-  .mx-pfl-chip { display: none; }
+  /* The filter knob moves over the cue key, one cell wide like the fader, so the page column keeps its height for the three bands. */
+  .mx[data-workspace="booth"] .mx-strip-body { grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "page filter" "page pfl" "page fader" "assign assign"; }
 }
 @container mx-strip-booth (min-width: 232px) {
   .mx-fader-body { grid-template-columns: var(--mx-meter) 1.375rem var(--mx-cell); }
@@ -276,6 +305,10 @@
 @container mx-strip-booth (max-width: 141.98px) {
   .mx-assign { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mx-assign .mx-key[data-side="center"] { display: none; }
+  .mx-assign[data-side="center"] .mx-assign-thru { display: block; }
+  /* A and B move to the outer edges, clear of the tag. */
+  .mx-assign[data-side="center"] .mx-key[data-side="left"] { justify-content: flex-start; padding-left: 5px; }
+  .mx-assign[data-side="center"] .mx-key[data-side="right"] { justify-content: flex-end; padding-right: 5px; }
 }
 @container mx-strip-booth (max-width: 93.98px) {
   .mx-assign { grid-template-columns: minmax(0, 1fr); }
@@ -286,7 +319,7 @@
    and at the bottom the fader with its own meter, so every channel fader stays on screen. 44 + 4 + 44 + 4 + 2: a knob, its key,
    the fader and the meter. */
 @container mx-strip-booth (max-width: 97.98px) {
-  .mx[data-workspace="booth"] .mx-strip-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(2 * var(--mx-cell) + var(--mx-gap)) minmax(8.5rem, 1fr) auto; grid-template-areas: "pfl" "page" "fader" "assign"; }
+  .mx[data-workspace="booth"] .mx-strip-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto calc(2 * var(--mx-cell) + var(--mx-gap)) auto minmax(8.5rem, 1fr) auto; grid-template-areas: "pfl" "page" "filter" "fader" "assign"; }
   .mx-page { justify-content: flex-start; scroll-snap-type: y mandatory; }
   .mx-fader-body { grid-template-columns: var(--mx-meter) var(--mx-cell); justify-content: center; }
   .mx-fader-body > .mx-meter { position: static; padding: 0 0 0.5625rem; }
@@ -298,10 +331,14 @@
 
 /* No room for a caption beside a knob and its key: the caption gives way (the value is still the knob's spoken value and tooltip)
    and the kill key carries the band's name instead. */
-@container mx-cell (max-width: calc(2 * 2rem + 2.5rem + 2 * 2px)) {
+@container mx-cell (max-width: calc(2 * 2rem + 7ch + 2 * 2px)) {
   .mx-row:has(> .mx-key) > .mx-caption { display: none; }
   .mx-kill-word { display: none; }
   .mx-kill-band { display: inline; }
+}
+/* A key too narrow for "Mid" (four Studio strips at 1440) names the bands H, M and L rather than clip them. */
+@container mx-cell (max-width: 2.75rem) {
+  .mx-kill-rest { display: none; }
 }
 @container mx-cell (max-width: 6.5rem) {
   .mx-caption { letter-spacing: 0; text-transform: none; }
@@ -309,6 +346,9 @@
   .mx-key { padding: 0; letter-spacing: 0; }
   .mx-stem-kill { justify-content: center; padding-left: 0; }
   .mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 1 1 0; min-width: var(--mx-cell); }
+  /* A wide face (Terminal's monospace) makes "Auto" wider than the room beside the knob: it wraps under the knob rather than clip. */
+  .mx-row-trim { flex-wrap: wrap; row-gap: 2px; }
+  .mx-row.mx-row-trim > .mx-key.mx-auto { flex: 1 0 auto; }
 }
 /* A strip too narrow for a knob and its key side by side (only below the default layouts' widths): rows stack and the page
    scrolls, with its edges marked; the fader keeps the strip's full height. The EQ page leaves its trim to the Gain page there, so
@@ -328,17 +368,22 @@
 /* Booth: larger type, the critical layer stays at full opacity while labels follow the dimmer. */
 .mx[data-workspace="booth"] .mx-key { font-size: var(--studio-text-sm); }
 .mx[data-workspace="booth"] .mx-page { gap: var(--mx-gap); }
-.mx[data-workspace="booth"] .mx-page-cell { container-name: mx-cell-booth; }
-@container mx-cell-booth (max-width: calc(2 * 44px + 3rem + 2 * 4px)) {
+.mx[data-workspace="booth"] :is(.mx-page-cell, .mx-filter-cell) { container-name: mx-cell-booth; }
+@container mx-cell-booth (max-width: calc(2 * 44px + 7ch + 2 * 4px)) {
   .mx-row:has(> .mx-key) > .mx-caption { display: none; }
   .mx-kill-word { display: none; }
   .mx-kill-band { display: inline; }
+  /* The caption's value moves onto the kill key under the band's name (DESIGN.md, Mixer: each knob with its value beside it). */
+  .mx-kill { flex-direction: column; gap: 2px; }
+  .mx-kill-value { display: block; }
 }
 @container mx-cell-booth (max-width: calc(2 * 44px + 4px + 2.5rem)) {
   .mx-row-sends .mx-key-value, .mx-stem-dot { display: none; }
   .mx-key { padding: 0; letter-spacing: 0; }
   .mx-stem-kill { justify-content: center; padding-left: 0; }
   .mx-row > .mx-key:not(.mx-row-sends .mx-key) { flex: 1 1 0; min-width: var(--mx-cell); }
+  .mx-row-trim { flex-wrap: wrap; row-gap: var(--mx-gap); }
+  .mx-row.mx-row-trim > .mx-key.mx-auto { flex: 1 0 auto; }
 }
 @container mx-cell-booth (max-width: calc(2 * 44px + 4px - 0.02px)) {
   .mx-page[data-page="eq"] > .mx-row-trim { display: none; }

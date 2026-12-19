@@ -74,7 +74,11 @@ export const SECTION_LABEL: Readonly<Record<SectionKind, string>> = {
   intro: "Intro", verse: "Verse", build: "Build", chorus: "Chorus", drop: "Drop", break: "Break", bridge: "Bridge", outro: "Outro", other: "Other",
 };
 
-const fontOf = (ctx: CanvasRenderingContext2D, weight: number, size: number) => `${weight} ${size}px ${getComputedStyle(ctx.canvas).fontFamily || "sans-serif"}`;
+/** Canvas labels take the canvas's own CSS font (editor.css: 600 at `--studio-text-xs`), so they stay on the type scale and follow the theme. */
+const fontOf = (ctx: CanvasRenderingContext2D) => {
+  const style = getComputedStyle(ctx.canvas);
+  return `${style.fontWeight || "600"} ${style.fontSize || "12px"} ${style.fontFamily || "sans-serif"}`;
+};
 
 /** One section band from x `a` to `b` with its name: the kind is written, never only coloured. */
 function drawBand(ctx: CanvasRenderingContext2D, kind: SectionKind, a: number, b: number, palette: Palette, box: Box): void {
@@ -97,7 +101,7 @@ function drawBand(ctx: CanvasRenderingContext2D, kind: SectionKind, a: number, b
 
 /** Section bands of the source, placed by the grid's beat times. */
 export function drawSections(ctx: CanvasRenderingContext2D, sections: readonly Section[], bars: Bars, palette: Palette, box: Box, x: (seconds: number) => number): void {
-  ctx.font = fontOf(ctx, 600, 10);
+  ctx.font = fontOf(ctx);
   ctx.textBaseline = "middle";
   for (const section of sections) {
     drawBand(ctx, section.kind, x(bars.beats[section.start_beat] ?? 0), x(bars.beats[Math.min(bars.beats.length - 1, section.start_beat + section.beats)] ?? 0), palette, box);
@@ -106,36 +110,46 @@ export function drawSections(ctx: CanvasRenderingContext2D, sections: readonly S
 
 /** Section bands on the edit lane, in timeline bars (`timelineSections`). */
 export function drawSectionSpans(ctx: CanvasRenderingContext2D, spans: readonly SectionSpan[], palette: Palette, box: Box, xOf: (bar: number) => number): void {
-  ctx.font = fontOf(ctx, 600, 10);
+  ctx.font = fontOf(ctx);
   ctx.textBaseline = "middle";
   for (const span of spans) drawBand(ctx, span.kind, xOf(span.from), xOf(span.to), palette, box);
 }
 
-/** Bars a label is written every: the smallest power of two that leaves room for the number. */
-export function labelStep(pxPerBar: number): number {
+/** A bar number is written this far right of its tick. */
+const LABEL_INSET = 3;
+/** The least space between one bar number and the next tick's number. */
+const LABEL_GAP = 12;
+
+/** Bars a label is written every: the smallest power of two whose span holds `labelPx` (the widest number with its inset and gap). */
+function labelStep(pxPerBar: number, labelPx: number): number {
   let step = 1;
-  while (step * pxPerBar < 26 && step < 256) step *= 2;
+  while (step * pxPerBar < labelPx && step < 1024) step *= 2;
   return step;
 }
 
-/** Bar lines over `box` and numbered ticks in the ruler strip `ruler`; phrase lines (every 4 bars) are stronger. */
+/**
+ * Bar lines over `box` and numbered ticks in the ruler strip `ruler`; phrase lines (every 4 bars) are stronger. Numbers are spaced by the
+ * widest one as the canvas font measures it, so they never touch, and one that would run past the ruler's right edge is left out.
+ */
 export function drawBarLines(ctx: CanvasRenderingContext2D, count: number, palette: Palette, ruler: Box, box: Box, xOf: (bar: number) => number, number: (bar: number) => number = (bar) => bar + 1): void {
-  const pxPerBar = box.w / Math.max(1, count);
-  const step = labelStep(pxPerBar);
-  ctx.font = fontOf(ctx, 600, 10);
+  const pxPerBar = (xOf(count) - xOf(0)) / Math.max(1, count);
+  ctx.font = fontOf(ctx);
   ctx.textBaseline = "middle";
+  const widest = Math.max(ctx.measureText(String(number(0))).width, ctx.measureText(String(number(Math.max(0, count - 1)))).width);
+  const step = labelStep(pxPerBar, LABEL_INSET + widest + LABEL_GAP);
   for (let bar = 0; bar <= count; bar += 1) {
     const phrase = bar % 4 === 0;
     if (!phrase && pxPerBar < 5) continue;
     const at = Math.round(xOf(bar)) + 0.5;
     ctx.fillStyle = alpha(palette.text, phrase ? 0.22 : 0.08);
     ctx.fillRect(at - 0.5, box.y, 1, box.h);
-    const labelled = bar % step === 0 && bar < count;
+    const label = String(number(bar));
+    const labelled = bar % step === 0 && bar < count && at + LABEL_INSET + ctx.measureText(label).width <= ruler.x + ruler.w;
     ctx.fillStyle = alpha(palette.text, labelled ? 0.5 : phrase ? 0.3 : 0.15);
     ctx.fillRect(at - 0.5, ruler.y + (labelled ? 0 : ruler.h * 0.55), 1, labelled ? ruler.h : ruler.h * 0.45);
     if (labelled) {
       ctx.fillStyle = phrase ? palette.text : palette.muted;
-      ctx.fillText(String(number(bar)), at + 3, ruler.y + ruler.h / 2);
+      ctx.fillText(label, at + LABEL_INSET, ruler.y + ruler.h / 2);
     }
   }
 }

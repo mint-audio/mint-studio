@@ -92,6 +92,26 @@ describe("Studio", () => {
     expect(playing.decks[2].transport.trackHash).not.toBeNull();
   });
 
+  it("falls back to the full mix when a track the library has split stems for cannot load them", async () => {
+    const { studio, host, library, engine } = fixtures();
+    studio.start();
+    await wait((state) => state.connection === "connected", studio);
+    const uncached = (await host.search("org.mint.source.local-files", "")).tracks[100]!;
+    const stored = await library.tracksEnsure({ plugin_id: "org.mint.source.local-files", track: uncached });
+    library.markStems(stored.uid);
+    expect((await library.tracksLookup({ plugin_id: "org.mint.source.local-files", track_id: uncached.id })).flags.has_stems).toBe(true);
+    const sent: unknown[] = [];
+    const send = engine.send.bind(engine);
+    engine.send = (command) => { sent.push(command); return send(command); };
+    host.failNextStemJob();
+    await studio.loadTrack(2, "org.mint.source.local-files", uncached);
+    const playing = await wait((next) => next.decks[2].stage === "ready", studio);
+    expect(sent).toContainEqual(expect.objectContaining({ cmd: "deck.load", deck: 2, mix: expect.objectContaining({ track_hash: expect.any(String) }) }));
+    expect(playing.decks[2].splitFailure?.component).toBe("Stem splitter");
+    expect(playing.decks[2].failure).toBeNull();
+    expect(playing.decks[2].transport.stems).toBeNull();
+  });
+
   it("plays the full mix while the stems split, then switches to them at the same position on a paused deck", async () => {
     const { studio, host, engine } = fixtures({ splitMs: 120 });
     studio.start();
@@ -111,7 +131,7 @@ describe("Studio", () => {
     expect(swapped.decks[1].transport.positionFrame / swapped.decks[1].transport.sampleRate).toBeCloseTo(30, 0);
   });
 
-  it("offers the switch to stems while the deck plays, and refuses it until paused", async () => {
+  it("switches a playing deck to its stems in place once they are split, still playing where it was", async () => {
     const { studio, host } = fixtures({ splitMs: 120 });
     studio.start();
     await wait((state) => state.connection === "connected", studio);
@@ -119,14 +139,12 @@ describe("Studio", () => {
     const loading = studio.loadTrack(1, "org.mint.source.local-files", uncached);
     await wait((state) => state.decks[1].stage === "ready" && state.decks[1].transport.trackHash !== null, studio);
     await studio.command({ cmd: "deck.play", deck: 1 });
+    const epoch = studio.state.get().decks[1].transport.epoch;
     await loading;
-    const ready = await wait((state) => state.decks[1].stemsReady !== null, studio);
-    expect(ready.decks[1].transport.stems).toBeNull();
-    expect(await studio.swapToStems(1)).toBe(false);
-    expect(studio.state.get().notice?.message).toMatch(/Deck A is playing/);
-    await studio.command({ cmd: "deck.pause", deck: 1 });
-    expect(await studio.swapToStems(1)).toBe(true);
-    await wait((state) => state.decks[1].transport.stems !== null, studio);
+    const swapped = await wait((state) => state.decks[1].transport.stems !== null, studio);
+    expect(swapped.decks[1]).toMatchObject({ stage: "ready", stemsReady: null });
+    expect(swapped.decks[1].transport).toMatchObject({ playing: true, epoch });
+    expect(studio.state.get().notice).toBeNull();
   });
 
   it("reorders and removes queued songs", async () => {

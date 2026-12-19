@@ -1,19 +1,20 @@
 //! Job commands (`docs/control.md`, Jobs): each runs its owner's job on the executor's job thread, reports progress to
 //! the control job, cancels through the owner when asked and answers the owner's report.
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mint_studio_analysis::{AnalysisEvent, Input as AnalysisInput, Job, Options as AnalysisOptions, Priority};
 use mint_studio_automix::{compile, Arrangement, Clock, CompileOptions, Playback};
-use mint_studio_control::{BackendError, BackendResult, Call, Domain, JobHandle};
+use mint_studio_control::{library_job_counts, BackendError, BackendResult, Call, Domain, JobHandle};
 use mint_studio_library::{ClubExport, Identity, JobArg, JobState, Library, LibraryError, LibraryEvent, RekordboxExport, RekordboxImport, SetStems, Track, TrackArg, UidArg};
 use mint_studio_stems::provision::{InstallOptions, DEFAULT_MODEL};
+use mint_studio_stems::queue::BatchError;
 use mint_studio_stems::splitter::CancelToken;
-use mint_studio_stems::types::{AssetKind, BatchEventKind, BatchItem, BatchRequest, EventKind, ProvisionEvent, ProvisionEventKind, StepState};
+use mint_studio_stems::types::{AssetKind, BatchEventKind, BatchItem, BatchRequest, EventKind, ModelState, PackState, ProvisionEvent, ProvisionEventKind, StepState};
 use serde_json::{json, Value};
 
 use super::{input, invalid, json_of, library_error, ShellBackend};
@@ -95,8 +96,8 @@ impl ShellBackend {
         }
     }
 
-    /// `library.scan` without a source: each running source that keeps an index in turn; answers `{scans}`, one
-    /// `{plugin_id, library_job, counts, report}` per source.
+    /// `library.scan` without a source: each running source that keeps an index in turn; answers `{scans}`, one library
+    /// job result with its `plugin_id` per source.
     fn scan_every_index(&self, full: bool, job: &JobHandle) -> BackendResult<Value> {
         let sources = self.library.index_sources();
         if sources.is_empty() {
@@ -129,7 +130,10 @@ impl ShellBackend {
             match events.recv_timeout(POLL) {
                 Ok(LibraryEvent::Job { job: id, state, done, total, counts, report, error, .. }) if id == started.job => match state {
                     JobState::Running => job.progress(done, total),
-                    JobState::Done => return Ok(json!({"library_job": id, "counts": counts, "report": report})),
+                    JobState::Done => {
+                        let counts = library_job_counts(json_of(counts)?, report.as_deref());
+                        return Ok(json!({"job": id, "report": report, "counts": counts, "done": done, "total": total}));
+                    }
                     JobState::Cancelled => return Err(BackendError::Cancelled),
                     JobState::Failed => {
                         let error = error.map_or_else(|| LibraryError::new(mint_studio_library::ErrorCode::IoFailed, "the job failed"), |e| LibraryError::new(e.code, e.message));
@@ -166,19 +170,20 @@ impl ShellBackend {
             .map_err(|e| e["message"].as_str().unwrap_or("the audio could not be resolved").to_owned())
     }
 
-    /// `analysis.run`: every track at batch priority; the result counts how each ended.
+    /// `analysis.run`: every track at batch priority; answers `{total, done, cached, failed, failures: [{track, code,
+    /// message}]}` (docs/control.md, Jobs), or `cancelled` when the job is cancelled.
     fn analyse(&self, p: &Value, job: &JobHandle) -> BackendResult<Value> {
         let library = self.handle()?;
         let listed = self.listed(p)?;
         let force = p["force"].as_bool().unwrap_or(false);
         let total = listed.len() as u64;
         let events = self.analysis.events();
-        let (mut done, mut failed, mut cancelled) = (0u64, 0u64, 0u64);
-        let mut outstanding: HashSet<String> = HashSet::new();
+        let mut failures = Vec::new();
+        let mut outstanding: HashMap<String, String> = HashMap::new();
         for (i, track) in listed.iter().enumerate() {
             let job_id = format!("{}:{i}", job.id());
             if job.is_cancelled() {
-                outstanding.iter().for_each(|id| self.analysis.cancel(id));
+                outstanding.keys().for_each(|id| self.analysis.cancel(id));
                 return Err(BackendError::Cancelled);
             }
             let admitted = self.analysis.admit(&job_id, Priority::Batch).map_err(|e| BackendError::owner(Domain::Analysis, e.code, e.message))?;
@@ -186,39 +191,58 @@ impl ShellBackend {
                 Ok(path) => {
                     let known = track.content_hash.clone().filter(|_| track.identity == Identity::Content);
                     self.analysis.enqueue(admitted, path, known, force, Some(track.uid.clone()));
-                    outstanding.insert(job_id);
+                    outstanding.insert(job_id, track.uid.clone());
                 }
                 Err(message) => {
+                    failures.push(json!({"track": track.uid, "code": "decode_failed", "message": message}));
                     self.analysis.fail(admitted, AnalysisFailure { code: "decode_failed", message });
-                    failed += 1;
                 }
             }
         }
-        job.progress(failed, Some(total));
+        job.progress(failures.len() as u64, Some(total));
+        let unresolved = failures.len() as u64;
+        let (done, cached) = self.await_analysis(&events, outstanding, &mut failures, job, unresolved, total)?;
+        Ok(json!({"total": total, "done": done, "cached": cached, "failed": failures.len(), "failures": failures}))
+    }
+
+    /// Waits for the terminal event of every outstanding analysis job (job id to track uid) on `events`; answers how many
+    /// finished and how many of those came from the cache, adding each failure to `failures`. Progress counts from
+    /// `settled` of `total`. Cancelling the control job cancels the outstanding jobs and answers `cancelled`.
+    fn await_analysis(&self, events: &Receiver<AnalysisEvent>, mut outstanding: HashMap<String, String>, failures: &mut Vec<Value>, job: &JobHandle, settled: u64, total: u64) -> BackendResult<(u64, u64)> {
+        let (mut done, mut cached, mut cancelled) = (0u64, 0u64, false);
+        let mut ended = settled;
         while !outstanding.is_empty() {
             match events.recv_timeout(POLL) {
-                Ok(event) if event.is_terminal() && outstanding.remove(event.job_id()) => {
+                Ok(event) if event.is_terminal() => {
+                    let Some(uid) = outstanding.remove(event.job_id()) else { continue };
                     match event {
-                        AnalysisEvent::Done { .. } => done += 1,
-                        AnalysisEvent::Failed { .. } => failed += 1,
-                        _ => cancelled += 1,
+                        AnalysisEvent::Done { cached: hit, .. } => {
+                            done += 1;
+                            cached += u64::from(hit);
+                        }
+                        AnalysisEvent::Failed { error_code, message, .. } => failures.push(json!({"track": uid, "code": error_code.as_str(), "message": message})),
+                        _ => cancelled = true,
                     }
-                    job.progress(done + failed + cancelled, Some(total));
+                    ended += 1;
+                    job.progress(ended, Some(total));
                 }
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => {
-                    if job.is_cancelled() {
-                        outstanding.iter().for_each(|id| self.analysis.cancel(id));
-                        return Err(BackendError::Cancelled);
+                    if job.is_cancelled() && !cancelled {
+                        cancelled = true;
+                        outstanding.keys().for_each(|id| self.analysis.cancel(id));
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return Err(BackendError::owner(Domain::Analysis, "queue_closed", "the analysis queue stopped")),
             }
         }
-        Ok(json!({"total": total, "done": done, "failed": failed, "cancelled": cancelled}))
+        if cancelled {
+            return Err(BackendError::Cancelled);
+        }
+        Ok((done, cached))
     }
 
-    /// Runs one provisioning job of the setup service for a control job; answers the asset's terminal event.
+    /// Runs one provisioning job of the setup service for a control job; answers its terminal `provision.done` event.
     fn provision(&self, job: &JobHandle, job_id: &str, work: impl FnOnce(&mint_studio_stems::provision::Provisioner, &CancelToken, &mut dyn FnMut(ProvisionEvent)) -> Result<(), mint_studio_stems::ProvisionError>) -> BackendResult<Value> {
         let token = CancelToken::default();
         let mut terminal = None;
@@ -226,84 +250,102 @@ impl ShellBackend {
             if job.is_cancelled() {
                 token.cancel();
             }
+            if let ProvisionEventKind::Progress { done_bytes, total_bytes, .. } = &event.kind {
+                job.progress(*done_bytes, Some(*total_bytes));
+            }
             if matches!(event.kind, ProvisionEventKind::Done { .. } | ProvisionEventKind::Failed { .. } | ProvisionEventKind::Cancelled { .. }) {
                 terminal = Some(event.clone());
             }
         }, work);
-        match terminal.map(|e| e.kind) {
-            Some(ProvisionEventKind::Done { asset, already_installed }) => Ok(json!({"asset": asset, "already_installed": already_installed})),
-            Some(ProvisionEventKind::Cancelled { .. }) => Err(BackendError::Cancelled),
-            Some(ProvisionEventKind::Failed { error_code, message, .. }) => Err(BackendError::owner(Domain::Stems, error_code.to_string(), message)),
+        match terminal {
+            Some(event @ ProvisionEvent { kind: ProvisionEventKind::Done { .. }, .. }) => json_of(event),
+            Some(ProvisionEvent { kind: ProvisionEventKind::Cancelled { .. }, .. }) => Err(BackendError::Cancelled),
+            Some(ProvisionEvent { kind: ProvisionEventKind::Failed { error_code, message, .. }, .. }) => Err(BackendError::owner(Domain::Stems, error_code.to_string(), message)),
             _ => outcome.map_err(stems_failure).and(Err(BackendError::Internal(format!("{job_id} ended without its terminal event")))),
         }
     }
 
-    /// `stems.setup.install`: every step of the plan, in order. A step that needs the licence accepted, or is blocked,
-    /// stops the install with its reason.
+    /// `stems.setup.install`: every step of the plan, in order, then the model's first-run benchmark. A step that needs
+    /// the licence accepted, or is blocked, stops the install with its reason. Answers `{model_id, installed: [{asset,
+    /// event}], first_run}`, as headless does.
     fn install(&self, p: &Value, job: &JobHandle) -> BackendResult<Value> {
         let plan = self.setup.plan(p["model_id"].as_str(), p["analysis"].as_bool().unwrap_or(false)).map_err(stems_failure)?;
-        let total = plan.steps.len() as u64;
         let mut installed = Vec::new();
         for (i, step) in plan.steps.iter().enumerate() {
             match step.state {
                 StepState::NeedsConsent => return Err(BackendError::owner(Domain::Stems, "license_unverified", format!("accept the licence of {} first (stems.setup.consent)", step.asset))),
                 StepState::Blocked => {
                     let code = step.blocked_code.map_or_else(|| "source_missing".to_owned(), |c| c.to_string());
-                    return Err(BackendError::owner(Domain::Stems, code, format!("{} cannot be installed from its source", step.asset)));
+                    let reason = step.blocked_reason.clone().unwrap_or_else(|| format!("{} cannot be installed from its source", step.asset));
+                    return Err(BackendError::owner(Domain::Stems, code, reason));
                 }
                 StepState::Ready => {}
             }
-            job.progress(i as u64, Some(total));
             let asset = step.asset.clone();
             let id = format!("{}:{i}", job.id());
             let options = InstallOptions { accept_unverified_license: false };
-            installed.push(self.provision(job, &id, |provisioner, cancel, emit| provisioner.install(&id, &asset, options, cancel, emit))?);
+            let event = self.provision(job, &id, |provisioner, cancel, emit| provisioner.install(&id, &asset, options, cancel, emit))?;
+            installed.push(json!({"asset": asset, "event": event}));
         }
-        job.progress(total, Some(total));
-        Ok(json!({"model_id": plan.model_id, "installed": installed}))
+        let first_run = with_cancel(job, |token| self.setup.first_run(&plan.model_id, token)).map_err(stems_failure)?;
+        Ok(json!({"model_id": plan.model_id, "installed": installed, "first_run": json_of(first_run)?}))
     }
 
-    /// `stems.setup.import`: a model's weights from a file, or a runtime pack from a folder.
+    /// `stems.setup.import`: a model's weights from a file, or a runtime pack from a folder (the folder's own `pack.json`
+    /// is the one confirmed, since the client named the folder). Answers `{asset, event}`, as headless does.
     fn import(&self, p: &Value, job: &JobHandle) -> BackendResult<Value> {
         let asset: mint_studio_stems::types::Asset = input(&p["asset"])?;
         let path = PathBuf::from(p["path"].as_str().unwrap_or_default());
         let id = job.id().to_owned();
-        match asset.kind {
-            AssetKind::RuntimePack => self.provision(job, &id, |provisioner, cancel, emit| provisioner.import_pack(&id, &asset.id, &path, None, cancel, emit)),
+        let event = match asset.kind {
+            AssetKind::RuntimePack => self.provision(job, &id, |provisioner, cancel, emit| {
+                let (_, sha256) = provisioner.read_pack(&asset.id, &path)?;
+                provisioner.import_pack(&id, &asset.id, &path, Some(&sha256), cancel, emit)
+            }),
             _ => self.provision(job, &id, |provisioner, cancel, emit| provisioner.import_file(&id, &asset, &path, cancel, emit)),
-        }
+        }?;
+        Ok(json!({"asset": asset, "event": event}))
     }
 
     /// `stems.split`: one stems batch over the tracks, recording each split in the library; with `analyze`, each decoded
-    /// track is analysed too, decoding once.
+    /// track is analysed too, decoding once (a cached split decodes nothing, so its track is analysed from its file).
+    /// Answers the batch summary as headless does: `{model_id, total, split, cached, failed, failures: [{track, code,
+    /// message}], analysis}`, `analysis` the `analysis.run` result of the split tracks, or null without `analyze`.
     fn split(&self, p: &Value, job: &JobHandle) -> BackendResult<Value> {
         let library = self.handle()?.clone();
         let listed = self.listed(p)?;
         let model_id = p["model_id"].as_str().unwrap_or(DEFAULT_MODEL).to_owned();
         let mut items = Vec::new();
-        let mut unresolved = 0u64;
+        let mut failures = Vec::new();
         for track in &listed {
             match self.audio(&library, track) {
                 Ok(path) => items.push(BatchItem { item_id: track.uid.clone(), input: path.to_string_lossy().into_owned() }),
-                Err(_) => unresolved += 1,
+                Err(message) => failures.push(json!({"track": track.uid, "code": "decode_failed", "message": message})),
             }
         }
+        let unresolved = failures.len();
         if items.is_empty() {
-            return Err(BackendError::owner(Domain::Stems, "decode_failed", "none of the tracks' audio could be resolved"));
+            return Ok(json!({"model_id": model_id, "total": listed.len(), "split": 0, "cached": 0, "failed": unresolved, "failures": failures, "analysis": null}));
         }
         let both = self.splitter.open().map_err(|e| BackendError::owner(Domain::Stems, e.code, e.message))?;
-        let request = BatchRequest { schema_version: 1, batch_id: job.id().to_owned(), model_id, hop_percent: None, items };
-        let on_decoded = p["analyze"].as_bool().unwrap_or(false).then(|| {
-            let (analysis, batch) = (self.analysis.clone(), job.id().to_owned());
+        let request = BatchRequest { schema_version: 1, batch_id: job.id().to_owned(), model_id: model_id.clone(), hop_percent: None, items: items.clone() };
+        let analyze = p["analyze"].as_bool().unwrap_or(false);
+        let analysis_events = analyze.then(|| self.analysis.events());
+        let analysing: Arc<Mutex<HashMap<String, String>>> = Arc::default();
+        let on_decoded = analyze.then(|| {
+            let (analysis, batch, analysing) = (self.analysis.clone(), job.id().to_owned(), analysing.clone());
             Box::new(move |item: &str, decoded: Arc<mint_studio_stems::audio::DecodedTrack>| {
-                let analysed = Job { job_id: format!("{batch}:{item}:analysis"), input: AnalysisInput::Decoded(decoded), priority: Priority::Batch, options: AnalysisOptions::default(), on_decoded: None };
-                if let Err(failure) = analysis.submit(analysed, Some(item.to_owned())) {
-                    eprintln!("analysis of {item} not queued: {}", failure.message);
+                let job_id = format!("{batch}:{item}:analysis");
+                let analysed = Job { job_id: job_id.clone(), input: AnalysisInput::Decoded(decoded), priority: Priority::Batch, options: AnalysisOptions::default(), on_decoded: None };
+                match analysis.submit(analysed, Some(item.to_owned())) {
+                    Ok(()) => drop(analysing.lock().unwrap_or_else(|p| p.into_inner()).insert(job_id, item.to_owned())),
+                    Err(failure) => eprintln!("analysis of {item} not queued: {}", failure.message),
                 }
             }) as mint_studio_stems::queue::OnDecoded
         });
         let (sender, events) = channel();
-        let recorded = library.clone();
+        let (recorded, split_failures) = (library.clone(), Arc::new(Mutex::new(Vec::new())));
+        let failed_items = split_failures.clone();
         both.1
             .submit_batch(
                 &request,
@@ -311,21 +353,29 @@ impl ShellBackend {
                 Box::new(move |event| {
                     let _ = sender.send(event);
                 }),
-                Box::new(move |event| {
-                    if let EventKind::Done { track_hash, .. } = &event.kind {
+                Box::new(move |event| match &event.kind {
+                    EventKind::Done { track_hash, .. } => {
                         if let Err(e) = recorded.tracks_set_stems(&SetStems { content_hash: track_hash.clone(), has_stems: true }) {
                             eprintln!("library: stems of {track_hash} not recorded: {e}");
                         }
                     }
+                    EventKind::Failed { error_code, message } => {
+                        let item = event.job_id.rsplit_once(':').map_or(event.job_id.as_str(), |(_, item)| item);
+                        failed_items.lock().unwrap_or_else(|p| p.into_inner()).push(json!({"track": item, "code": error_code.to_string(), "message": message}));
+                    }
+                    _ => {}
                 }),
             )
-            .map_err(|e| BackendError::owner(Domain::Stems, "invalid_input", e.to_string()))?;
+            .map_err(|e| match e {
+                BatchError::Split(e) => BackendError::owner(Domain::Stems, e.code.to_string(), e.message),
+                BatchError::Invalid(why) => BackendError::owner(Domain::Stems, "invalid_input", why),
+            })?;
         let mut asked = false;
-        loop {
+        let counts = loop {
             match events.recv_timeout(POLL) {
                 Ok(event) => match event.kind {
                     BatchEventKind::Progress { counts, .. } => job.progress((counts.split + counts.cached + counts.failed) as u64, Some(counts.total as u64)),
-                    BatchEventKind::Done { counts } => return Ok(json!({"split": counts.split, "cached": counts.cached, "failed": counts.failed as u64 + unresolved, "total": listed.len()})),
+                    BatchEventKind::Done { counts } => break counts,
                     BatchEventKind::Failed { error_code, message, .. } => return Err(BackendError::owner(Domain::Stems, error_code.to_string(), message)),
                     BatchEventKind::Cancelled { .. } => return Err(BackendError::Cancelled),
                     BatchEventKind::Started { .. } => {}
@@ -338,14 +388,48 @@ impl ShellBackend {
                 }
                 Err(RecvTimeoutError::Disconnected) => return Err(BackendError::Internal("the stems queue stopped reporting the batch".into())),
             }
-        }
+        };
+        let split_failures = std::mem::take(&mut *split_failures.lock().unwrap_or_else(|p| p.into_inner()));
+        let analysis = match analysis_events {
+            Some(events) => {
+                let mut pending = std::mem::take(&mut *analysing.lock().unwrap_or_else(|p| p.into_inner()));
+                let failed: Vec<&str> = split_failures.iter().filter_map(|f| f["track"].as_str()).collect();
+                let decoded: Vec<String> = pending.values().cloned().collect();
+                for item in items.iter().filter(|i| !failed.contains(&i.item_id.as_str()) && !decoded.contains(&i.item_id)) {
+                    let job_id = format!("{}:{}:analysis", job.id(), item.item_id);
+                    let analysed = Job { job_id: job_id.clone(), input: AnalysisInput::Path { path: PathBuf::from(&item.input), track_hash: None }, priority: Priority::Batch, options: AnalysisOptions::default(), on_decoded: None };
+                    self.analysis.submit(analysed, Some(item.item_id.clone())).map_err(|e| BackendError::owner(Domain::Analysis, e.code, e.message))?;
+                    pending.insert(job_id, item.item_id.clone());
+                }
+                let total = pending.len() as u64;
+                let mut analysis_failures = Vec::new();
+                let (done, cached) = self.await_analysis(&events, pending, &mut analysis_failures, job, 0, total)?;
+                json!({"total": total, "done": done, "cached": cached, "failed": analysis_failures.len(), "failures": analysis_failures})
+            }
+            None => Value::Null,
+        };
+        failures.extend(split_failures);
+        Ok(json!({
+            "model_id": model_id, "total": listed.len(), "split": counts.split, "cached": counts.cached, "failed": unresolved + counts.failed as usize,
+            "failures": failures, "analysis": analysis,
+        }))
     }
 
     /// Renders through the live engine's offline export into a temp file beside `path`, follows it to `export.done` and
-    /// renames the file onto `path`.
+    /// renames the file onto `path`. Answers `{path, frames, sample_rate, bit_depth, seconds}` (docs/control.md, Jobs).
     fn render(&self, job: &JobHandle, path: &str, rate: u32, bit_depth: u64, frames: u64, script: Vec<Value>) -> BackendResult<Value> {
         let written = write_beside(Path::new(path), |temp| self.render_to(job, temp, rate, bit_depth, frames, script))?;
-        Ok(json!({"path": path, "frames": written}))
+        let seconds = written.as_u64().map_or(0.0, |frames| frames as f64 / f64::from(rate));
+        Ok(json!({"path": path, "frames": written, "sample_rate": rate, "bit_depth": bit_depth, "seconds": seconds}))
+    }
+
+    /// Whether a split can run here: the default stem model and an ONNX Runtime pack are both installed (docs/control.md,
+    /// Offline render), as headless decides it.
+    fn can_split(&self) -> BackendResult<bool> {
+        let status = self.setup.status().map_err(stems_failure)?;
+        let model = status.models.iter().any(|m| m.model_id == DEFAULT_MODEL && matches!(m.state, ModelState::Installed | ModelState::Unchecked));
+        let runtime = status.runtime_packs.iter().any(|p| matches!(p.state, PackState::Installed | PackState::Unmanaged));
+        Ok(model && runtime)
     }
 
     /// Runs `export.start` writing `path`; answers the frames `export.done` reports.
@@ -371,15 +455,37 @@ impl ShellBackend {
         Ok(done["frames"].clone())
     }
 
-    /// `export.track`: the track, or one of its edit lists, from its stems through a fresh offline deck.
+    /// The stems a render of a track without any splits first (docs/control.md, Offline render: missing stems are split
+    /// as part of the job); a split that leaves none answers its failure.
+    fn split_for_render(&self, uid: &str, hash: &str, job: &JobHandle) -> BackendResult<mint_studio_analysis::stems::Entry> {
+        let summary = self.split(&json!({"tracks": [uid]}), job)?;
+        if let Some(entry) = mint_studio_analysis::stems::newest(&self.cache_dir, hash) {
+            return Ok(entry);
+        }
+        let failure = &summary["failures"][0];
+        let code = failure["code"].as_str().unwrap_or("cache_io_failed").to_owned();
+        let message = failure["message"].as_str().map_or_else(|| format!("track {uid} has no finished stems after the split"), str::to_owned);
+        Err(BackendError::owner(Domain::Stems, code, message))
+    }
+
+    /// `export.track`: the track, or one of its edit lists, through a fresh offline deck: from its stems (split first when
+    /// missing), or from its decoded full mix when it has none and no stem model or runtime is installed to make them.
+    /// Adds `stems` to the render result, false for the full mix.
     fn export_track(&self, p: &Value, job: &JobHandle) -> BackendResult<Value> {
         let uid = p["track"].as_str().unwrap_or_default().to_owned();
         let library = self.handle()?;
         let track = crate::tracks::by_uid(library, std::slice::from_ref(&uid)).map_err(|e| BackendError::owner(Domain::Library, "io_failed", e))?.pop().ok_or_else(|| BackendError::owner(Domain::Library, "not_found", format!("no track {uid}")))?;
         let hash = track.content_hash.clone().ok_or_else(|| BackendError::owner(Domain::Analysis, "not_analysed", format!("{} has not been analysed", track.meta.title)))?;
-        let stems = mint_studio_analysis::stems::newest(&self.cache_dir, &hash).ok_or_else(|| BackendError::owner(Domain::Stems, "stems_missing", format!("{} has no stems; prepare it first", track.meta.title)))?;
+        let stems = match mint_studio_analysis::stems::newest(&self.cache_dir, &hash) {
+            Some(stems) => Some(stems),
+            None if self.can_split()? => Some(self.split_for_render(&uid, &hash, job)?),
+            None => None,
+        };
         let analysis = self.analysis.result(&hash, true, Some(library)).map_err(|e| BackendError::owner(Domain::Analysis, e.code, e.message))?;
-        let analysis = analysis.ok_or_else(|| BackendError::owner(Domain::Analysis, "not_analysed", format!("{} has not been analysed", track.meta.title)))?;
+        let analysis = analysis.ok_or_else(|| match stems {
+            Some(_) => BackendError::owner(Domain::Analysis, "not_analysed", format!("{} has not been analysed", track.meta.title)),
+            None => BackendError::owner(Domain::Analysis, "invalid_input", format!("{} has no stems, none can be made here, and it has not been analysed; analyse it first to render its full mix", track.meta.title)),
+        })?;
         let grid = mint_studio_analysis::beat_grid(&analysis);
         let regions = match p["edit"].as_str() {
             Some(edit) => {
@@ -388,24 +494,23 @@ impl ShellBackend {
             }
             None => None,
         };
-        let (rate, bit_depth) = export_format(p, stems.meta.sample_rate);
+        let (rate, bit_depth) = export_format(p, stems.as_ref().map_or(analysis.decode_sample_rate, |s| s.meta.sample_rate));
         let seconds = match (&regions, &grid) {
-            (Some(regions), Some(grid)) => regions.iter().map(|r| beat_time(&grid.beats, grid.bpm, (r.source_beat + r.beats) as f64) - beat_time(&grid.beats, grid.bpm, r.source_beat as f64)).sum(),
+            (Some(regions), Some(grid)) => timeline_seconds(&grid.beats, grid.bpm, regions),
             (Some(_), None) => return Err(invalid("an edit list needs the track's beat grid")),
             (None, _) => analysis.duration_seconds,
         };
         let frames = (seconds * f64::from(rate)).ceil() as u64;
         let location = crate::tracks::location(&track).ok_or_else(|| BackendError::owner(Domain::Library, "not_found", format!("track {uid} has no available location")))?;
-        let mut load = json!({"v": 1, "seq": 0, "client": "ui", "at": {"frame": 0}, "cmd": "deck.load", "deck": 1, "track": {"plugin_id": location.plugin_id, "track_id": location.track_id}, "stems": {"track_hash": hash, "model_id": stems.model_id}, "prepare": true});
-        if let Some(grid) = &grid {
-            load["beat_grid"] = json_of(grid)?;
-        }
-        let mut script = vec![load];
-        if let Some(regions) = regions {
-            script.push(json!({"v": 1, "seq": 1, "client": "ui", "at": {"frame": 0}, "cmd": "deck.edit.set", "deck": 1, "regions": regions}));
-        }
-        script.push(json!({"v": 1, "seq": 2, "client": "ui", "at": {"frame": 0}, "cmd": "deck.play", "deck": 1}));
-        self.render(job, p["path"].as_str().unwrap_or_default(), rate, bit_depth, frames, script)
+        let material = match &stems {
+            Some(stems) => Material::Stems(stems.model_id.clone()),
+            None => Material::Mix(self.audio(library, &track).map_err(|message| BackendError::owner(Domain::Library, "source_unavailable", message))?),
+        };
+        let grid = grid.as_ref().map(json_of).transpose()?;
+        let script = track_script(json!({"plugin_id": location.plugin_id, "track_id": location.track_id}), &hash, &material, grid, regions.as_deref());
+        let mut rendered = self.render(job, p["path"].as_str().unwrap_or_default(), rate, bit_depth, frames, script)?;
+        rendered["stems"] = json!(stems.is_some());
+        Ok(rendered)
     }
 
     /// `export.set`: the saved set compiled for export and rendered offline.
@@ -415,11 +520,42 @@ impl ShellBackend {
         let arrangement: Arrangement = serde_json::from_value(set.arrangement).map_err(|e| BackendError::owner(Domain::Automix, "invalid_arrangement", e.to_string()))?;
         let tracks = self.suggester.arrangement_tracks(&arrangement).map_err(super::automix_error)?;
         let (rate, bit_depth) = export_format(p, 48_000);
-        let commands = compile(&arrangement, &tracks, &CompileOptions::new(rate, Playback::Export)).map_err(|e| super::automix_error(e.into()))?;
+        let options = CompileOptions { mix_files: self.suggester.mix_files(&arrangement).map_err(super::automix_error)?, ..CompileOptions::new(rate, Playback::Export) };
+        let commands = compile(&arrangement, &tracks, &options).map_err(|e| super::automix_error(e.into()))?;
         let script: Vec<Value> = commands.iter().enumerate().map(|(i, c)| json_of(c.wire(i as u64))).collect::<BackendResult<_>>()?;
         let frames = Clock::new(&arrangement.tempo, rate).frame(arrangement.total_beats);
         self.render(job, p["path"].as_str().unwrap_or_default(), rate, bit_depth, frames, script)
     }
+}
+
+/// What a one-track render plays: the track's stems of a model, or the full mix of its decoded file (a mix-only deck).
+pub(crate) enum Material {
+    Stems(String),
+    Mix(PathBuf),
+}
+
+/// The `export.start` script that plays one track from frame 0 on deck 1: its load (with `grid` when known), its edit list's regions
+/// when given, and play. Shared by `export.track` and the club export's edit renders.
+pub(crate) fn track_script(track: Value, hash: &str, material: &Material, grid: Option<Value>, regions: Option<&[mint_studio_library::Region]>) -> Vec<Value> {
+    let mut load = json!({"v": 1, "seq": 0, "client": "ui", "at": {"frame": 0}, "cmd": "deck.load", "deck": 1, "track": track, "prepare": true});
+    match material {
+        Material::Stems(model_id) => load["stems"] = json!({"track_hash": hash, "model_id": model_id}),
+        Material::Mix(file) => load["mix"] = json!({"path": file.to_string_lossy(), "track_hash": hash}),
+    }
+    if let Some(grid) = grid {
+        load["beat_grid"] = grid;
+    }
+    let mut script = vec![load];
+    if let Some(regions) = regions {
+        script.push(json!({"v": 1, "seq": 1, "client": "ui", "at": {"frame": 0}, "cmd": "deck.edit.set", "deck": 1, "regions": regions}));
+    }
+    script.push(json!({"v": 1, "seq": 2, "client": "ui", "at": {"frame": 0}, "cmd": "deck.play", "deck": 1}));
+    script
+}
+
+/// The seconds an edit list's timeline lasts on a grid of `beats` at `bpm`.
+pub(crate) fn timeline_seconds(beats: &[f64], bpm: f64, regions: &[mint_studio_library::Region]) -> f64 {
+    regions.iter().map(|r| beat_time(beats, bpm, (r.source_beat + r.beats) as f64) - beat_time(beats, bpm, r.source_beat as f64)).sum()
 }
 
 /// The render format of `export.track` and `export.set` (docs/control.md, Offline render): the asked rate, else `own` (the track's

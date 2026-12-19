@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServicesProvider } from "../../services";
+import { describeControl } from "../../shell/HintBar";
+import { HintProvider, ShellHints } from "../../shell/hints";
 import { testServices } from "../../testServices";
 import { DeckPanel } from "./DeckPanel";
 
@@ -10,9 +12,10 @@ afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
 
 const SOURCE = "org.mint.source.local-files";
 
-async function loaded(workspace: "studio" | "booth" = "studio") {
+async function loaded(workspace: "studio" | "booth" = "studio", hints = new ShellHints(), stemModel = true) {
   const services = testServices();
   disposers.push(services.dispose);
+  if (!stemModel) services.mock.setup.setDemoState("not_installed");
   await services.profiles.update({ workspace });
   services.studio.start();
   services.commands.start();
@@ -20,11 +23,39 @@ async function loaded(workspace: "studio" | "booth" = "studio") {
   const { tracks } = await services.host.search(SOURCE, "");
   await services.studio.loadTrack(1, SOURCE, tracks[0]!);
   await waitFor(() => expect(services.studio.state.get().decks[1].stage).toBe("ready"));
-  render(<ServicesProvider services={services}><DeckPanel deck={1} /></ServicesProvider>);
+  render(<ServicesProvider services={services}><HintProvider value={hints}><DeckPanel deck={1} /></HintProvider></ServicesProvider>);
   return { services, track: tracks[0]! };
 }
 
 describe("deck panel", () => {
+  it("gives every keyed deck control its params, so the hint bar names deck A's own keys", async () => {
+    await loaded();
+    const hint = (name: string | RegExp) => describeControl(screen.getByRole("button", { name }), false);
+    expect(hint("Play deck A")).toMatch(/· X$/);
+    expect(hint(/^Cue, deck A/)).toMatch(/· Z$/);
+    expect(hint(/^Sync deck A/)).toMatch(/· C$/);
+    expect(hint("Hot cue 2, deck A, empty: sets it here")).toMatch(/· 2$/);
+    expect(hint("Hot cue 5, deck A, empty: sets it here")).not.toMatch(/·/);
+    expect(hint("Loop 4 beats, deck A")).toMatch(/· V$/);
+    expect(hint("Jump back 4 beats, deck A")).toMatch(/· A$/);
+    expect(hint("Jump forward 4 beats, deck A")).toMatch(/· S$/);
+    expect(screen.getByRole("button", { name: "Play deck A" })).toHaveAttribute("data-command-params", JSON.stringify({ deck: 1 }));
+  });
+
+  it("says once that no stem model is installed and offers stem setup instead of a Retry that would fail again", async () => {
+    const { services } = await loaded("studio", new ShellHints(), false);
+    const run = vi.spyOn(services.commands, "run");
+    act(() => services.studio.state.update((state) => ({
+      ...state, decks: { ...state.decks, 1: { ...state.decks[1], stage: "failed", failure: { component: "Stem splitter", message: "The stem model is not installed." } } },
+    })));
+    const open = await screen.findByRole("button", { name: "Open stem setup" });
+    expect(screen.getByText("No stem model installed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("The stem model is not installed.")).not.toBeInTheDocument();
+    await userEvent.click(open);
+    expect(run).toHaveBeenCalledWith("view.panel.open", { panel: "setup" });
+  });
+
   it("shows the loaded song with its key, BPM and remaining time, and plays through the registry", async () => {
     const { services, track } = await loaded();
     expect(screen.getByText(track.title)).toBeInTheDocument();
@@ -70,6 +101,20 @@ describe("deck panel", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Deck A is empty" })).toBeDisabled());
     expect(screen.getByRole("region", { name: "Deck A" })).toHaveFocus();
+  });
+
+  it("shows a placeholder for a song whose source names no artist", async () => {
+    const { services, track } = await loaded();
+    act(() => services.studio.state.update((state) => ({ ...state, decks: { ...state.decks, 1: { ...state.decks[1], track: { ...track, artist: "" } } } })));
+    expect(screen.getByText("Unknown artist")).toBeInTheDocument();
+  });
+
+  it("an empty deck offers one way to find a song: the library search", async () => {
+    const { services } = await loaded();
+    const run = vi.spyOn(services.commands, "run");
+    await act(() => services.studio.eject(1));
+    await userEvent.click(await screen.findByRole("button", { name: "Find a song" }));
+    expect(run).toHaveBeenCalledWith("view.search");
   });
 
   it("names key lock in words, not with the layout lock's padlock", async () => {
@@ -120,6 +165,17 @@ describe("deck panel", () => {
     expect(on).toHaveAttribute("aria-pressed", "true");
     await user.click(on);
     await waitFor(() => expect(services.studio.state.get().decks[1].transport.loop?.active ?? false).toBe(false));
+  });
+
+  it("the loop strip names the length asked for, from the loop.beats control, not the loop's clamped beats", async () => {
+    const { services } = await loaded("booth");
+    // As the engine reports a loop set before the first beat: its start clamped to beat 0, 8 beats asked for.
+    act(() => services.studio.state.update((state) => ({
+      ...state,
+      controls: { ...state.controls, "deck.1.loop.beats": 8 },
+      decks: { ...state.decks, 1: { ...state.decks[1], transport: { ...state.decks[1].transport, loop: { active: true, startBeat: 0, endBeat: 7.8 } } } },
+    })));
+    expect(await screen.findByRole("button", { name: "Exit the 8 beat loop, deck A" })).toBeInTheDocument();
   });
 
   it("key pads shift the key and say why key match cannot act", async () => {
@@ -176,6 +232,50 @@ describe("deck panel", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ track: services.studio.state.get().decks[1].trackUid })));
     await user.click(within(grid).getByRole("button", { name: "Done editing the grid, deck A" }));
     expect(screen.getByRole("group", { name: "Hot cue 1 to 8 pads, deck A" })).toBeInTheDocument();
+  });
+
+  it("the grid editor's Undo reverts the change and says what it undid instead of still offering Ctrl+Z", async () => {
+    const hints = new ShellHints();
+    const { services } = await loaded("studio", hints);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit the beat grid, deck A" }));
+    const grid = screen.getByRole("region", { name: "Beat grid editor, deck A" });
+    const before = services.studio.state.get().decks[1].grid!.bpm;
+    await user.click(within(grid).getByRole("button", { name: "Double the grid tempo, deck A" }));
+    await waitFor(() => expect(services.studio.state.get().decks[1].grid!.bpm).toBeCloseTo(before * 2));
+    expect(hints.spoken.get()?.text).toMatch(/^Grid doubled on deck A.*Ctrl\+Z undoes it$/);
+    await user.click(within(grid).getByRole("button", { name: "Undo the last change, deck A" }));
+    await waitFor(() => expect(services.studio.state.get().decks[1].grid!.bpm).toBeCloseTo(before));
+    await waitFor(() => expect(hints.spoken.get()?.text).toBe("Undone: Halve / double grid. Ctrl+Shift+Z redoes it"));
+  });
+
+  it("the grid editor's Reset acts only after a hold and never promises Ctrl+Z, which cannot undo it", async () => {
+    const hints = new ShellHints();
+    const { services } = await loaded("studio", hints);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit the beat grid, deck A" }));
+    const grid = screen.getByRole("region", { name: "Beat grid editor, deck A" });
+    const before = services.studio.state.get().decks[1].grid!.bpm;
+    await user.click(within(grid).getByRole("button", { name: "Double the grid tempo, deck A" }));
+    await waitFor(() => expect(services.studio.state.get().decks[1].grid!.bpm).toBeCloseTo(before * 2));
+    const reset = within(grid).getByRole("button", { name: "Reset the grid to the analysis, deck A" });
+    expect(reset).toHaveAccessibleDescription("Hold to confirm");
+    // A press alone resets nothing and says to hold.
+    await user.click(reset);
+    expect(services.studio.state.get().decks[1].grid!.bpm).toBeCloseTo(before * 2);
+    expect(hints.spoken.get()?.text).toMatch(/^Hold Reset/);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.pointerDown(reset, { button: 0, pointerId: 1 });
+      await act(() => vi.advanceTimersByTimeAsync(900));
+      fireEvent.pointerUp(reset, { pointerId: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(services.studio.state.get().decks[1].grid!.bpm).toBeCloseTo(before));
+    await waitFor(() => expect(hints.spoken.get()?.text).toMatch(/^Grid reset to the analysis on deck A/));
+    expect(hints.spoken.get()?.text).not.toMatch(/Ctrl\+Z/);
+    expect(hints.spoken.get()?.text).toMatch(/This cannot be undone$/);
   });
 
   it("Studio colours a hot cue with a named colour, marks the choice and paints the pad with it", async () => {

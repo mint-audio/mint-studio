@@ -17,9 +17,9 @@ const HIFI: Theme = {
   name: "Hi-Fi",
   colors: {
     bg: "#efe6d4", surface: "#f7f0e2", elevated: "#e7dbc3", hover: "#dccdaf", line: "#c3ae88",
-    text: "#2a1a0e", muted: "#644c35", accent: "#9a3b12", ink: "#fff6e6", danger: "#a1260f",
+    text: "#2a1a0e", muted: "#644c35", accent: "#80310f", ink: "#fff6e6", danger: "#950f26",
   },
-  stems: { voice: "#9a3b12", drums: "#2a6f8f", bass: "#5a3a8f", rest: "#644c35" },
+  stems: { voice: "#80310f", drums: "#2a6f8f", bass: "#5a3a8f", rest: "#644c35" },
   font: "serif",
   heading: "serif",
   roundness: 0.5,
@@ -32,7 +32,7 @@ const MINIMAL: Theme = {
   name: "Minimal",
   colors: {
     bg: "#000000", surface: "#0a0a0a", elevated: "#161616", hover: "#222222", line: "#3a3a3a",
-    text: "#ffffff", muted: "#bdbdbd", accent: "#ffd400", ink: "#000000", danger: "#ff5050",
+    text: "#ffffff", muted: "#bdbdbd", accent: "#ffd400", ink: "#000000", danger: "#ff6161",
   },
 };
 
@@ -46,8 +46,10 @@ const TERMINAL: Theme = {
   font: "terminal",
   heading: "terminal",
   roundness: 0,
-  textSize: 1.2,
+  // VT323 is wide: at 1.1 a Booth deck's readouts (KEY, BPM and time, about 11.7 ch) fit the 246 px of an `s` deck.
+  textSize: 1.1,
   iconWeight: 1.5,
 };
 
+/** Every built-in theme passes the text pairs at 4.5:1 and Booth's critical pairs at 7:1 (theme.test.ts checks it). */
 export const BUILTIN_THEMES: readonly Theme[] = [MINT_THEME, HIFI, MINIMAL, TERMINAL];

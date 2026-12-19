@@ -1,7 +1,6 @@
 //! Transition previews and cue-only compiling: the change between two tracks, heard on the cue output on allowed decks only.
-mod support;
 use mint_studio_automix::*;
-use support::*;
+use crate::support::*;
 
 const SEED: u64 = 17;
 
@@ -46,6 +45,7 @@ fn deck_of(command: &Command) -> u8 {
         | Command::Pause { deck }
         | Command::Eject { deck }
         | Command::StemGain { deck, .. }
+        | Command::DeckGain { deck, .. }
         | Command::Fader { deck, .. }
         | Command::CueRoute { deck, .. } => *deck,
     }

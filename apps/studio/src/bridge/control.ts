@@ -107,8 +107,17 @@ export interface RemoteClient {
   readonly connected_at: string;
 }
 
+/**
+ * A request run in the UI: its answer, and what runs once that answer is delivered (`answered`): an action that ends the window, such as
+ * `app.quit`, waits for it so the remote client hears the answer before the app goes.
+ */
+export interface LocalRun {
+  readonly response: ControlResponse;
+  readonly answered?: () => void;
+}
+
 /** Runs a request in the UI: the app-scope commands the executor needs the window for (workspace, panels, browse, live inspect parts). */
-export type LocalRunner = (request: ControlRequest) => Promise<ControlResponse>;
+export type LocalRunner = (request: ControlRequest) => Promise<LocalRun>;
 
 /**
  * The app's command executor (docs/control.md). The UI runs most commands itself (src/commands); it sends here what the Rust executor owns:

@@ -41,9 +41,20 @@ fn entry(cache: &Path, model: &str, done: bool) {
     }
 }
 
-fn engine(cache: &Path, rate: u32) -> Engine {
+fn fresh(cache: &Path, rate: u32) -> Engine {
     let request = StreamRequest { buffer_frames: 256, sample_rate: rate, ..StreamRequest::default() };
     Engine::open(EngineConfig { cache: cache.to_path_buf(), request }, Offline).unwrap()
+}
+
+/// An engine whose decks are through, not on their default crossfader sides: these tests measure a deck's own level,
+/// which a side would scale by the constant-power curve's −3 dB at the centred crossfader.
+fn engine(cache: &Path, rate: u32) -> Engine {
+    let mut engine = fresh(cache, rate);
+    for deck in 1..=4 {
+        engine.handle_text(&command(0, &format!(r#""cmd":"mixer.deck.xfade","deck":{deck},"side":"center""#)));
+    }
+    engine.poll();
+    engine
 }
 
 fn load(model: &str, prepare: bool) -> String {
@@ -289,9 +300,9 @@ fn the_control_catalog_matches_the_shipped_catalog() {
     let mut engine = engine(&cache, RATE);
     engine.handle_text(&command(1, r#""cmd":"hello","protocol":{"major":1,"minor":2}"#));
     let features: Vec<String> = engine.poll().into_iter().find_map(|e| if let EventBody::Hello { features: Some(features), .. } = e.body { Some(features.iter().map(|f| serde_json::to_value(f).unwrap().as_str().unwrap().to_owned()).collect()) } else { None }).expect("hello lists features");
-    // The engine serves every feature of protocol 1.2, as the event schema lists them.
+    // The engine serves every feature of protocol 1.2 the event schema lists, but `calibrate` (output.calibrate is unsupported in 1.2).
     let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas/engine-event.schema.json")).unwrap()).unwrap();
-    let mut every: Vec<String> = schema["$defs"]["feature"]["enum"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_owned()).collect();
+    let mut every: Vec<String> = schema["$defs"]["feature"]["enum"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_owned()).filter(|f| f != "calibrate").collect();
     let mut served_features = features.clone();
     every.sort();
     served_features.sort();
@@ -432,12 +443,32 @@ fn a_loop_holds_the_playhead_until_it_is_cleared() {
 }
 
 #[test]
+fn a_loop_set_before_the_first_beat_starts_at_beat_zero_and_keeps_its_length() {
+    let cache = scratch("loop-before-grid");
+    entry(&cache, "demo", true);
+    for quantize in [false, true] {
+        let mut engine = engine(&cache, RATE);
+        // The first beat is 0.1 s in, so the playhead at frame 0 is at beat -0.2.
+        load_deck(&mut engine, 1, 120.0, 0.1);
+        engine.handle_text(&command(2, &format!(r#""cmd":"deck.quantize","deck":1,"on":{quantize}"#)));
+        engine.handle_text(&command(3, r#""cmd":"deck.play","deck":1"#));
+        engine.handle_text(&command(4, r#""cmd":"deck.loop.set","deck":1,"beats":8"#));
+        run(&mut engine, 2_048);
+        let (_, state) = deck_one(&mut engine);
+        let EventBody::DeckState { looping: Some(LoopState { start_beat, end_beat, .. }), .. } = state else { panic!("a loop: {state:?}") };
+        assert!(start_beat.get().abs() < 1e-6, "quantize {quantize}: the loop starts at beat {}", start_beat.get());
+        assert!((end_beat.get() - 8.0).abs() < 1e-6, "quantize {quantize}: the loop ends at beat {}", end_beat.get());
+    }
+}
+
+#[test]
 fn cue_and_hot_cues_return_the_playhead() {
     let mut engine = two_decks("cue");
     engine.handle_text(&command(2, r#""cmd":"deck.seek","deck":1,"to":{"beat":2}"#));
     engine.handle_text(&command(3, r#""cmd":"deck.cue","deck":1,"action":"set""#));
     engine.handle_text(&command(4, r#""cmd":"deck.hotcue.set","deck":1,"index":3"#));
-    engine.handle_text(&command(5, r#""cmd":"deck.seek","deck":1,"to":{"beat":6}"#));
+    // Beat 4 is 2 s into the 3 s track, so the deck still plays when the cue is pressed (beat 6 is its end).
+    engine.handle_text(&command(5, r#""cmd":"deck.seek","deck":1,"to":{"beat":4}"#));
     engine.handle_text(&command(6, r#""cmd":"deck.play","deck":1"#));
     run(&mut engine, RATE as usize / 2);
     engine.handle_text(&command(7, r#""cmd":"deck.cue","deck":1,"action":"press""#));
@@ -1038,4 +1069,142 @@ fn jog_bends_while_playing_and_searches_while_paused() {
     // A jog is the hand on the platter now: it takes no `at`.
     engine.handle_text(&command(7, r#""at":{"frame":0},"cmd":"deck.jog","deck":1,"delta":1"#));
     assert_eq!(error_of(&engine.poll()), (ErrorCode::UnsupportedCommand, Some(7)));
+}
+
+fn playing_and_position(state: &EventBody) -> (bool, u64) {
+    match state {
+        EventBody::DeckState { playing, position_frame, .. } => (*playing, *position_frame),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_quantized_seek_after_the_track_ended_applies_at_once_and_play_does_not_fire_it_later() {
+    for press_play_at_the_end in [false, true] {
+        let cache = scratch(&format!("ended-{press_play_at_the_end}"));
+        entry(&cache, "demo", true);
+        let mut engine = engine(&cache, RATE);
+        // 120 bpm from 0 s on a 3 s track: a beat is 22 050 frames.
+        load_deck(&mut engine, 1, 120.0, 0.0);
+        engine.handle_text(&command(2, r#""cmd":"deck.quantize","deck":1,"on":true"#));
+        engine.handle_text(&command(3, r#""cmd":"deck.seek","deck":1,"to":{"ms":2500},"quantize":false"#));
+        engine.handle_text(&command(4, r#""cmd":"deck.play","deck":1"#));
+        run(&mut engine, RATE as usize);
+        let (_, state) = deck_one(&mut engine);
+        assert_eq!(playing_and_position(&state), (false, 3 * RATE as u64), "the deck stops at its end");
+        if press_play_at_the_end {
+            engine.handle_text(&command(5, r#""cmd":"deck.play","deck":1"#));
+            run(&mut engine, 2_048);
+        }
+        engine.handle_text(&command(6, r#""cmd":"deck.seek","deck":1,"to":{"beat":0},"quantize":false"#));
+        run(&mut engine, 2_048);
+        engine.handle_text(&command(7, r#""cmd":"deck.seek","deck":1,"to":{"beat":2}"#));
+        run(&mut engine, 2_048);
+        let (_, state) = deck_one(&mut engine);
+        assert_eq!(playing_and_position(&state), (false, 44_100), "play at the end {press_play_at_the_end}: the quantized seek waits");
+        engine.handle_text(&command(8, r#""cmd":"deck.play","deck":1"#));
+        run(&mut engine, 22_016);
+        let (_, state) = deck_one(&mut engine);
+        let (playing, position) = playing_and_position(&state);
+        // Half a second of play from beat 2, and no jump of 2 beats on top.
+        assert!(playing && position.abs_diff(44_100 + 22_016) < 1_024, "play at the end {press_play_at_the_end}: at {position} after half a second");
+    }
+}
+
+#[test]
+fn quantized_beat_jumps_pressed_within_one_beat_add_up() {
+    let cache = scratch("beatjumps-add-up");
+    entry(&cache, "demo", true);
+    let mut engine = engine(&cache, RATE);
+    load_deck(&mut engine, 1, 120.0, 0.0);
+    engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, 256);
+    let started = engine.poll().iter().find_map(|e| if let EventBody::Ack { seq: 2, applied_frame, .. } = e.body { Some(applied_frame) } else { None }).expect("the play ack");
+    run(&mut engine, 2_048);
+    // Two jumps of one beat and, before the first lands, a third pressed a few milliseconds later.
+    engine.handle_text(&command(3, r#""cmd":"control.set","path":"deck.1.beatjump","value":1"#));
+    engine.handle_text(&command(4, r#""cmd":"deck.seek","deck":1,"to":{"beat":1},"relative":true,"quantize":true"#));
+    run(&mut engine, 256);
+    engine.handle_text(&command(5, r#""cmd":"control.set","path":"deck.1.beatjump","value":1"#));
+    run(&mut engine, 22_016 + 8_960);
+    let (frame, state) = deck_one(&mut engine);
+    let expected = (frame - started) + 3 * 22_050;
+    assert!(position_of(&state).abs_diff(expected) < 300, "at {}, expected {expected}: three beats ahead", position_of(&state));
+}
+
+#[test]
+fn a_deck_keeps_its_sync_mode_across_a_load() {
+    let mut engine = two_decks("sync-across-load");
+    engine.handle_text(&command(2, r#""cmd":"deck.sync","deck":2,"mode":"phase","to":1"#));
+    // A new track at 100 bpm on the synced deck (the offline engine loads at once).
+    load_deck(&mut engine, 2, 100.0, 0.1);
+    engine.handle_text(&command(3, r#""cmd":"deck.play","deck":1"#));
+    engine.handle_text(&command(4, r#""cmd":"deck.play","deck":2"#));
+    run(&mut engine, RATE as usize);
+    std::thread::sleep(Duration::from_millis(120));
+    let deck_two = engine.poll().into_iter().filter_map(|e| match e.body {
+        EventBody::DeckState { deck, sync, tempo_ratio, beat, .. } if deck.get() == 2 => Some((sync, tempo_ratio.get(), beat.unwrap().get())),
+        _ => None,
+    });
+    let (sync, ratio, beat) = deck_two.last().expect("a state of deck 2");
+    assert_eq!(format!("{sync:?}"), "Phase", "the deck still syncs");
+    assert!((ratio - 1.2).abs() < 1e-6, "deck 2 plays at ratio {ratio}");
+    let a = state(&mut engine, 1).2;
+    let drift = ((a - beat + 0.5).rem_euclid(1.0) - 0.5).abs();
+    assert!(drift < 0.05, "beat phases differ by {drift}: {a} and {beat}");
+}
+
+#[test]
+fn the_stems_of_a_playing_mix_only_deck_attach_under_the_playhead() {
+    let cache = scratch("attach");
+    entry(&cache, "demo", true);
+    // The mix of the stems entry: its four tones summed, as a splitter's stems add up to the track.
+    let path = cache.join("mix.wav");
+    let spec = hound::WavSpec { channels: 2, sample_rate: RATE, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    for i in 0..RATE as usize * 3 {
+        let v: f32 = TONES.iter().map(|tone| 0.2 * (TAU * tone * i as f32 / RATE as f32).sin()).sum();
+        writer.write_sample(v).unwrap();
+        writer.write_sample(v).unwrap();
+    }
+    writer.finalize().unwrap();
+    let mut engine = engine(&cache, RATE);
+    engine.handle_text(&command(1, &format!(r#""cmd":"deck.load","deck":1,"track":{{"plugin_id":"p","track_id":"t"}},"mix":{{"path":{:?},"track_hash":"{HASH}"}}{GRID}"#, path.to_str().unwrap())));
+    let epoch = engine.poll().iter().find_map(|e| if let EventBody::DeckLoaded { epoch, .. } = e.body { Some(epoch) } else { None }).expect("deck.loaded");
+    engine.handle_text(&command(2, r#""cmd":"deck.play","deck":1"#));
+    run(&mut engine, 22_016);
+    engine.handle_text(&command(3, r#""cmd":"deck.stem.kill","deck":1,"stem":"drums","on":true"#));
+    assert_eq!(error_of(&engine.poll()), (ErrorCode::StemsNotReady, Some(3)));
+    // The split is done: its stems load onto the deck while it plays.
+    let events = load_with(&mut engine, 4, &format!(r#"{GRID},"start":{{"frame":0}}"#));
+    let loaded = events.iter().find_map(|e| if let EventBody::DeckLoaded { model_id, epoch, .. } = &e.body { Some((model_id.as_ref().map(|m| m.as_str().to_owned()), *epoch)) } else { None }).expect("deck.loaded");
+    assert_eq!(loaded, (Some("demo".to_owned()), epoch), "the stems attach in the same epoch");
+    run(&mut engine, 11_008);
+    let (_, state) = deck_one(&mut engine);
+    let (playing, position) = playing_and_position(&state);
+    // Still playing where it was, not back at the load's `start`.
+    assert!(playing && position.abs_diff(22_016 + 11_008) < 1_024, "at {position}");
+    engine.handle_text(&command(5, r#""cmd":"deck.stem.kill","deck":1,"stem":"drums","on":true"#));
+    assert!(engine.poll().iter().all(|e| !matches!(e.body, EventBody::Error { .. })), "stem commands work on the stems");
+    engine.render(RATE as usize / 8).unwrap();
+    let sound = engine.render(RATE as usize / 4).unwrap();
+    // The drums (440 Hz) are killed; the voice (220 Hz) still plays.
+    let (drums, voice) = (level(&sound, 440.0, RATE), level(&sound, 220.0, RATE));
+    assert!(drums < 0.01 && voice > 0.1, "drums {drums}, voice {voice}");
+}
+
+#[test]
+fn decks_start_on_their_crossfader_sides() {
+    let cache = scratch("xfade-sides");
+    let mut engine = fresh(&cache, RATE);
+    engine.handle_text(&command(1, r#""cmd":"state.subscribe","id":"sides","paths":["deck.*.xfade"],"rate_hz":10"#));
+    let sides: std::collections::BTreeMap<String, String> = engine
+        .poll()
+        .into_iter()
+        .flat_map(|e| if let EventBody::ControlChanged { snapshot: true, changes, .. } = e.body { changes } else { Vec::new() })
+        .map(|c| (c.path.as_str().to_owned(), serde_json::to_value(&c.value).unwrap().as_str().unwrap().to_owned()))
+        .collect();
+    let expected: std::collections::BTreeMap<String, String> =
+        [("deck.1.xfade", "left"), ("deck.2.xfade", "right"), ("deck.3.xfade", "left"), ("deck.4.xfade", "right")].iter().map(|(p, s)| ((*p).to_owned(), (*s).to_owned())).collect();
+    assert_eq!(sides, expected, "A and C left, B and D right");
 }

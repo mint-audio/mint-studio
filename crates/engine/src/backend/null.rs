@@ -1,7 +1,7 @@
 //! The null realtime backend: no device, but the clock runs. A thread pulls 256-frame blocks at the engine rate in real
 //! time and discards them, so decks, scheduling, meters and recording behave as with a device (docs/engine-protocol.md,
 //! "Running without a device").
-use super::{BackendError, Device, OutputBackend, RenderFactory, Stream, StreamInfo, StreamRequest};
+use super::{BackendError, Device, OutputBackend, Pace, RenderFactory, Stream, StreamInfo, StreamRequest};
 use crate::protocol::{ErrorCode, Host, OutputMode};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -39,7 +39,7 @@ impl Stream for NullStream {
 impl OutputBackend for Null {
     fn open(&self, request: &StreamRequest, _device: Option<&str>, render: RenderFactory) -> Result<Box<dyn Stream>, BackendError> {
         let rate = request.sample_rate;
-        let mut render = render(rate, true)?;
+        let mut render = render(rate, Pace::Clock)?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let period = Duration::from_secs_f64(NULL_FRAMES as f64 / rate as f64);

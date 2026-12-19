@@ -20,7 +20,10 @@ export class TauriControl implements ControlBridge {
 
   serve(runner: LocalRunner): () => void {
     return subscribe<ForwardedRequest>("control://request", ({ token, request }) => {
-      void runner(request).then((response) => invoke("control_answer", { token, response }));
+      void runner(request).then(({ response, answered }) => {
+        const delivered = invoke("control_answer", { token, response });
+        if (answered) void delivered.then(answered, answered);
+      });
     });
   }
 

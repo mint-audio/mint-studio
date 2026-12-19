@@ -4,10 +4,12 @@ import type { ControlResponse } from "../../bridge/control";
 import { MockLibrary } from "../../bridge/mock/library";
 import { MockSetup } from "../../bridge/mock/setup";
 import { MockSystem } from "../../bridge/mock/system";
+import { MockHost } from "../../bridge/mockHost";
 import type { Commands } from "../../commands/executor";
 import { memoryDocuments, testServices } from "../../testServices";
 import { firstRunNeedsSetup } from "./firstRun";
 import { measuredSecondsPerSong, readProgress, SetupFlow, type SetupFlowState } from "./flow";
+import { stepStatus } from "./SetupPanel";
 import { speedWords, splitSentence } from "./words";
 
 const settle = () => new Promise((done) => setTimeout(done, 0));
@@ -29,6 +31,17 @@ function services() {
 }
 
 describe("Setup progress", () => {
+  it("lets the live facts beat a saved done mark after a reload", () => {
+    const { flow } = services();
+    const base = flow.state.get();
+    const marked: SetupFlowState = { ...base, progress: { ...base.progress, marks: { analysis: "done", controller: "done" } } };
+    const facts = (unanalysed: number, controller: boolean): SetupFlowState => ({ ...marked, facts: { folders: 1, songs: 1229, unanalysed, controller } });
+    expect(stepStatus("analysis", facts(1229, true), true)).toEqual({ text: "1,229 to analyse", tone: "todo" });
+    expect(stepStatus("controller", facts(0, false), true).tone).toBe("todo");
+    expect(stepStatus("analysis", facts(0, true), true)).toEqual({ text: "Done", tone: "done" });
+    expect(stepStatus("controller", facts(0, true), true)).toEqual({ text: "Done", tone: "done" });
+  });
+
   it("reads stored progress leniently and drops what it does not know", () => {
     expect(readProgress(JSON.stringify({ v: 1, marks: { output: "done", music: "maybe", nope: "done" }, current: "stems", dismissed: true })))
       .toEqual({ marks: { output: "done" }, current: "stems", dismissed: true, secondsPerSong: null });
@@ -63,13 +76,28 @@ describe("Setup progress", () => {
     expect(flow.state.get().progress.current).toBe("controller");
   });
 
-  it("finishes: marks what is visibly done as done, the rest skipped, and answers the skipped steps", async () => {
+  it("finishes: marks what is visibly done as done, leaves a running step unmarked, skips the rest and answers the skipped steps", async () => {
     const { flow } = services();
     await until(() => flow.state.get().loaded);
     flow.mark("output", "done");
-    const skipped = flow.finish("skipped", (step) => step === "stems");
-    expect(skipped).toEqual(["music", "analysis"]);
-    expect(flow.state.get().progress).toMatchObject({ marks: { output: "done", music: "skipped", stems: "done", analysis: "skipped", controller: "skipped" }, dismissed: true });
+    const skipped = flow.finish("skipped", (step) => (step === "stems" ? "done" : step === "analysis" ? "working" : "open"));
+    expect(skipped).toEqual(["music"]);
+    expect(flow.state.get().progress).toMatchObject({ marks: { output: "done", music: "skipped", stems: "done", controller: "skipped" }, dismissed: true });
+    expect(flow.state.get().progress.marks.analysis).toBeUndefined();
+  });
+
+  it("reads the real state behind the steps: shared folders, songs left to analyse and a controller with a mapping", async () => {
+    const { all, flow } = services();
+    await until(() => flow.state.get().facts.folders !== null && flow.state.get().facts.unanalysed !== null && flow.state.get().facts.controller !== null);
+    const before = flow.state.get().facts;
+    expect(before.songs).toBeGreaterThanOrEqual(0);
+    // A folder shared from anywhere (Plugins, the CLI) counts once the host says the plugins changed.
+    await all.host.grantFolder("org.mint.source.local-files");
+    await until(() => flow.state.get().facts.folders === (before.folders ?? 0) + 1);
+    // Pinning a mapping sets the controller step up.
+    await all.host.hardware.pin("Mock Controller 1", "org.mint.mapping.generic-2ch");
+    await flow.refreshController();
+    expect(flow.state.get().facts.controller).toBe(true);
   });
 
   it("measures the batch's pace only once a few songs finished", () => {
@@ -82,9 +110,9 @@ describe("Setup progress", () => {
 
 describe("First run", () => {
   const flowState = (change: Partial<SetupFlowState>): SetupFlowState => ({
-    progress: { marks: {}, current: "output", dismissed: false, secondsPerSong: null }, loaded: true,
+    progress: { marks: {}, current: "output", dismissed: false, secondsPerSong: null }, loaded: true, facts: { folders: null, songs: null, unanalysed: null, controller: null },
     provision: { status: { kind: "pending" }, plan: { kind: "pending" }, jobs: {}, declined: [], refusal: null, benchmark: null },
-    scan: { pluginId: null, job: null, event: null, error: null },
+    scan: { pluginId: null, job: null, event: null, error: null }, scans: {},
     analysis: { phase: "idle", force: false, total: 0, done: 0, failures: [], stage: null, error: null, since: null }, ...change,
   });
   const status = (installed: boolean) => ({
@@ -206,7 +234,7 @@ describe("Library analysis batch", () => {
       return { ok: true, command, result: { jobs } };
     };
     const flow = new SetupFlow({
-      analysis, library: new MockLibrary({ latencyMs: 0 }), setup: new MockSetup(0), system: new MockSystem(), documents: memoryDocuments(),
+      analysis, library: new MockLibrary({ latencyMs: 0 }), setup: new MockSetup(0), system: new MockSystem(), documents: memoryDocuments(), host: new MockHost({ latencyMs: 0 }),
       commands: { run } as unknown as Commands,
     });
     disposers.push(() => flow.dispose());

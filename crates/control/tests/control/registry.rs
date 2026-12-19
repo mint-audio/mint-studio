@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use mint_studio_control::{bundle, compile, contract_schema, ErrorCode, Registry, Scope, Workspace};
+use mint_studio_control::{bundle, compile, contract_schema, ErrorCode, Modifier, Registry, Scope, Workspace};
 use serde_json::{json, Value};
 
 fn schemas_dir() -> PathBuf {
@@ -111,6 +111,49 @@ fn params_are_validated_per_command() {
 }
 
 #[test]
+fn decks_three_and_four_are_the_deck_one_and_two_keys_with_shift() {
+    let registry = Registry::shipped();
+    let mut layered = 0;
+    for spec in registry.commands().iter().filter(|c| c.namespace() == "deck" && c.id != "deck.load_selected") {
+        for base in spec.shortcuts.iter().filter(|s| s.mods.is_empty()) {
+            let params = base.params.as_ref().unwrap();
+            let deck = params["deck"].as_u64().unwrap();
+            let mut expected = params.clone();
+            expected["deck"] = json!(deck + 2);
+            let shifted = spec.shortcuts.iter().find(|s| s.code == base.code && s.mods == [Modifier::Shift]);
+            if spec.id == "deck.loop.toggle" && base.code == "Slash" {
+                // Shift / is the help sheet's `?`.
+                assert!(shifted.is_none());
+                assert_eq!(registry.get("view.help").unwrap().shortcuts[0].code, "Slash");
+                continue;
+            }
+            let shifted = shifted.unwrap_or_else(|| panic!("{} {} has no Shift key for deck {}", spec.id, base.key, deck + 2));
+            assert_eq!(shifted.params.as_ref(), Some(&expected), "{} Shift {}", spec.id, base.key);
+            assert_eq!(shifted.key, format!("Shift {}", base.key));
+            layered += 1;
+        }
+    }
+    assert_eq!(layered, 23);
+}
+
+#[test]
+fn waveform_zoom_keys_step_and_browse_has_keys() {
+    let registry = Registry::shipped();
+    let zoom = registry.get("view.waveform.zoom").unwrap();
+    let steps: Vec<_> = zoom.shortcuts.iter().map(|s| (s.code.as_str(), s.params.clone().unwrap())).collect();
+    assert_eq!(steps, [("Equal", json!({"step": "in"})), ("Minus", json!({"step": "out"}))]);
+    assert!(registry.validate_params("view.waveform.zoom", &json!({"beats": 16})).is_ok());
+    assert!(registry.validate_params("view.waveform.zoom", &json!({"deck": 3, "step": "out"})).is_ok());
+    for bad in [json!({}), json!({"beats": 16, "step": "in"}), json!({"step": "wider"})] {
+        assert_eq!(registry.validate_params("view.waveform.zoom", &bad).unwrap_err().code, ErrorCode::InvalidParams, "{bad}");
+    }
+    for (id, code) in [("view.browse.up", "ArrowUp"), ("view.browse.down", "ArrowDown")] {
+        let keys = &registry.get(id).unwrap().shortcuts;
+        assert_eq!((keys.len(), keys[0].code.as_str(), keys[0].mods.as_slice()), (1, code, [Modifier::Shift].as_slice()), "{id}");
+    }
+}
+
+#[test]
 fn every_params_bundle_stands_alone() {
     // What MCP clients get as inputSchema must resolve with no access to mint-studio.dev.
     for spec in Registry::shipped().commands() {
@@ -179,4 +222,14 @@ fn one_of_failures_list_the_accepted_forms() {
     assert!(error.message.ends_with("10.0 is none of the accepted forms: {frame: integer}, {beat: number}, {ms: number}"), "{}", error.message);
     let error = registry.validate_params("analysis.run", &json!({})).unwrap_err();
     assert!(error.message.contains("none of the accepted forms: {tracks: array}, {crate: string}, {all: true}"), "{}", error.message);
+}
+
+#[test]
+fn audio_output_takes_the_engine_route_and_fallback() {
+    let registry = Registry::shipped();
+    let route = json!({"host": "wasapi", "mode": "exclusive", "buffer_frames": 256, "allow_fallback": true, "master": {"device_id": "dev-1"}, "cue": {"device_id": "dev-2", "channel_pair": 1}});
+    assert!(registry.validate_params("app.output.configure", &route).is_ok(), "the Setup screen's request");
+    assert!(registry.validate_params("app.output.configure", &json!({"cue": null})).is_ok(), "cue off");
+    let error = registry.validate_params("app.output.configure", &json!({"master": "dev-1"})).unwrap_err();
+    assert_eq!((error.code, error.param.as_deref()), (ErrorCode::InvalidParams, Some("/master")), "a bare device id never reached the engine");
 }

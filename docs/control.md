@@ -66,7 +66,7 @@ pub struct McpServer<T: Target>;  // Target: a Local executor or an Attached app
 | `shortcuts` | Default keys: `code` (`KeyboardEvent.code`, physical, so every layout uses the same hands), `key` (US label; the UI shows Cmd for `primary` on macOS), `mods` (`primary` = Ctrl on Windows/Linux and Cmd on macOS, `shift`, `alt`), `params` bound to the key. A bound value `{"$from": "selection.tracks" \| "selection.crate" \| "focus.deck"}` is filled by the UI when the key fires; with no selection the key does nothing. `code`+`mods` pairs are unique across the registry's `shortcuts`. `Escape` is never bound. No key fires while a text field has focus (DESIGN.md). |
 | `since` | Registry `revision` that added it. |
 
-- The registry is data, embedded in `crates/control` from the fixture file. `revision` increases when commands are added, params gain optional fields or `pad_keymaps` changes; params never lose or tighten fields within schema_version 1. The one exception, in revision 3: `set.preview` `lead_bars` and `tail_bars` start at 1, because automix's preview always refused 0 (docs/automix.md, Preview), so no valid request changed meaning. Also in revision 3, `track.edit.put` `edit` takes a library-edit-list whose `uid`, `position`, `created_at` and `updated_at` are optional: the executor fills in a new ULID (a new edit list), 0 and the current time before anything runs (dry run, backends, undo and redo all see the filled params), and the library assigns position and timestamps itself.
+- The registry is data, embedded in `crates/control` from the fixture file. `revision` increases when commands are added, params gain optional fields or `pad_keymaps` changes; params never lose or tighten fields within schema_version 1. The one exception, in revision 3: `set.preview` `lead_bars` and `tail_bars` start at 1, because automix's preview always refused 0 (docs/automix.md, Preview), so no valid request changed meaning. Also in revision 3, `track.edit.put` `edit` takes a library-edit-list whose `uid`, `position`, `created_at` and `updated_at` are optional: the executor fills in a new ULID (a new edit list), 0 and the current time before anything runs (dry run, backends, undo and redo all see the filled params), and the library assigns position and timestamps itself. Revision 4 adds `library.source.grant` and `library.source.revoke`, the `output` part of `app.inspect` and `allow_fallback` on `app.output.configure`, and gives `app.output.configure` `master` and `cue` the engine's route shape `{device_id, channel_pair?}` (engine `output.configure`): the string form it had never reached a device, because the engine refuses it, so no valid request changed meaning. Revision 5 gives `view.waveform.zoom` the optional `step` (with `beats` now one of `beats | step`, so every request that was valid still is) and adds default keys: decks 3 and 4, `view.browse.up` and `view.browse.down`, and `step` on the zoom keys in place of fixed beats.
 - **Pad keys** (`pad_keymaps`, revision 3): the pad grid's keyboard maps, so the panel defines no keys itself. Each entry is `{code, key, mods?, row, column}` (`code`, `key` and `mods` as in `shortcuts`) and runs `clip.launch` on that pad: `press` on key down, `release` on key up, never on key repeat, with the grid's quantize. They are live only while the pad grid panel has focus and its key map setting is `4x4` or `8x8` (off by default); there they take precedence over `shortcuts`, which is why they may share codes with them. `8x8`: the four letter rows of a US keyboard (`1`–`8`, `Q`–`I`, `A`–`K`, `Z`–`,`) are rows 1–4, and with Shift rows 5–8; column = position in the row. `4x4`: the left four keys of those rows (`1`–`4`, `Q`–`R`, `A`–`F`, `Z`–`V`), with `row` and `column` 1–4 inside the 4×4 block that holds the focused pad (block rows 1–4 or 5–8, columns 1–4 or 5–8), so on the top-left block every key plays the same pad as in `8x8`. Within a map `code`+`mods` pairs and pads are unique; every pad of the map has a key.
 - User keymap overrides live in UI settings as `{code, mods, command, params}` and replace defaults by `code`+`mods`; controller mappings bind command ids too (hardware, mapping 1.1).
 - The shipped registry compiles each command's `params` when that command is first validated, so a CLI run pays only for the commands it runs; `Registry::load` (used on any other registry text, and by the tests on the shipped one) compiles and checks everything up front.
@@ -85,9 +85,12 @@ pub struct McpServer<T: Target>;  // Target: a Local executor or an Attached app
 `job` commands (`library.scan`, `library.import_rekordbox`, `library.export_rekordbox`, `analysis.run`, `stems.setup.install`, `stems.setup.import`, `stems.benchmark`, `stems.split`, `export.club`, `export.track`, `export.set`) get a control job id `<namespace>-<ULID>` (the `jobId` pattern) mapped to the owner's job, batch or export id.
 
 - Waiting (the default): the response comes at the job's terminal event; `result` is the owner's report, `job` the id. A failed job is `failed` with the owner's code; cancelled is `cancelled`. Results, the same attached and headless:
-  - library jobs (`library.scan`, `library.import_rekordbox`, `library.export_rekordbox`, `export.club`): `{job, report, counts, done, total}`, `job` the library's job id, `report` its report path; `counts` the `library.job` event's counts, else those of the report file (`counts` of a rekordbox report, `totals` of an export report), else null (`library_job_counts`).
+  - library jobs (`library.scan`, `library.import_rekordbox`, `library.export_rekordbox`, `export.club`): `{job, report, counts, done, total}`, `job` the library's job id, `report` its report path; `counts` the `library.job` event's counts, else those of the report file (`counts` of a rekordbox report, `totals` of an export report), else null (`library_job_counts`). `library.scan` without `plugin_id` scans every index source in turn and answers `{scans: [...]}`, one such result per source with its `plugin_id` added.
   - `analysis.run`: `{total, done, cached, failed, failures: [{track, code, message}]}`: tracks asked for, analysed (`cached` of them read from the cache), failed, and why each failed.
-  - stem batches: the batch summary; renders: the export report path.
+  - `stems.setup.install`: `{model_id, installed: [{asset, event}], first_run}`: each asset of the plan installed in order with its terminal provision event, then the model's first-run benchmark (the `stems.benchmark` result). A step that needs consent stops it with `failed`/`stems`/`license_unverified`; a blocked step with its `blocked_code`, the message being its `blocked_reason` (docs/stems.md).
+  - `stems.setup.import`: `{asset, event}`, the terminal provision event; `stems.benchmark`: the first-run result.
+  - `stems.split`: `{model_id, total, split, cached, failed, failures: [{track, code, message}], analysis}`, `analysis` the `analysis.run` result of the decoded tracks with `analyze`, else null.
+  - `export.track` and `export.set`: `{path, frames, sample_rate, bit_depth, seconds}`; `export.track` adds `stems`, false when it rendered the full mix (see Offline render under [The `mint` CLI](#the-mint-cli)).
 - `detach: true` (attached only; headless answers `invalid_params`, except in `mint mcp`, whose process outlives the request): answers `{job}` at once; progress through `app.jobs`, `app.inspect {parts: [jobs]}` or the channel's `jobs` events.
 - `app.job.cancel {job}` cancels through the owner (`library::job_cancel`, analysis `Queue::cancel`, stems `Queue::cancel`, engine `export.cancel`); unknown is `unknown_job`. The CLI's Ctrl-C on a waiting job sends it.
 - Finished jobs stay in `app.jobs` for 10 minutes.
@@ -111,9 +114,9 @@ The UI in Booth offers only `booth` commands. For **remote clients** (CLI and MC
 
 A headless CLI started with `--headless` while an app runs still reads `workspace` from the channel's `welcome`, and refuses `heavy` commands in Booth the same way; an app that answers but refuses that `hello` (`too_many_clients`, `auth_failed`…) counts as Booth. `--allow-live` lifts all of the above; the app shows a persistent "Remote control" indicator while an `allow_live` client is connected. Switching workspace never interrupts audio and never cancels running jobs.
 
-## Registry (initial, revision 3)
+## Registry (initial, revision 5)
 
-Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s` stops music, `S` Studio only (otherwise Studio and Booth). Params with `?` are optional; "one of a \| b" means exactly one. Keys show the default binding and its bound params in `registry.json` (deck 1 on the left hand, deck 2 on the right, as today's keymap; decks 3 and 4 have no default keys). `deck.bend` sends one tick (`delta` ±1, 1 ms of track time) per key press and per key repeat, so holding the key bends until released: `D`/`F` slower/faster for deck 1, `H`/`J` for deck 2. `clock.nudge` moves the internal clock ±0.05 beat per press and repeat with `[`/`]`. `deck.cue.set` without `position` sets the cue point at the playhead (engine `deck.cue {action: set}`); with `position` it stores it there without moving the playhead (engine `deck.cue.set`), which is also how undo restores it. `deck.seek` `timeline: true` names an absolute `to` on the deck's edit-list timeline (engine 1.2). `library.history` `before` is a history session uid (the library pages past that session's `started_at`).
+Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s` stops music, `S` Studio only (otherwise Studio and Booth). Params with `?` are optional; "one of a \| b" means exactly one. Keys show the default binding and its bound params in `registry.json` (deck 1 on the left hand, deck 2 on the right, as today's keymap; decks 3 and 4 are the same keys with Shift: Shift and a deck-1 key acts on deck 3, Shift and a deck-2 key on deck 4. The one exception is deck 4's loop, which has no default key because Shift `/` is `view.help` (`?`). The keys of decks 3 and 4 do nothing while the profile's deck layout is 2 (`view.decks`), so they never start a deck that is not on screen). `deck.bend` sends one tick (`delta` ±1, 1 ms of track time) every 20 ms from keydown to keyup, ignoring key repeat, as the on-screen bend button does, so holding the key bends until released: `D`/`F` slower/faster for deck 1, `H`/`J` for deck 2. `clock.nudge` moves the internal clock ±0.05 beat per press and repeat with `[`/`]`. `deck.cue.set` without `position` sets the cue point at the playhead (engine `deck.cue {action: set}`); with `position` it stores it there without moving the playhead (engine `deck.cue.set`), which is also how undo restores it. `deck.seek` `timeline: true` names an absolute `to` on the deck's edit-list timeline (engine 1.2). `library.history` `before` is a history session uid (the library pages past that session's `started_at`). `library.source.grant {plugin_id, path}` gives a source plugin that declares `user-selected` folders an existing folder named by absolute path, as the app's folder picker does (docs/plugin-api.md, Granted folders): the host saves it and tells the running plugin; `library.source.revoke` withdraws one (one that was never granted changes nothing). Both answer `{plugin_id, folders, enabled}`, the folders granted afterwards and whether the plugin is on: a plugin that is off keeps the grant but reads nothing until it is turned on (the CLI says so). The host's refusal (a relative path, not a folder, no such permission) is `failed`/`app`/`permission_denied`, an unknown plugin `failed`/`app`/`not_found`. They need the app, where plugins run; scanning the folder is then `library.scan`.
 
 | `id` | Label | Params | Scope | Flags | Keys |
 | --- | --- | --- | --- | --- | --- |
@@ -122,26 +125,26 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `deck.eject` | Eject | deck | engine | ws |  |
 | `deck.play` | Play | deck | engine | w |  |
 | `deck.pause` | Pause | deck | engine | ws |  |
-| `deck.play_pause` | Play / pause | deck | engine | ws | X · , |
-| `deck.cue` | Cue (hold to preview) | deck, action | engine | ws | Z · M |
+| `deck.play_pause` | Play / pause | deck | engine | ws | X · , · Shift X · Shift , |
+| `deck.cue` | Cue (hold to preview) | deck, action | engine | ws | Z · M · Shift Z · Shift M |
 | `deck.cue.set` | Set cue point here | deck, position? | engine | wu |  |
 | `deck.seek` | Seek | deck, to, quantize?, timeline? | engine | w |  |
-| `deck.beat_jump` | Beat jump | deck, beats | engine | w | A · S · K · L |
+| `deck.beat_jump` | Beat jump | deck, beats | engine | w | A · S · K · L · Shift A · Shift S · Shift K · Shift L |
 | `deck.tempo` | Set tempo | deck, bpm?, ratio?, ramp? (one of bpm \| ratio) | engine | w |  |
 | `deck.tempo.reset` | Reset tempo | deck | engine | w |  |
 | `deck.pitch` | Key shift | deck, semitones | engine | w |  |
 | `deck.keylock` | Key lock | deck, on | engine | w |  |
 | `deck.sync` | Sync | deck, mode, to? | engine | w |  |
-| `deck.sync.toggle` | Sync on / off | deck | engine | w | C · . |
+| `deck.sync.toggle` | Sync on / off | deck | engine | w | C · . · Shift C · Shift . |
 | `deck.quantize` | Quantize | deck, on | engine | w |  |
 | `deck.slip` | Slip | deck, on | engine | w |  |
 | `deck.reverse` | Reverse | deck, on | engine | w |  |
 | `deck.censor` | Censor | deck, on | engine | w |  |
 | `deck.trim` | Trim | deck, gain_db | engine | w |  |
 | `deck.trim.auto` | Auto-gain from loudness | deck | engine | w |  |
-| `deck.bend` | Pitch bend (nudge) | deck, delta | engine | w | D · F · H · J |
+| `deck.bend` | Pitch bend (nudge) | deck, delta | engine | w | D · F · H · J · Shift D · Shift F · Shift H · Shift J |
 | `deck.loop.set` | Set loop | deck, beats, start? | engine | w |  |
-| `deck.loop.toggle` | Loop on / off | deck, beats? | engine | w | V · / |
+| `deck.loop.toggle` | Loop on / off | deck, beats? | engine | w | V · / · Shift V |
 | `deck.loop.halve` | Halve loop | deck | engine | w |  |
 | `deck.loop.double` | Double loop | deck | engine | w |  |
 | `deck.loop.move` | Move loop | deck, beats | engine | w |  |
@@ -149,7 +152,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `deck.loop.clear` | Exit loop | deck | engine | w |  |
 | `deck.loop.save` | Save loop | deck, index | engine | wu |  |
 | `deck.loop.recall` | Recall saved loop | deck, index | engine | w |  |
-| `deck.hotcue` | Hot cue (sets it when empty) | deck, index, action | engine | w | 1 · 2 · 3 · 4 · 7 · 8 · 9 · 0 |
+| `deck.hotcue` | Hot cue (sets it when empty) | deck, index, action | engine | w | 1 · 2 · 3 · 4 · 7 · 8 · 9 · 0 · Shift 1 · Shift 2 · Shift 3 · Shift 4 · Shift 7 · Shift 8 · Shift 9 · Shift 0 |
 | `deck.hotcue.set` | Set hot cue | deck, index, position? | engine | wu |  |
 | `deck.hotcue.clear` | Clear hot cue | deck, index | engine | wu |  |
 | `deck.stem.gain` | Stem level | deck, stem, gain | engine | w |  |
@@ -215,6 +218,8 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `library.search` | Search the library | query | library | rh |  |
 | `library.suggest` | Suggest next tracks | track?, deck?, crate?, limit?, direction?, bold?, max_shift_semitones?, require_stems? | library | rh |  |
 | `library.scan` | Scan a source | plugin_id?, full? | library | whHjS |  |
+| `library.source.grant` | Give a source a folder | plugin_id, path | app | wS |  |
+| `library.source.revoke` | Take a folder from a source | plugin_id, path | app | wS |  |
 | `library.import_rekordbox` | Import rekordbox XML | path, on_conflict?, path_map?, offset_ms?, grids?, into_folder? | library | whHjS |  |
 | `library.export_rekordbox` | Export rekordbox XML | path, scope, tags_to_comment? | library | whjS |  |
 | `library.tags` | Tag catalog | – | library | rh |  |
@@ -275,7 +280,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `set.preview` | Preview transition | from, to, kind?, lead_bars?, tail_bars? | engine | w |  |
 | `set.play` | Play set | uid, from_song? | engine | ws |  |
 | `set.stop` | Stop set playback | – | engine | w |  |
-| `export.club` | Export for club | target, scope, profile?, render_edits?, skip_unsupported? | library | whHjS |  |
+| `export.club` | Prepare for rekordbox | target, scope, profile?, render_edits?, skip_unsupported? | library | whHjS |  |
 | `export.track` | Render track or edit | track, edit?, path, sample_rate?, bit_depth? | library | whHjS |  |
 | `export.set` | Render set | uid, path, sample_rate?, bit_depth? | library | whHjS |  |
 | `export.record` | Record the mix | on, path? | engine | w |  |
@@ -283,8 +288,8 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `view.workspace` | Switch workspace | workspace | app | w |  |
 | `view.workspace.toggle` | Switch Studio or Booth | – | app | w | Ctrl B |
 | `view.search` | Search the browser | – | app | w | Ctrl F |
-| `view.browse.up` | Library selection up | – | app | w |  |
-| `view.browse.down` | Library selection down | – | app | w |  |
+| `view.browse.up` | Library selection up | – | app | w | Shift ↑ |
+| `view.browse.down` | Library selection down | – | app | w | Shift ↓ |
 | `view.browse.scroll` | Move library selection | rows | app | w |  |
 | `view.browse.enter` | Open selected folder or crate | – | app | w |  |
 | `view.browse.back` | Up one level | – | app | w |  |
@@ -298,7 +303,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `view.booth.lock` | Lock Booth layout | locked? | app | w |  |
 | `view.dim` | Dimmer | level | app | w |  |
 | `view.deck.focus` | Focus deck | deck | app | w |  |
-| `view.waveform.zoom` | Waveform zoom | deck?, beats | app | w | Ctrl + · Ctrl − |
+| `view.waveform.zoom` | Waveform zoom | deck?, beats?, step? (one of beats \| step) | app | w | Ctrl + · Ctrl − |
 | `view.editor` | Open track editor | track, edit? | app | wS |  |
 | `view.library.reveal` | Show in library | track | app | w |  |
 | `view.settings` | Settings | – | app | w | Ctrl , |
@@ -314,7 +319,7 @@ Flags: `r` read / `w` write, `u` undoable, `h` headless, `H` heavy, `j` job, `s`
 | `app.undo` | Undo | – | app | w | Ctrl Z |
 | `app.redo` | Redo | – | app | w | Ctrl Shift Z |
 | `app.output.devices` | Audio devices | – | app | r |  |
-| `app.output.configure` | Audio output | host?, mode?, buffer_frames?, sample_rate?, master?, cue? | app | wsS |  |
+| `app.output.configure` | Audio output | host?, mode?, buffer_frames?, sample_rate?, allow_fallback?, master?, cue? | app | wsS |  |
 | `app.output.calibrate` | Measure latency | – | app | wsS |  |
 | `app.quit` | Quit | – | app | ws | Ctrl Q |
 
@@ -328,10 +333,11 @@ These are the ids DESIGN.md and mapping 1.1 bind; no other ids exist for these a
 | `view.decks {count: 2\|4}` | The deck layout of the profile (DESIGN.md's top bar `Decks 2 \| 4`). 4 → 2 while deck C or D plays is `failed`/`app`/`decks_playing`; while one is loaded the UI asks hold-to-confirm first, remote clients are not asked. |
 | `view.booth.lock {locked?}` | Booth layout lock. `locked` sets it; absent toggles. Accepted in Studio too (sets Booth's lock for the next switch). Changes no audio. |
 | `view.dim {level: 100\|70\|45}` | Booth dimmer level, remembered per profile; accepted in Studio, takes effect in Booth only. |
-| `view.browse.up` / `view.browse.down` | Move the library selection by one row in the focused library panel (or the first library panel when none is focused); clamps at the ends. |
+| `view.browse.up` / `view.browse.down` | Move the library selection by one row in the focused library panel (or the first library panel when none is focused); clamps at the ends. Default keys Shift ↑ and Shift ↓ (repeating while held), beside Shift ← / Shift → for loading; plain arrows stay with focused lists and scrolling panels. |
 | `view.browse.scroll {rows}` | Move the selection by `rows` (−100…100, not 0; negative is up), clamped. Hardware rounds encoder deltas and carries the remainder before sending. |
 | `view.browse.enter` | Selection is a folder, crate or smart crate: open it in the track list. Selection is a track: does nothing (loading is `deck.load_selected`). |
 | `view.browse.back` | Go up one level in the source tree; at the root does nothing. |
+| `view.waveform.zoom {deck?, beats \| step}` | Sets the beats the scrolling waveforms show across, on `deck` or (no `deck`) every deck. `beats` (1–256) is absolute; Booth shows the nearest of its 4, 8, 16, 32 and 64 bar steps. `step: in` or `out` moves each deck one step from its own current zoom, as the lane's zoom buttons do: Studio by a factor of √2 (clamped to 1–256 beats), Booth to the next bar step. At the end of the range the zoom stays and the answer is still `ok`; the UI shows that the limit is reached. `Ctrl +` and `Ctrl −` send `step`, so they keep stepping on repeat. |
 | `deck.load_selected {deck?}` | Load the selected track onto `deck` (1–4); no `deck` loads to the first free visible deck. Mapping 1.1's `deck: focused` is resolved to a number by hardware before sending. `stops_music`: hold-to-confirm in the UI when the deck is audible. |
 | `export.record.toggle` | Not recording: start recording the master to `<recordings folder>/<YYYY-MM-DD HH-MM-SS>.wav` from settings (as `export.record {on: true}` with no `path`). Recording: stop. `Ctrl Shift R` is its only default key; `export.record {on, path?}` stays for scripts and has no default key. State is the engine's `record.active`. |
 
@@ -344,7 +350,7 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 | Global flag | Meaning |
 | --- | --- |
 | `--data-dir <dir>` | The app data dir (default: the app's, as [library](library.md#storage): `%APPDATA%\app.mint.studio`, `~/Library/Application Support/app.mint.studio`, `$XDG_DATA_HOME/app.mint.studio`; env `MINT_STUDIO_DATA_DIR` if set). Library, caches, models, runtime and the port file are all found under it. |
-| `--json` | stdout gets exactly one `control-response` per line per command run, nothing else; stderr is silent unless the CLI itself fails. Without it: human tables on stdout (tracks, commands, crates, suggestions; other results as indented JSON; nothing for a null result or an engine command's acknowledgement `{applied_frame, late?}`), errors and progress on stderr. |
+| `--json` | stdout gets exactly one `control-response` per line per command run, nothing else; stderr is silent unless the CLI itself fails. Without it: human tables on stdout (tracks, commands, crates, suggestions; a track table's KEY is `?` for an analysed track with no key and blank for one not analysed yet; `mint render` notes a full-mix render on stderr; other results as indented JSON; nothing for a null result or an engine command's acknowledgement `{applied_frame, late?}`), errors and progress on stderr. |
 | `--headless` | Never attach; run in-process (`no_app` for commands that are not `headless`). |
 | `--allow-live` | Sent in `hello`; lifts [Booth rules](#booth-rules). |
 | `--detach` | Job commands return the job id at once (attached only). |
@@ -375,21 +381,22 @@ A `view.*` command with nothing to act on (no library panel, empty list) answers
 | `mint track cues <track> [--set <cues json>]` | `track.cues` / `track.cues.put` | yes |
 | `mint track edit <track> --name <name> --bars <first>:<count>… [--uid <edit>]` | `track.grid` and `track.show` (the effective grid's bars), then `track.edit.put`: each `--bars` is a region in play order, bar 1 starting at the first downbeat of the grid override (beats form), else of the analysis; a tempo-marker override is refused (give source beats with `track.edit.put`). `--uid` replaces that edit list | yes |
 | `mint analyze (<path\|track>… \| --crate <crate> \| --all) [--jobs n] [--force]` | `analysis.run` (`--jobs` 1–16, default the analysis queue's) | yes |
-| `mint stems status` | `stems.status` | yes |
-| `mint stems setup [--model <id>] [--analysis] [--accept-license]` | `stems.setup.plan`, then `stems.setup.consent` (only with `--accept-license`; otherwise a `needs_consent` step exits 1 after the plan, whose response carries the licence; the licence line goes to stderr except with `--json`) and `stems.setup.install` | yes |
+| `mint stems status` | `stems.status`; without `--json` the status's plain summary (`ProvisionStatus::summary`, docs/stems.md), then one line per model and runtime pack with its state | yes |
+| `mint stems setup [--model <id>] [--analysis] [--accept-license]` | `stems.setup.plan`, then `stems.setup.consent` (only with `--accept-license`; otherwise a `needs_consent` step exits 1 after the plan, whose response carries the licence; the licence line goes to stderr except with `--json`) and `stems.setup.install`; without `--json` the plan prints as one line per step with its state and size, and each `blocked` step's `blocked_reason`; a blocked step exits 1 before installing | yes |
 | `mint stems split (<path\|track>… \| --crate <crate>) [--model <id>] [--analyze]` | `stems.split` (`--analyze` feeds each decoded track to analysis, decoding once) | yes |
 | `mint suggest [<track>] [--deck n] [--crate <crate>] [--limit n] [--direction d] [--bold b] [--require-stems]` | `library.suggest` (no track: the master deck's, attached only: `no_app`, or `not_headless` with `--headless`) | yes |
 | `mint set plan <name> (--crate <crate> \| --tracks <track>…) [--options <json>] [--seed n]` | `set.plan` | yes |
 | `mint set show <set>` | `set.show` (`<set>` a uid or a unique name) | yes |
 | `mint set render <set> -o <file.wav> [--rate 44100\|48000\|96000] [--bits 16\|24]` | `export.set` | yes |
 | `mint render <track> [--edit <uid\|name>] -o <file.wav> [--rate] [--bits]` | `export.track` | yes |
+| `mint source grant <plugin_id> <dir>` / `revoke <plugin_id> <dir>` | `library.source.grant` / `library.source.revoke` (`<dir>` made absolute) | no |
 | `mint run -c '<command> [<params json>]'` | that command (`dry_run` with `--dry-run`) | per command |
 | `mint script <file.jsonl \| ->` | `app.script` | yes |
 | `mint mcp [flags]` | the [MCP server](#mcp-server) | yes |
 
-Commands that need a running app: every `engine` scope command (`deck.*`, `mixer.*`, `clock.*`, `grid.*`, `clip.load/unload/launch/mode/capture`, `fx.*`, `set.preview`, `set.play`, `set.stop`, `export.record`), every `view.*`, `app.undo`, `app.redo`, `app.output.*`, `app.quit`. Everything else runs headless.
+Commands that need a running app: every `engine` scope command (`deck.*`, `mixer.*`, `clock.*`, `grid.*`, `clip.load/unload/launch/mode/capture`, `fx.*`, `set.preview`, `set.play`, `set.stop`, `export.record`), every `view.*`, `app.undo`, `app.redo`, `app.output.*`, `app.quit`, `library.source.grant` and `library.source.revoke`. Everything else runs headless.
 
-**Offline render** (`export.track`, `export.set`) needs no app and no device: the executor creates an in-process engine with no output (`output.state.mode: "none"`) and runs `export.start` on it. `export.track`: `deck.load` of the track's done stems (missing stems are split first, as part of the job), its effective beat grid (grid override, else analysis), `deck.edit.set` with the edit list's regions when `edit` is given, `deck.play` at frame 0; `duration_frames` is the edit timeline's length, or the track's. `export.set`: `automix::compile` of the set's arrangement for offline. **Default format** (both commands, offline and in the app alike): `bit_depth` 24, `sample_rate` the track's own for `export.track` (that of its stems, 44100 or 48000, else 48000), 48000 for `export.set`. 24-bit keeps the headroom of gain, EQ and effects without dither (the engine renders 16, 24 or 32; recordings default to 24 too); pass `bit_depth: 16` for older players; the rate never depends on the live output device, so a render is the same with or without the app. Club export renders edits at 16-bit for CDJ-safe files (docs/library.md). An existing output file is replaced; the path's folder must exist (`failed`/`io_error`).
+**Offline render** (`export.track`, `export.set`) needs no app and no device: the executor creates an in-process engine with no output (`output.state.mode: "none"`) and runs `export.start` on it. `export.track`: `deck.load` of the track's done stems (missing stems are split first, as part of the job), its effective beat grid (grid override, else analysis), `deck.edit.set` with the edit list's regions when `edit` is given, `deck.play` at frame 0; `duration_frames` is the edit timeline's length, or the track's. **Without stems**: when the track has no done stems and none can be made (no stem model or no ONNX Runtime pack installed, as `stems.status` reports), it renders the decoded full mix instead: `deck.load` with `mix {path, track_hash}` of the track's local file (engine 1.2, mix-only decks), the rest as above, and the result says `stems: false`. A track with no analysis yet has no known length or hash and is refused (`failed`/`analysis`/`invalid_input`, "analyse it first"). `export.set`: `automix::compile` of the set's arrangement for offline, with `mix_files` holding the local file of each full-mix song (a song without `model_id`, docs/automix.md); a full-mix song whose track has no local file is refused (`failed`/`library`/`source_unavailable`). **Default format** (both commands, offline and in the app alike): `bit_depth` 24, `sample_rate` the track's own for `export.track` (that of its stems, or of its file for a full-mix render, if 44100 or 48000, else 48000), 48000 for `export.set`. 24-bit keeps the headroom of gain, EQ and effects without dither (the engine renders 16, 24 or 32; recordings default to 24 too); pass `bit_depth: 16` for older players; the rate never depends on the live output device, so a render is the same with or without the app. Club export renders edits at 16-bit for CDJ-safe files (docs/library.md). An existing output file is replaced; the path's folder must exist (`failed`/`io_error`).
 
 ### Scripts (`app.script`, `mint script`)
 
@@ -432,7 +439,7 @@ A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `
 
 ## Inspect (`control-inspect`)
 
-`app.inspect {parts?}` (default all) returns `ran`, `workspace`, `library` (revision and counts), `decks` (per deck: track uid, title, artist, edit, playing, `on_air`, bpm, key, pitch, beat, remaining seconds, sync, loop), `clock`, `mixer`, `grid` (quantize and non-empty pads) and `jobs`. Live parts are `null` headless. Values come from the latest engine events; nothing is queried from the audio thread.
+`app.inspect {parts?}` (default all) returns `ran`, `workspace`, `library` (revision and counts), `decks` (per deck: track uid, title, artist, edit, playing, `on_air`, bpm, key, pitch, beat, remaining seconds, sync, loop), `clock`, `mixer`, `grid` (quantize and non-empty pads), `output` (from the engine's latest `output.state`: `mode`, `host`, `master` and `cue` routes, `sample_rate`, `granted_frames`, `reported_latency_ms`; `mode: none` with null `host`, `master` and `cue` when no device is open) and `jobs`. Live parts are `null` headless. Values come from the latest engine events; nothing is queried from the audio thread.
 
 ## Errors (`control-error-code`)
 
@@ -464,3 +471,5 @@ A script is a JSON-lines file: one `control-request` per non-empty line (`id`, `
 - **ui**: menus, palette (`view.palette`), keymap, help sheet and Booth hold-to-confirm read the registry; the app shell starts the channel and shows the "Remote control" indicator; DESIGN.md's keymap section moves to the registry. DESIGN.md binds `view.workspace.toggle` (Ctrl B), `view.decks`, `view.booth.lock` and `view.dim` in place of `app.workspace.toggle`, `app.decks.set`, `app.booth.lock` and `app.dim`; hold-to-confirm duration stays DESIGN.md's (800 ms).
 - **agent-tooling**: glossary entries "command registry", "command id", "control channel".
 - **ui** (registry revision 2): bind `track.lookup` (location, then content hash) and `track.add` (`tracks_ensure` with a file location) in the app's library backend; `library.scan` without `plugin_id` scans every index source; `export.track` and `export.set` render to a temp file beside the target and rename it into place, as the headless backend does; the channel's `read_roots` keep the Local files folders.
+- **ui** (registry revision 4): run `library.source.grant` / `library.source.revoke` in the app's backend through the plugin service (`grant_folder` / `revoke_folder`), answering `{plugin_id, folders, enabled}`; fill `app.inspect`'s `output` part from the latest `output.state`; return the job results listed under [Jobs](#jobs) for `stems.setup.install` (with `first_run`) and `stems.setup.import`; render `export.track` from the full mix when no stems can be made, as under Offline render; give the new commands a UI handler or route them to the executor.
+- **ui** (registry revision 5): `view.waveform.zoom {step}` steps each deck from its current zoom (Studio ×√2 or ÷√2 via `zoomBy`, Booth via `boothStep`) and shows the limit when there is no further step; the keymap leaves the deck 3 and 4 keys idle while the deck layout is 2; the help sheet and Settings, Keyboard list the new keys.

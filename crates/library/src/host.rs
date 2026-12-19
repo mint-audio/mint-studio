@@ -4,7 +4,7 @@
 //! The app shell implements [`Host`] once and hands it to [`crate::Library::set_host`]. Without a
 //! host, rekordbox import keeps every file as an `app.mint.studio.file` location, exports carry no
 //! TEMPO for tracks without a grid override, and "Export for club" skips remote tracks
-//! (`source_unavailable`) and every rendered edit (`stems_missing`).
+//! (`source_unavailable`) and every rendered edit (`render_failed`).
 
 use crate::error::LibraryError;
 use crate::tracks::SourceTrack;
@@ -27,8 +27,9 @@ pub struct StemsInfo {
 }
 
 /// One edit list to render through the engine's offline export (docs/engine-protocol.md, Edit
-/// list): the sum of the track's four stems, 16-bit WAV at the stems' sample rate, starting at the
-/// first region's first beat.
+/// list) to a 16-bit WAV starting at the first region's first beat: the sum of the track's four
+/// stems at the stems' sample rate when `stems` is given, else the track's decoded full mix
+/// (a mix-only load) at its own sample rate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderEdit {
     pub track: String,
@@ -36,7 +37,10 @@ pub struct RenderEdit {
     pub edit_list: EditList,
     /// The effective grid the regions count beats on (`deck.load` shape).
     pub beat_grid: BeatGrid,
-    pub sample_rate: u32,
+    /// The finished split to render from; `None` renders the full mix.
+    pub stems: Option<StemsInfo>,
+    /// The track's audio file, the one the export copies; a full-mix render decodes it.
+    pub source: PathBuf,
     /// Where to write the WAV.
     pub output: PathBuf,
 }

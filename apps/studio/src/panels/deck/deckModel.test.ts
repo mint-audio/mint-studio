@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptySlot, IDLE_TRANSPORT, type DeckSlot } from "../../state/decks";
-import { analysisKeyName, beatsLabel, cueColourName, cueColourPaint, deckTimes, effectiveRange, endLevel, heardKey, keyMatchShift, loopBeats, refusalLabel } from "./deckModel";
+import { analysisKeyName, beatsLabel, cueColourName, cueColourPaint, deckTimes, effectiveRange, endLevel, heardKey, keyMatchShift, keyUnsure, loopBeats, refusalLabel, stemsState } from "./deckModel";
 
 const playing = (change: Partial<DeckSlot["transport"]> = {}, slot: Partial<DeckSlot> = {}): DeckSlot => ({
   ...emptySlot(), stage: "ready", ...slot,
@@ -97,5 +97,42 @@ describe("refusal label", () => {
     expect(refusalLabel("deck_empty")).toBe("Not loaded");
     expect(refusalLabel("invalid_value")).toBe("Refused");
     expect(refusalLabel("internal")).toBe("Engine");
+  });
+});
+
+describe("stems state", () => {
+  const stems = { track_hash: "h", model_id: "htdemucs" };
+  const run = { provider: "cuda" as const, device: "RTX" };
+  it("says a split is under way with its percent while the deck plays its mix, never that the stems are split", () => {
+    const splitting = stemsState(playing({}, { jobId: "job", run, splitFraction: 0.42 }));
+    expect(splitting.status).toBe("Splitting stems 42%");
+    expect(splitting.reason).toMatch(/^Stems are splitting, 42%/);
+    expect(splitting.short).toBe("Split 42%");
+  });
+
+  it("names where playing stems came from, and gives no reason", () => {
+    expect(stemsState(playing({ stems }, { jobId: "job", run, splitFraction: 1 }))).toEqual({ status: "Stems split on CUDA", reason: null, short: null });
+    expect(stemsState(playing({ stems }, { cached: true, run })).status).toBe("Stems from cache");
+    expect(stemsState(playing({ stems })).status).toBe("Stems ready");
+  });
+
+  it("says when the engine refused the switch to split stems, when a split failed, and when none runs", () => {
+    expect(stemsState(playing({}, { jobId: "job", stemsReady: stems })).short).toBe("Not switched");
+    expect(stemsState(playing({}, { splitFailure: { component: "Stems", message: "no model" } })).reason).toMatch(/split failed \(Stems: no model\)/);
+    expect(stemsState(playing()).status).toBe("Mix only");
+    // With no stem model installed the cause is the missing model, not a failed split.
+    const missing = stemsState(playing({}, { splitFailure: { component: "Stems", message: "not installed" } }), true);
+    expect(missing.status).toBe("No stem model: playing the full mix");
+    expect(missing.reason).toMatch(/install one in Setup$/);
+  });
+});
+
+describe("unsure key", () => {
+  const result = (confidence: number, source: "dsp" | "user" = "dsp") => ({ key: { tonic: 9, mode: "minor" as const, confidence, source } }) as unknown as Parameters<typeof keyUnsure>[0];
+  it("marks the lowest-confidence analysed key unsure, never a user's key or a missing one", () => {
+    expect(keyUnsure(result(0.08))).toBe(true);
+    expect(keyUnsure(result(0.37))).toBe(false);
+    expect(keyUnsure(result(0.08, "user"))).toBe(false);
+    expect(keyUnsure(null)).toBe(false);
   });
 });

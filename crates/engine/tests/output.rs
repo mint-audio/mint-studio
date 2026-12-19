@@ -1,5 +1,5 @@
 //! Starting without a device, attaching and detaching one, and losing it (docs/engine-protocol.md, Output backend rules).
-use mint_studio_engine::backend::{BackendError, Device, OutputBackend, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
+use mint_studio_engine::backend::{BackendError, Device, OutputBackend, Pace, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
 use mint_studio_engine::protocol::{DeviceChangeReason, DeviceRole, ErrorCode, Event, EventBody, Feature, Host, Mode, OutputMode};
 use mint_studio_engine::{Engine, EngineConfig};
 use std::f32::consts::TAU;
@@ -55,7 +55,7 @@ impl OutputBackend for Fake {
         if device.is_some_and(|id| id != "card") {
             return Err(BackendError::new(ErrorCode::DeviceNotFound, "no such card"));
         }
-        let mut render: Render = render(rate, true)?;
+        let mut render: Render = render(rate, Pace::Device)?;
         card.opened += 1;
         card.lost.store(false, Relaxed);
         let stop = Arc::new(AtomicBool::new(false));

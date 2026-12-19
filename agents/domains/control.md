@@ -33,7 +33,7 @@
 - **Read before editing:** [docs/control.md](../../docs/control.md)
 - **Contracts owned:** Command registry, CLI and MCP tools ([docs/control.md](../../docs/control.md))
 
-### Owned files (114)
+### Owned files (115)
 
 - `apps/cli/` `Cargo.toml`
 - `apps/cli/src/` `cli.rs`, `human.rs`, `main.rs`, `resolve.rs`, `session.rs`, `subcommands.rs`
@@ -51,7 +51,7 @@
 - `schemas/fixtures/control-command/valid/` `deck-cue-momentary.json`, `job-with-paths.json`, `library-read-no-params.json`, `rate-selection-key.json`
 - `schemas/fixtures/control-error-code/invalid/` `engine-code.json`
 - `schemas/fixtures/control-error-code/valid/` `failed.json`, `refused-live.json`
-- `schemas/fixtures/control-inspect/invalid/` `deck-five.json`, `no-ran.json`, `pad-empty-state.json`
+- `schemas/fixtures/control-inspect/invalid/` `deck-five.json`, `no-ran.json`, `output-no-rate.json`, `pad-empty-state.json`
 - `schemas/fixtures/control-inspect/valid/` `attached.json`, `headless.json`
 - `schemas/fixtures/control-port-file/invalid/` `host-field.json`, `privileged-port.json`, `short-token.json`
 - `schemas/fixtures/control-port-file/valid/` `port.json`

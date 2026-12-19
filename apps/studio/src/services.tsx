@@ -1,6 +1,7 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { Bridges, MockBridges } from "./bridge";
 import type { Commands } from "./commands/executor";
+import type { BatchedAnalysis } from "./state/analysisBatches";
 import { Studio, type StudioState } from "./state/studio";
 import type { Store } from "./state/store";
 import type { ViewState } from "./state/view";
@@ -10,6 +11,8 @@ import type { ProfileController } from "./workspace/profiles";
 
 /** Everything panels reach: the bridges, the stores, and the command executor. */
 export interface Services extends Bridges {
+  /** The analysis bridge, counting the batches this window queued. */
+  readonly analysis: BatchedAnalysis;
   readonly studio: Studio;
   readonly commands: Commands;
   /** Selection, focused deck and zoom: view state panels share, never sent to the engine. */

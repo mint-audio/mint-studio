@@ -1,5 +1,5 @@
 import { TRACK_COLOURS, TRACK_COLOUR_NAMES, trackColourVar, type TrackColour } from "@mint-studio/ui";
-import type { AnalysisKey, AnalysisResult, Section } from "../../bridge/analysis";
+import { KEY_UNSURE, type AnalysisKey, type AnalysisResult, type Section } from "../../bridge/analysis";
 import { beatTime, type BeatGrid, type EngineErrorCode } from "../../bridge/engine";
 import { camelot, ratioSemitones, shiftKey } from "../../components/format";
 import type { DeckSlot } from "../../state/studio";
@@ -66,10 +66,46 @@ export function refusalLabel(code: EngineErrorCode): string {
   }
 }
 
+export interface StemsState {
+  /** The deck's status line: where its stems stand. */
+  readonly status: string;
+  /** Why stem controls cannot act now, in words for their reserved line; null when the deck plays its stems. */
+  readonly reason: string | null;
+  /** The same in a word or two (about ten characters), for a pad's second line. */
+  readonly short: string | null;
+}
+
+/**
+ * Where a ready deck's stems stand (docs/stems.md: a deck plays its full mix while the split runs): playing its stems (from the cache or
+ * split on a provider), split but refused by the engine, splitting with its progress, failed, or the mix only. `noModel` (no stem
+ * model installed, from Setup) names that cause instead of a bare "the split failed".
+ */
+export function stemsState(slot: DeckSlot, noModel = false): StemsState {
+  if (slot.transport.stems) {
+    return { status: slot.cached ? "Stems from cache" : slot.run ? `Stems split on ${slot.run.provider.toUpperCase()}` : "Stems ready", reason: null, short: null };
+  }
+  if (slot.stemsReady) return { status: "Stems ready, not switched", reason: "The stems are split but the engine refused the switch to them: switch from the stems rack", short: "Not switched" };
+  if (slot.splitFailure && noModel) {
+    return { status: "No stem model: playing the full mix", reason: "No stem model is installed, so this deck plays the full mix: install one in Setup", short: "No model" };
+  }
+  if (slot.splitFailure) {
+    return { status: "Mix only: the split failed", reason: `The split failed (${slot.splitFailure.component}: ${slot.splitFailure.message}), so this deck plays the mix only`, short: "No stems" };
+  }
+  if (slot.jobId) {
+    const percent = `${Math.round(slot.splitFraction * 100)}%`;
+    return { status: `Splitting stems ${percent}`, reason: `Stems are splitting, ${percent}: the deck plays its full mix until they are ready`, short: `Split ${percent}` };
+  }
+  return { status: "Mix only", reason: "This deck plays the mix only: split stems first", short: "Mix only" };
+}
+
 const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"] as const;
 
 /** An analysis key as text `camelot` reads ("F#m", "Bb"). */
 export const analysisKeyName = (key: AnalysisKey): string => `${NOTE_NAMES[((key.tonic % 12) + 12) % 12]}${key.mode === "minor" ? "m" : ""}`;
+
+
+export const keyUnsure = (analysis: AnalysisResult | null): boolean =>
+  Boolean(analysis?.key && analysis.key.source !== "user" && analysis.key.confidence < KEY_UNSURE);
 
 /** The deck's key before pitch: the analysis result's, else the source's. */
 export function deckKey(slot: DeckSlot, analysis: AnalysisResult | null): string | null {

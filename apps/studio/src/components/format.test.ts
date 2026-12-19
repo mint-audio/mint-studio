@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { camelot, formatTempo, keysCompatible, ratioSemitones, shiftKey } from "./format";
+import { UNKNOWN_ARTIST, artistOrPlaceholder, camelot, formatTempo, keysCompatible, ratioSemitones, shiftKey } from "./format";
 
 describe("keys", () => {
   it("reads Camelot and musical names to the same wheel position", () => {
@@ -34,5 +34,14 @@ describe("keys", () => {
     expect(formatTempo(1.024)).toBe("+2.40%");
     expect(formatTempo(0.95)).toBe("−5.00%");
     expect(formatTempo(1)).toBe("±0.00%");
+  });
+});
+
+describe("artistOrPlaceholder", () => {
+  it("shows the one placeholder for an artist the source left empty", () => {
+    expect(artistOrPlaceholder("")).toBe(UNKNOWN_ARTIST);
+    expect(artistOrPlaceholder("  ")).toBe(UNKNOWN_ARTIST);
+    expect(artistOrPlaceholder(undefined)).toBe(UNKNOWN_ARTIST);
+    expect(artistOrPlaceholder("Aster Vale")).toBe("Aster Vale");
   });
 });

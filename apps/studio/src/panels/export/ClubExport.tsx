@@ -110,7 +110,7 @@ export function ClubExport() {
           <input type="checkbox" checked={renderEdits} onChange={(event) => set({ renderEdits: event.target.checked })} />
           <span>Render edits<small>{ready && ready.withEdits > 0 && form.renderEdits === null
             ? `On because ${plural(ready.withEdits, "track", "tracks")} here ${ready.withEdits === 1 ? "has" : "have"} saved edits. `
-            : ""}Each saved edit becomes an extra WAV track, rendered from the track's split stems.</small></span>
+            : ""}Each saved edit becomes an extra WAV track, rendered from the track's split stems when it has them, otherwise from its full mix.</small></span>
         </label>
         <label className="export-check">
           <input type="checkbox" checked={form.profile === "cdj-safe" && form.skipUnsupported} disabled={form.profile !== "cdj-safe"} onChange={(event) => set({ skipUnsupported: event.target.checked })} />

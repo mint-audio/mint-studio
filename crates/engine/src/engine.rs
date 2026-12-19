@@ -223,6 +223,8 @@ struct Slot {
     downbeat: f64,
     /// Loaded from the unsplit mix: the one part plays as `rest`.
     mix_only: bool,
+    /// The track the deck holds, so that its stems can be attached under a mix-only deck.
+    track_hash: Option<TrackHash>,
     /// The tempo ratio the deck is heading for; a ramp passes through the values before it.
     tempo: f64,
     pitch: f64,
@@ -275,6 +277,7 @@ impl Slot {
             beats_per_bar: 4,
             downbeat: 0.0,
             mix_only: false,
+            track_hash: None,
             tempo: 1.0,
             pitch: 0.0,
             keylock: true,
@@ -484,11 +487,11 @@ fn render_with(mixer: Arc<Mutex<Mixer>>) -> Render {
 /// Builds a stream's render function. At the engine's rate it always does; at another rate only when the engine may
 /// adopt the device's rate (nothing is loaded), and otherwise the stream answers `format_unsupported`.
 fn factory(mixer: Arc<Mutex<Mixer>>, rate: u32, adopt: bool) -> RenderFactory {
-    Box::new(move |granted, realtime| {
+    Box::new(move |granted, pace| {
         if granted != rate && !adopt {
             return Err(BackendError::new(ErrorCode::FormatUnsupported, format!("the engine runs at {rate} Hz and the device gave {granted} Hz")));
         }
-        locked(&mixer).set_rate(granted, !realtime);
+        locked(&mixer).set_rate(granted, pace);
         Ok(render_with(mixer))
     })
 }
@@ -664,6 +667,7 @@ impl Engine {
     }
 
     fn dispatch(&mut self, command: &Command) {
+        self.settle_ends();
         if command.at.is_some() && !takes_at(&command.body) {
             return self.refuse(command, "`at` on this command");
         }
@@ -836,6 +840,7 @@ impl Engine {
             self.withdrawn(token, false);
         }
         self.watch_devices();
+        self.settle_ends();
         self.forget_scheduled();
         self.pad_events();
         self.follow_clock();

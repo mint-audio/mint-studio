@@ -101,6 +101,7 @@ struct Anchor {
     energy: f64,
     sung: f64,
     bpb: u8,
+    stems: bool,
 }
 
 /// Plans an arrangement for the request. The same request always gives the same arrangement.
@@ -120,7 +121,8 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
 
     let locked: Vec<&Song> = base.map_or_else(Vec::new, |b| b.songs.iter().filter(|s| s.locked).collect());
     for song in &locked {
-        if !request.tracks.iter().any(|t| t.track == song.track && t.stems.state == StemState::Ready) {
+        // A locked song keeps what it plays: its stems must still be ready; a full-mix song needs only its track.
+        if !request.tracks.iter().any(|t| t.track == song.track && (song.model_id.is_none() || t.stems.state == StemState::Ready)) {
             return Err(Error::LockedStemsNotReady(song.id.clone()));
         }
     }
@@ -130,13 +132,16 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
         if excluded.contains(&t.track) || locked.iter().any(|s| s.track == t.track) {
             continue;
         }
-        if t.stems.state != StemState::Ready {
-            diagnostics.push(Diagnostic::new(Code::StemsMissing, Severity::Warning, format!("the stems of {} are not ready, so it is left out", title(t))).of_track(&t.track));
-        } else if !grid_reliable(t) {
+        if !grid_reliable(t) {
             diagnostics.push(Diagnostic::new(Code::GridUnreliable, Severity::Warning, format!("the beat grid of {} does not match its tempo, so it is left out", title(t))).of_track(&t.track));
-        } else {
-            candidates.push(Candidate { index, length: beat_length(t) });
+            continue;
         }
+        if t.stems.state != StemState::Ready {
+            diagnostics.push(
+                Diagnostic::new(Code::StemsMissing, Severity::Info, format!("the stems of {} are not split, so it plays its full mix and only cuts and fades", title(t))).of_track(&t.track),
+            );
+        }
+        candidates.push(Candidate { index, length: beat_length(t) });
     }
     if candidates.is_empty() && locked.is_empty() {
         return Err(Error::NoUsableTrack);
@@ -156,6 +161,7 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
             energy: track.map_or(0.5, |t| t.energy),
             sung: track.map_or(0.5, |t| sung(&t.sections, length)),
             bpb: base.map_or(4, |b| b.beats_per_bar),
+            stems: song.model_id.is_some(),
         }
     });
 
@@ -227,12 +233,12 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
 
     let start = anchor.as_ref().map_or(0.0, |a| a.end);
     let mut items: Vec<Item> = Vec::new();
-    let mut previous: Option<Side> = anchor.as_ref().map(|a| Side { subject: pool[0], shift: a.shift, mix_bpm: a.mix_bpm });
+    let mut previous: Option<Side> = anchor.as_ref().map(|a| Side { subject: pool[0], shift: a.shift, mix_bpm: a.mix_bpm, stems: a.stems });
     let mut sides: Vec<Side> = Vec::new();
     for (k, c) in chosen.iter().enumerate() {
         let t = &request.tracks[candidates[*c].index];
         let (mix_bpm, shift) = (mix[k + skip], shifts[k + skip]);
-        let side = Side { subject: subjects[*c], shift, mix_bpm };
+        let side = Side { subject: subjects[*c], shift, mix_bpm, stems: t.stems.state == StemState::Ready };
         let counting = counting(mix_bpm, t.bpm);
         let cv = counting.value();
         let bpb = i64::from(t.beats_per_bar);
@@ -281,7 +287,7 @@ pub fn plan(request: &Request) -> Result<Arrangement, Error> {
     for i in 0..items.len() {
         let (role_out, l) = items.get(i + 1).map_or((Role::Ending, (Role::Ending.bars() * i64::from(mix_bpb)) as f64), |n| (n.role_in, n.lin));
         items[i].role_out = role_out;
-        items[i].lout = role_out.goes_out(l).iter().map(|o| o.0).fold(0.0, f64::max);
+        items[i].lout = if request.tracks[items[i].track].stems.state == StemState::Ready { role_out.goes_out(l).iter().map(|o| o.0).fold(0.0, f64::max) } else { role_out.mix_goes_out(l).0 };
     }
     layout(&mut items, start);
 
@@ -335,7 +341,7 @@ pub(crate) fn emit(arrangement: &mut Arrangement, items: &[Item], tracks: &[Trac
             id: id.clone(),
             track: t.track.clone(),
             track_hash: t.track_hash.clone(),
-            model_id: t.stems.model_id.clone().unwrap_or_default(),
+            model_id: t.stems.model_id.clone().filter(|_| t.stems.state == StemState::Ready),
             at_beat: item.at,
             start_beat: item.start_beat(),
             beats: item.beats(),
@@ -345,8 +351,14 @@ pub(crate) fn emit(arrangement: &mut Arrangement, items: &[Item], tracks: &[Trac
             origin: Origin::Auto,
         });
         arrangement.scenes.push(Scene { at_beat: item.at, title: title(t), song: id.clone() });
-        let (into, out) = (item.role_in.comes_in(item.lin), item.role_out.goes_out(items.get(i + 1).map_or(item.lout, |n| n.lin)));
-        for (k, stem) in Stem::ALL.iter().enumerate() {
+        let l_out = items.get(i + 1).map_or(item.lout, |n| n.lin);
+        // A full-mix song has one lane, `rest`, where a mix-only deck plays: the engine takes no other stem gain there.
+        let (stems, into, out): (&[Stem], [(f64, f64); 4], [(f64, f64); 4]) = if t.stems.state == StemState::Ready {
+            (&Stem::ALL, item.role_in.comes_in(item.lin), item.role_out.goes_out(l_out))
+        } else {
+            (&[Stem::Rest], [item.role_in.mix_comes_in(item.lin); 4], [item.role_out.mix_goes_out(l_out); 4])
+        };
+        for (k, stem) in stems.iter().enumerate() {
             let lane = format!("{id}-{}", stem.name());
             let at_beat = item.at + into[k].0;
             let end = item.t0 + out[k].0 - out[k].1;

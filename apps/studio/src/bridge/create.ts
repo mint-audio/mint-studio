@@ -11,7 +11,8 @@ import { TauriHost } from "./tauriHost";
 
 /**
  * Inside Tauri every bridge is the Rust side; in a plain browser (dev) they are the labelled mocks with the demo collection, and
- * `/?first-run` starts them as a first run with no stem model installed. The mocks are a separate chunk the Tauri app never loads.
+ * `/?first-run` starts them as a first run: no stem model installed and an empty collection the Local files scan fills. The mocks are
+ * a separate chunk the Tauri app never loads.
  */
 export async function createBridges(): Promise<Bridges & { readonly mock: MockBridges | null }> {
   if (!isTauri()) {

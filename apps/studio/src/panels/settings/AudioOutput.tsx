@@ -25,6 +25,17 @@ function useDevices() {
   return { devices, connection, failure, retry: () => { setFailure(null); setAsked((n) => n + 1); } };
 }
 
+/**
+ * Why the reported latency is not the buffer's length: the driver reports the whole output path, the buffer plus the device's own
+ * queue and converters. Said only when they differ by more than rounding.
+ */
+export function latencyWhy(reportedMs: number, frames: number, rate: number): string {
+  if (rate <= 0) return "";
+  const bufferMs = (frames / rate) * 1000;
+  if (Math.abs(reportedMs - bufferMs) < 0.1) return "The buffer alone.";
+  return `The driver's whole output path: the ${frames}-frame buffer is ${bufferMs.toFixed(1)} ms of it, the device and driver add ${Math.max(0, reportedMs - bufferMs).toFixed(1)} ms.`;
+}
+
 /** What plays now: device, format and latency as the engine reports them (`output.state`). */
 export function OutputSummary() {
   const output = useStudio((state) => state.output);
@@ -46,6 +57,7 @@ export function OutputSummary() {
         <dt>Latency</dt>
         <dd className="settings-num">
           {output.reportedLatencyMs.toFixed(1)} ms reported · {output.measuredRoundTripMs === null ? "not measured" : `${output.measuredRoundTripMs.toFixed(1)} ms measured`}
+          <span className="settings-dim settings-latency-why">{latencyWhy(output.reportedLatencyMs, output.bufferFrames, output.sampleRate)}</span>
         </dd>
       </div>
       <div><dt>Dropouts</dt><dd className="settings-num">{xruns}</dd></div>
@@ -68,6 +80,7 @@ export function OutputDevices({ onApplied }: { readonly onApplied?: () => void }
   const [frames, setFrames] = useState<number | null>(null);
   const [applying, setApplying] = useState(false);
   const [refusal, setRefusal] = useState<{ readonly code: string; readonly message: string } | null>(null);
+  const [applied, setApplied] = useState<string | null>(null);
 
   if (connection !== "connected") {
     return <StateBlock kind="unavailable" title="The audio engine is not connected" detail="Devices are listed once the engine is back. Everything else keeps working." />;
@@ -92,13 +105,16 @@ export function OutputDevices({ onApplied }: { readonly onApplied?: () => void }
   const apply = async () => {
     setApplying(true);
     setRefusal(null);
+    setApplied(null);
     const response = await commands.run("app.output.configure", {
       host: chosen.host as AudioHost, mode: shownMode, buffer_frames: shownFrames,
       master: { device_id: chosen.device_id }, cue: cue ? { device_id: cue } : null,
     });
     setApplying(false);
-    if (response.ok) onApplied?.();
-    else setRefusal({ code: failureCode(response.error), message: response.error.message });
+    if (response.ok) {
+      setApplied(`Using ${chosen.name}${cue ? ` with headphones on ${devices.find((device) => device.device_id === cue)?.name ?? cue}` : ""}: ${shownMode}, ${shownFrames} frames.`);
+      onApplied?.();
+    } else setRefusal({ code: failureCode(response.error), message: response.error.message });
   };
 
   return (
@@ -132,8 +148,9 @@ export function OutputDevices({ onApplied }: { readonly onApplied?: () => void }
           </select>
         </label>
       </div>
-      <p className="settings-line" role={refusal ? "alert" : undefined}>
+      <p className="settings-line" role={refusal ? "alert" : "status"}>
         {refusal ? <span className="settings-error">The audio engine could not use this output. {refusal.message}</span> : null}
+        {applied ? <><span className="settings-ok" aria-hidden="true">✓</span> {applied}</> : null}
       </p>
       {refusal ? <ErrorCode code={refusal.code} /> : null}
       <div className="settings-actions">
@@ -143,35 +160,17 @@ export function OutputDevices({ onApplied }: { readonly onApplied?: () => void }
   );
 }
 
-/** `app.output.calibrate`: plays a click and listens for it on a looped-back input; `calibration.result` gives the round trip. */
+/**
+ * The measured round trip (`output.calibrate`, feature `calibrate`). No 1.2 engine lists that feature in `hello`, so the control is shown
+ * disabled with its reason rather than offered and then refused.
+ */
 export function MeasureLatency() {
-  const { commands, engine } = useServices();
   const output = useStudio((state) => state.output);
-  const [state, setState] = useState<
-    { readonly kind: "idle" } | { readonly kind: "pending" } | { readonly kind: "done"; readonly ms: number } | { readonly kind: "failed" | "unavailable"; readonly code: string; readonly message: string }
-  >({ kind: "idle" });
-  useEffect(() => engine.subscribe((message) => {
-    if (message.kind === "event" && message.event.event === "calibration.result") setState({ kind: "done", ms: message.event.round_trip_ms });
-  }), [engine]);
   if (!output || output.mode === "none") return null;
-  const measure = async () => {
-    setState({ kind: "pending" });
-    const response = await commands.run("app.output.calibrate");
-    if (!response.ok) setState({ kind: failureCode(response.error) === "unsupported_command" ? "unavailable" : "failed", code: failureCode(response.error), message: response.error.message });
-  };
   return (
     <div className="settings-inline">
-      <button type="button" className="studio-button" onClick={() => void measure()} disabled={state.kind === "pending"}>
-        {state.kind === "pending" ? "Measuring…" : "Measure latency"}
-      </button>
-      <span className="settings-line" role="status">
-        {state.kind === "idle" ? <span className="settings-dim">Connect an output to an input with a cable first.</span> : null}
-        {state.kind === "pending" ? "Listening for the click…" : null}
-        {state.kind === "done" ? <span className="settings-num">Round trip {state.ms.toFixed(1)} ms</span> : null}
-        {state.kind === "unavailable" ? <span className="settings-dim">This engine cannot measure latency.</span> : null}
-        {state.kind === "failed" ? <span className="settings-error">The latency could not be measured. {state.message}</span> : null}
-      </span>
-      {state.kind === "failed" ? <ErrorCode code={state.code} /> : null}
+      <button type="button" className="studio-button" disabled aria-describedby="measure-latency-why">Measure latency</button>
+      <span className="settings-line settings-dim" id="measure-latency-why">This engine cannot measure the round trip yet; the latency above is what the driver reports.</span>
     </div>
   );
 }

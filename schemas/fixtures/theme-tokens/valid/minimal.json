@@ -2,6 +2,6 @@
   "name": "Minimal",
   "colors": {
     "bg": "#000000", "surface": "#0a0a0a", "elevated": "#161616", "hover": "#222222", "line": "#3a3a3a",
-    "text": "#ffffff", "muted": "#bdbdbd", "accent": "#ffd400", "ink": "#000000", "danger": "#ff5050"
+    "text": "#ffffff", "muted": "#bdbdbd", "accent": "#ffd400", "ink": "#000000", "danger": "#ff6161"
   }
 }

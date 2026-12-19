@@ -47,6 +47,7 @@
           "tonic": 9,
           "mode": "minor"
         },
+        "key_confidence": 0.62,
         "energy": 0.62,
         "loudness_lufs": -8.4,
         "grid_trust": 0.94,

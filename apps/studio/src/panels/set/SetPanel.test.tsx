@@ -1,7 +1,7 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMockBridges } from "../../bridge";
+import { createMockBridges, type MockBridges } from "../../bridge";
 import { AutomixError } from "../../bridge/host";
 import type { Uid } from "../../bridge/library";
 import { MockEngine } from "../../bridge/mockEngine";
@@ -10,15 +10,16 @@ import { createServices } from "../../services.factory";
 import { memoryDocuments } from "../../testServices";
 import { ThemeController } from "../../theme/themeController";
 import { ProfileController } from "../../workspace/profiles";
+import { setupFlowFor } from "../setup/flow";
 import { SetChip } from "./SetChip";
 import { SetPanel } from "./SetPanel";
-import { setControllerFor } from "./setStore";
+import { DRAFT_NAME, SetController, setControllerFor } from "./setStore";
 
 let disposers: (() => void)[] = [];
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
 
 /** Services over the demo library (analysed tracks with stems), answering at once, with the set player driving the mock engine. */
-function demoServices(): Services {
+function demoServices(): Services & { readonly mock: MockBridges } {
   const engine = new MockEngine({ connectMs: 0, loadMs: 0, primeMs: 0 });
   const bridges = createMockBridges({ latencyMs: 0, engine, demo: true });
   const documents = memoryDocuments();
@@ -188,7 +189,7 @@ describe("Set panel", () => {
     expect(screen.getByRole("button", { name: "Play set" })).toBeEnabled();
     expect(within(timeline).getByRole("button", { name: /^Song 3, / })).not.toHaveAccessibleName(/automix note/);
   });
-  it("splits the stems of songs the plan left out, counting them, then replans so they are placed", async () => {
+  it("places songs without stems on their full mix, splits their stems counting them, then replans so they mix by stems", async () => {
     const services = demoServices();
     const split = vi.spyOn(services.commands, "run");
     show(services);
@@ -196,15 +197,17 @@ describe("Set panel", () => {
     const stemless = await stemlessTracks(services, 2);
     expect(stemless).toHaveLength(2);
     await act(() => setControllerFor(services).addTracks([...ready, ...stemless]));
-    expect(screen.getByText(/2 more can be placed once their stems are split/)).toBeInTheDocument();
+    expect(screen.getByText(/4 of 4 songs can be placed\. 2 play their full mix \(cuts and fades only\) until their stems are split/)).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /Plan the set/ }));
-    await screen.findByRole("group", { name: /Set timeline, 2 songs/ });
+    await screen.findByRole("group", { name: /Set timeline, 4 songs/ });
     const notes = screen.getByRole("list", { name: "Automix notes" });
-    expect(within(notes).getAllByText(/has no stems yet/)).toHaveLength(2);
+    expect(within(notes).getAllByText(/plays its full mix/)).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Split stems of 2 songs" }));
     expect(await screen.findByRole("progressbar", { name: "Splitting stems" })).toBeInTheDocument();
-    expect(await screen.findByRole("group", { name: /Set timeline, 4 songs/ }, { timeout: 4000 })).toBeInTheDocument();
+    // The song splitting now says so on its own lineup row.
+    expect(await within(screen.getByRole("list", { name: "Lineup" })).findByText("Splitting stems…")).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Revisions" })).getByRole("button", { current: true })).toHaveTextContent("Replanned"), { timeout: 4000 });
     expect(split.mock.calls.filter(([name]) => name === "stems.split").map(([, params]) => params)).toEqual(stemless.map((uid) => ({ tracks: [uid] })));
     expect(screen.queryByRole("progressbar", { name: "Splitting stems" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Split stems of/ })).not.toBeInTheDocument();
@@ -228,6 +231,62 @@ describe("Set panel", () => {
     await user.click(within(failed).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("Ready to plan")).toBeInTheDocument();
+  });
+
+  it("says no stem model is installed and offers Setup's Stems step instead of a split that cannot succeed", async () => {
+    const services = demoServices();
+    services.mock.setup.setDemoState("not_installed");
+    const run = vi.spyOn(services.commands, "run");
+    show(services);
+    const lineup = [...(await demoTracks(services, true, 1)), ...(await stemlessTracks(services, 1))];
+    await act(() => setControllerFor(services).addTracks(lineup));
+    expect(await screen.findByText("No stem model installed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Split stems of/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/split, which needs a stem model/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Set up stems" }));
+    expect(run).toHaveBeenCalledWith("view.panel.open", { panel: "setup" });
+    expect(run.mock.calls.some(([name]) => name === "stems.split")).toBe(false);
+    expect(setupFlowFor(services).state.get().progress.current).toBe("stems");
+  });
+
+  it("numbers the lineup as the planned set numbers its songs, and says how long each Time per song choice is", async () => {
+    const services = demoServices();
+    show(services);
+    const lineup = [...(await demoTracks(services, true, 4)), ...(await stemlessTracks(services, 1))];
+    await act(() => setControllerFor(services).addTracks(lineup));
+    const rows = () => within(screen.getByRole("list", { name: "Lineup" })).getAllByRole("listitem");
+    expect(rows().map((row) => row.querySelector(".set-lineup-index")!.textContent)).toEqual(["1", "2", "3", "4", "5"]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Plan the set/ }));
+    const timeline = await screen.findByRole("group", { name: /Set timeline, 5 songs/ });
+    const { lineup: songs } = setControllerFor(services).state.get();
+    for (const [at, row] of rows().entries()) {
+      const number = row.querySelector(".set-lineup-index")!.textContent!;
+      expect(within(timeline).getByRole("button", { name: new RegExp(`^Song ${number}, ${songs[at]!.title.replace(/[()]/g, ".")}`) })).toBeInTheDocument();
+    }
+    const tempos = songs.flatMap((song) => (song.bpm === null ? [] : [song.bpm]));
+    const bpm = Math.round(tempos.reduce((sum, one) => sum + one, 0) / tempos.length);
+    expect(screen.getByText(new RegExp(`^Up to 24 bars of each song between changes \\(up to \\d+ s at ${bpm} BPM\\)$`))).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Short" }));
+    expect(screen.getByText(new RegExp(`^About 8 bars of each song between changes \\(about \\d+ s at ${bpm} BPM\\)$`))).toBeInTheDocument();
+  });
+
+  it("finds songs with the library's field prefixes, and names the add button as its help does", async () => {
+    const services = demoServices();
+    show(services);
+    expect(screen.getByRole("button", { name: "Add selected" })).toBeDisabled();
+    expect(screen.getByText(/add them with Add selected\./)).toBeInTheDocument();
+    const user = userEvent.setup();
+    const box = screen.getByRole("searchbox", { name: "Find songs to add" });
+    await user.type(box, "bpm:120-130");
+    const results = await screen.findByRole("list", { name: "Search results" });
+    const tempos = within(results).getAllByRole("listitem").map((item) => Number(item.querySelector(".set-result-bpm")!.textContent));
+    expect(tempos.length).toBeGreaterThan(0);
+    for (const bpm of tempos) expect(bpm).toBeGreaterThanOrEqual(120), expect(bpm).toBeLessThanOrEqual(130);
+    await user.clear(box);
+    await user.type(box, "bpm:fast");
+    expect(await screen.findByText(/^bpm: needs a number/)).toBeInTheDocument();
   });
 
   it("sets a change's length and start bar from the inspector as locked edits, and names songs by title in the scenes row", async () => {
@@ -267,5 +326,36 @@ describe("Set panel", () => {
     await user.click(nudge);
     expect(within(start).getByRole("status")).toHaveTextContent(`bar ${nudge === later ? bar + 1 : bar - 1}`);
     expect(within(revisions).getByRole("button", { current: true })).toHaveTextContent(/1 bar (later|earlier)/);
+  });
+
+  it("keeps the unsaved set for next launch: lineup, name and the planned arrangement come back", async () => {
+    const services = demoServices();
+    const first = setControllerFor(services);
+    const uids = await demoTracks(services, true, 3);
+    await act(() => first.addTracks(uids));
+    first.setName("Friday warm-up");
+    await act(() => first.plan("fresh"));
+    const planned = first.arrangement!;
+    expect(planned.songs.length).toBeGreaterThan(0);
+    await waitFor(async () => expect(JSON.parse((await services.documents.read("settings", DRAFT_NAME))!)).toMatchObject({ name: "Friday warm-up", lineup: uids, dirty: true }));
+    first.dispose();
+
+    const next = new SetController(services);
+    disposers.push(() => next.dispose());
+    await waitFor(() => expect(next.state.get().lineup.map((song) => song.uid)).toEqual(uids));
+    expect(next.state.get()).toMatchObject({ name: "Friday warm-up", saved: null, dirty: true, current: 0 });
+    expect(next.arrangement).toEqual(planned);
+    expect(next.state.get().revisions[0]!.label).toBe("Kept from last time");
+  });
+
+  it("does not let last launch's set replace a lineup already started", async () => {
+    const services = demoServices();
+    const [kept, fresh] = await demoTracks(services, true, 2);
+    await services.documents.write("settings", DRAFT_NAME, JSON.stringify({ v: 1, lineup: [kept], options: {}, seed: 7, name: "Old", saved: null, dirty: true, arrangement: null }));
+    const controller = new SetController(services);
+    disposers.push(() => controller.dispose());
+    await act(() => controller.addTracks([fresh!]));
+    await waitFor(async () => expect(JSON.parse((await services.documents.read("settings", DRAFT_NAME))!)).toMatchObject({ lineup: [fresh], name: "" }));
+    expect(controller.state.get().lineup.map((song) => song.uid)).toEqual([fresh]);
   });
 });

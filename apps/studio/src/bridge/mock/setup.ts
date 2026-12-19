@@ -27,6 +27,23 @@ const keyOf = (asset: Asset) => `${asset.kind}/${asset.id}`;
 /** Which stage the demo provisioning is in; Settings' demo controls switch it. */
 export type SetupDemoState = "ready" | "not_installed";
 
+const STORAGE_KEY = "mint-studio.mock-setup.v1";
+const FIRST_RUN_STORAGE_KEY = "mint-studio.mock-setup.first-run.v1";
+
+/** What the browser keeps between page loads, as the shell keeps its models, consents and benchmarks on disk. */
+interface Saved {
+  readonly downloaded: Readonly<Record<string, number>>;
+  readonly consents: Readonly<Record<string, LicenseConsent>>;
+  readonly benchmarks: readonly Benchmark[];
+}
+
+export interface MockSetupOptions {
+  /** Keeps the installed (and part-downloaded) assets, licence consents and benchmarks across reloads, beside the mock library's. */
+  readonly storage?: Pick<Storage, "getItem" | "setItem">;
+  /** Saves apart from the demo's, as the mock library does for a first run. */
+  readonly firstRun?: boolean;
+}
+
 /**
  * First-run provisioning (docs/stems.md, App setup) as a state machine in memory: assets go from missing through downloading (with
  * progress) and verifying to installed, the benchmark measures CUDA, DirectML and the CPU, and a failure can be armed for the next
@@ -40,9 +57,14 @@ export class MockSetup implements SetupBridge {
   private benchmarks: Benchmark[] = [];
   private failDownload = false;
   private failBenchmark = false;
+  private readonly storage: Pick<Storage, "getItem" | "setItem"> | undefined;
+  private readonly storageKey: string;
 
-  constructor(private readonly latencyMs = 40, state: SetupDemoState = "ready") {
-    this.setDemoState(state);
+  /** Starts in `state`, unless `storage` holds what an earlier page load provisioned. */
+  constructor(private readonly latencyMs = 40, state: SetupDemoState = "ready", options: MockSetupOptions = {}) {
+    this.storage = options.storage;
+    this.storageKey = options.firstRun ? FIRST_RUN_STORAGE_KEY : STORAGE_KEY;
+    if (!this.restore()) this.setDemoState(state);
   }
 
   /** Demo control: everything installed and benchmarked, or nothing installed yet. Running jobs are cancelled. */
@@ -55,6 +77,33 @@ export class MockSetup implements SetupBridge {
       for (const info of ASSETS) this.downloaded.set(keyOf(info.asset), info.size);
       this.benchmarks = this.measure(STEM_MODEL, false);
     }
+    this.save();
+  }
+
+  /** Brings back an earlier page load's provisioning; false when nothing (readable) was saved. */
+  private restore(): boolean {
+    let saved: Saved;
+    try {
+      const raw = this.storage?.getItem(this.storageKey);
+      if (!raw) return false;
+      saved = JSON.parse(raw) as Saved;
+    } catch {
+      return false;
+    }
+    for (const info of ASSETS) {
+      const done = saved.downloaded?.[keyOf(info.asset)];
+      if (typeof done === "number" && done > 0) this.downloaded.set(keyOf(info.asset), Math.min(done, info.size));
+      const consent = saved.consents?.[keyOf(info.asset)];
+      if (consent) this.consents.set(keyOf(info.asset), consent);
+    }
+    this.benchmarks = Array.isArray(saved.benchmarks) ? [...saved.benchmarks] : [];
+    return true;
+  }
+
+  private save(): void {
+    if (!this.storage) return;
+    const saved: Saved = { downloaded: Object.fromEntries(this.downloaded), consents: Object.fromEntries(this.consents), benchmarks: this.benchmarks };
+    this.storage.setItem(this.storageKey, JSON.stringify(saved));
   }
 
   /** Whether the stem model is installed: without it the mock host's splits fail as the shell's do (`model_missing`). */
@@ -152,6 +201,7 @@ export class MockSetup implements SetupBridge {
     const info = this.info(asset);
     const entry: LicenseConsent = { asset, spdx, ...(info.license?.url ? { url: info.license.url } : {}), sha256: MODEL_SHA, accepted_at: new Date().toISOString() };
     this.consents.set(keyOf(asset), entry);
+    this.save();
     return entry;
   });
 
@@ -189,6 +239,7 @@ export class MockSetup implements SetupBridge {
       }
       done = Math.min(info.size, done + chunk);
       this.downloaded.set(key, Math.round(done));
+      this.save();
       if (fail && done >= info.size * 0.4) {
         this.running.delete(jobId);
         this.emit({ type: "provision.failed", job_id: jobId, asset: info.asset, error_code: "source_unreachable", message: `The download of ${info.name} stopped at ${Math.round((done / info.size) * 100)}%: the connection was reset. Retry resumes it.` });
@@ -207,6 +258,7 @@ export class MockSetup implements SetupBridge {
     const info = this.info(asset);
     if (!/\.(onnx|ort|zip)$/i.test(path)) throw new SetupError("checksum_mismatch", `${path} is not the ${info.name} file: its hash does not match the pinned one.`);
     this.downloaded.set(keyOf(asset), info.size);
+    this.save();
     queueMicrotask(() => this.emit({ type: "provision.done", job_id: jobId, asset, already_installed: false }));
   });
 
@@ -226,6 +278,7 @@ export class MockSetup implements SetupBridge {
   discard = (asset: Asset): Promise<void> => this.later(() => {
     const info = this.info(asset);
     if (this.state(info) === "partial") this.downloaded.delete(keyOf(asset));
+    this.save();
   });
 
   useSources = (path: string): Promise<void> => this.later(() => {
@@ -242,6 +295,7 @@ export class MockSetup implements SetupBridge {
       await sleep(this.latencyMs > 0 ? 2600 : 0);
       this.benchmarks = this.measure(modelId, this.failBenchmark);
       this.failBenchmark = false;
+      this.save();
     }
     const best = this.best()!;
     const crashed = this.benchmarks.find((one): one is Extract<Benchmark, { status: "failed" | "timeout" | "crashed" }> => one.status !== "ok");
@@ -258,6 +312,7 @@ export class MockSetup implements SetupBridge {
       await sleep(this.latencyMs > 0 ? 1800 : 0);
       this.benchmarks = this.measure(modelId, this.failBenchmark);
       this.failBenchmark = false;
+      this.save();
     }
     return this.benchmarks.filter((one) => one.provider === provider);
   };

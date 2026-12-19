@@ -80,10 +80,10 @@ pub fn neural(beats: &[f64], downbeats: &[f64], sound: &Stereo, dsp: Option<&Rhy
     let trust = fitted.map_or(0.0, |g| g.trust.clamp(0.0, 1.0));
     let (grid_beats, downbeat_index, bpm) = match fitted.filter(|g| g.trust >= SURE) {
         Some(g) => {
-            let first = (-g.origin / g.period).ceil() as i64;
-            let steady: Vec<f64> = (first..).map(|k| (g.origin + k as f64 * g.period) / RATE as f64).take_while(|at| *at < duration).collect();
+            let steady: Vec<(i64, f64)> = g.beats(duration).collect();
+            let first = steady.first().map_or(0, |(k, _)| *k);
             // `fit` puts the origin on the downbeat it was given: beat k = 0.
-            (steady, (-first).rem_euclid(i64::from(bar)) as u32, g.bpm())
+            (steady.into_iter().map(|(_, at)| at).collect(), (-first).rem_euclid(i64::from(bar)) as u32, g.bpm())
         }
         None => {
             let index = beats.iter().position(|b| *b == first_down).unwrap_or(0);

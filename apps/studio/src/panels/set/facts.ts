@@ -27,14 +27,16 @@ export function lineupSong(track: LibraryTrack): LineupSong {
   };
 }
 
-/** Why a lineup song cannot be placed yet, in words; null when it can be. */
+/** Why a lineup song cannot be placed yet, in words; null when it can be. A song without stems is placed and plays its full mix. */
 export function unusableReason(song: LineupSong): string | null {
   if (song.missing) return "File missing";
   if (!song.analysed) return "Not analysed";
   if (song.bpm === null) return "No beat grid";
-  if (!song.stems) return "No stems yet";
   return null;
 }
+
+/** A placeable song whose stems are not split: it plays its full mix (cuts and fades only) until a split gives it stems. */
+export const playsFullMix = (song: LineupSong): boolean => unusableReason(song) === null && !song.stems;
 
 /**
  * The planner's facts for a library track: the analysis result's grid, energy and length; stems `ready` with `modelId` when the library

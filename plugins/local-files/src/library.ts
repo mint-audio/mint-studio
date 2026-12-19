@@ -7,7 +7,7 @@ import { idOf, isInside, locate, rootIdOf } from "./paths.ts";
 import type { Located, Root } from "./paths.ts";
 import { IndexStore } from "./store.ts";
 import type { Change, RootRecord } from "./store.ts";
-import { formatOf, isAudio, readCover, readMeta } from "./tags.ts";
+import { changeToken, formatOf, isAudio, readCover, readMeta } from "./tags.ts";
 import { FolderWatcher, QUIET_MS } from "./watch.ts";
 
 const MAX_ID_LENGTH = 512;
@@ -329,11 +329,11 @@ export class LocalLibrary {
     if (!this.#current(live)) return undefined;
     for (let attempt = 0; ; attempt++) {
       const before = await stat(real, { bigint: true });
-      const token = `${before.mtimeNs}-${before.size}`;
+      const token = changeToken(before);
       if (root.files.get(rel)?.token === token) return this.#store.track(root, rel);
       const meta = await readMeta(real);
       const after = await stat(real, { bigint: true });
-      if (`${after.mtimeNs}-${after.size}` !== token && attempt < 2) continue;
+      if (changeToken(after) !== token && attempt < 2) continue;
       if (!this.#current(live)) return undefined;
       const change = this.#store.put(root, rel, token, Number(before.size), meta, new Date());
       if (change) this.#note(change, `${root.id}/${rel}`);

@@ -181,7 +181,7 @@ impl<T: Target> McpServer<T> {
             if self.options.has_grants {
                 tools.push(Tool {
                     name: "export",
-                    description: "Export for club, rekordbox XML, or render a track or set into a granted folder; returns {job} at once.",
+                    description: "Prepare a folder for rekordbox (club export), export rekordbox XML, or render a track or set into a granted folder; returns {job} at once.",
                     input_schema: json!({
                         "type": "object",
                         "additionalProperties": false,

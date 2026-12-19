@@ -108,6 +108,7 @@ fn summary(result: &AnalysisResult) -> BackendResult<AnalysisSummary> {
         json!({
             "bpm": result.bpm,
             "key": key,
+            "key_confidence": result.key.as_ref().map(|k| k.confidence.clamp(0.0, 1.0)),
             "energy": result.energy,
             "loudness_lufs": result.loudness.integrated_lufs,
             "grid_trust": result.grid.as_ref().map(|g| g.trust),

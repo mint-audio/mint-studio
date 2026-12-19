@@ -1,7 +1,8 @@
-import type { AnalysisBridge, AnalysisEvent, AnalysisResult, Loudness } from "../bridge/analysis";
+import type { AnalysisBridge, AnalysisEvent, AnalysisGrid, AnalysisResult, Loudness } from "../bridge/analysis";
 import {
   ALL_DECKS, EngineCommandError, STEM_NAMES, UI_PROTOCOL, type BeatGrid, type ClipCapturedEvent, type ControlValue, type DeckId, type DeviceCaps, type EngineBridge,
-  type EngineCommand, type EngineEvent, type EngineFeature, type EngineMessage, type LaunchMode, type OutputMode, type PadIndex, type Peak, type StemCacheRef, type StemName,
+  type EngineCommand, type EngineEvent, type EngineFeature, type EngineMessage, type LaunchMode, type OutputMode, type PadIndex, type Peak, type Quantize, type StemCacheRef,
+  type StemName,
 } from "../bridge/engine";
 import { HostError, type HostBridge, type MixRef, type StemJobEvent, type Track } from "../bridge/host";
 import { gridAsBeatGrid, LibraryError, type DeckCues, type LibraryBridge, type LibraryClip, type LibraryTrack, type Uid } from "../bridge/library";
@@ -184,8 +185,8 @@ export function applyEngineEvent(state: StudioState, event: EngineEvent): Studio
       return withSlot(state, event.deck, { grid: event.beat_grid });
     case "deck.loaded": {
       const slot = state.decks[event.deck];
-      // A ready deck that played its full mix and now has its stems is the switch to stems (`Studio.swapToStems`), loaded again where it
-      // stood: it stays ready, at its position, so its controls neither vanish nor move. A new load clears the last refusal.
+      // A ready deck that played its full mix and now has its stems is the switch to stems (`Studio.swapToStems`), attached in place: it
+      // stays ready, playing or not, at its position, so its controls neither vanish nor move. A new load clears the last refusal.
       const swap = slot.stage === "ready" && slot.transport.stems === null && event.model_id !== null;
       return withSlot(state, event.deck, {
         stage: slot.stage === "failed" ? slot.stage : swap ? "ready" : "loading",
@@ -193,7 +194,7 @@ export function applyEngineEvent(state: StudioState, event: EngineEvent): Studio
         stemsReady: event.model_id === null ? slot.stemsReady : null,
         transport: {
           ...slot.transport, durationFrames: event.duration_frames, sampleRate: event.sample_rate, bpm: event.bpm, beatsPerBar: event.beats_per_bar ?? 4,
-          epoch: event.epoch, positionFrame: swap ? slot.transport.positionFrame : 0, playing: false, trimDb: event.gain_db ?? slot.transport.trimDb, trackHash: event.track_hash,
+          epoch: event.epoch, positionFrame: swap ? slot.transport.positionFrame : 0, playing: swap && slot.transport.playing, trimDb: event.gain_db ?? slot.transport.trimDb, trackHash: event.track_hash,
           stems: event.model_id === null ? null : { track_hash: event.track_hash, model_id: event.model_id },
         },
       });
@@ -232,6 +233,12 @@ export interface StudioOptions {
    * analysis' own `gain_db` by default.
    */
   readonly autoGain?: (loudness: Loudness) => number | null;
+  /**
+   * The quantize preference: whether a deck starts with quantize on (sent as each new track's load is ready, on a deck with a grid) and
+   * the pad grid's launch quantize (sent once the engine is connected); answered once the preference is read. Without it the engine's
+   * own defaults stay.
+   */
+  readonly quantize?: () => Promise<{ readonly deck: boolean; readonly launch: Quantize }>;
 }
 
 /** A load waiting for its prep job: what the job's `prep.analysed` needs to load the full mix first (feature `mix_load`). */
@@ -244,10 +251,21 @@ interface PendingLoad {
   readonly ensured: Promise<LibraryTrack | null>;
   /** Settles true once the deck took the mix load; null until `prep.analysed` started one. */
   mix: Promise<boolean> | null;
+  /**
+   * Loads the full mix after all, when `prep.analysed` skipped it because the library has the stems split: a split on record may still
+   * not load (cache cleared, model removed), and the deck then plays the mix. Null when no mix load was skipped.
+   */
+  fallback: (() => Promise<boolean>) | null;
 }
 
 /** A deck's saved cues as `deck.load` takes them, when the engine keeps cues (protocol 1.2). */
 type StoredCues = Pick<Extract<EngineCommand, { cmd: "deck.load" }>, "cue_point" | "hot_cues" | "saved_loops">;
+
+/** Whether a deck's grid is the analysis grid: the same downbeat, bar and beats to a tenth of a millisecond. */
+export function sameGrid(grid: BeatGrid | null, analysed: AnalysisGrid): boolean {
+  return grid !== null && grid.downbeat_index === analysed.downbeat_index && (grid.beats_per_bar ?? analysed.beats_per_bar) === analysed.beats_per_bar
+    && grid.beats.length === analysed.beats.length && grid.beats.every((beat, at) => Math.abs(beat - analysed.beats[at]!) < 1e-4);
+}
 
 export class Studio {
   readonly state = new Store<StudioState>(initialState());
@@ -265,26 +283,23 @@ export class Studio {
   private readonly library: LibraryBridge;
   private readonly analysis: AnalysisBridge;
   private readonly autoGain: (loudness: Loudness) => number | null;
+  private readonly quantize: StudioOptions["quantize"];
   private readonly loads = new Map<DeckId, number>();
   /** Loads by prep job id, until the job ends. */
   private readonly pending = new Map<string, PendingLoad>();
   private readonly plays = new Map<DeckId, PlayInProgress>();
   /** Captures waiting for their `clip.captured`; each answers whether the event was its own. */
   private readonly captures = new Set<(event: ClipCapturedEvent) => boolean>();
-  /**
-   * Decks switching from their full mix to their stems, until the new load's `deck.ready`: the engine has no track on the deck in between,
-   * so deck commands sent meanwhile wait here instead of being refused (`deck_empty`, `deck_not_ready`).
-   */
-  private readonly swaps = new Map<DeckId, { readonly done: Promise<void>; readonly settle: () => void }>();
   private queueKey = 0;
   private stops: (() => void)[] = [];
 
-  constructor({ engine, host, library, analysis, clock, now, autoGain }: StudioOptions) {
+  constructor({ engine, host, library, analysis, clock, now, autoGain, quantize }: StudioOptions) {
     this.engine = engine;
     this.host = host;
     this.library = library;
     this.analysis = analysis;
     this.autoGain = autoGain ?? ((loudness) => loudness.gain_db);
+    this.quantize = quantize;
     this.clock = clock ?? (() => performance.now());
     this.now = now ?? (() => Date.now());
   }
@@ -360,7 +375,6 @@ export class Studio {
    * never a silent drop. Rejects with the `EngineCommandError` for callers that report it further (the command executor).
    */
   async run(command: EngineCommand): Promise<void> {
-    if ("deck" in command && command.cmd !== "deck.load" && command.cmd !== "deck.eject") await this.swaps.get(command.deck)?.done;
     try {
       await this.engine.send(command);
     } catch (error) {
@@ -485,8 +499,8 @@ export class Studio {
 
   /**
    * Loads a source track: prepares it (decode, analysis, split) and, when the engine takes mix loads (`mix_load`), plays its full mix as
-   * soon as `prep.analysed` names the file, then switches to the stems once they are split (at once on a paused deck, keeping the
-   * position; a playing deck offers the switch, `stemsReady`). Without `mix_load` it loads the stems when the split is done.
+   * soon as `prep.analysed` names the file, then switches to the stems in place once they are split, playing or paused. Without
+   * `mix_load` it loads the stems when the split is done.
    */
   async loadTrack(deck: DeckId, pluginId: string, track: Track): Promise<void> {
     const token = (this.loads.get(deck) ?? 0) + 1;
@@ -502,23 +516,18 @@ export class Studio {
         return null;
       },
     );
-    const load: PendingLoad = { deck, pluginId, track, current, ensured, mix: null };
+    const load: PendingLoad = { deck, pluginId, track, current, ensured, mix: null, fallback: null };
     this.pending.set(jobId, load);
     let prepared;
     try {
       prepared = await this.host.prepareTrack(pluginId, track, jobId);
     } catch (error) {
       this.pending.delete(jobId);
-      const mixed = await (load.mix ?? Promise.resolve(false));
+      const mixed = (await (load.mix ?? Promise.resolve(false))) || (await this.loadFallback(load));
       if (!current()) return;
       const failure: Failure = error instanceof HostError ? { component: error.pluginName, message: error.message } : { component: "Stems", message: messageOf(error) };
-      if (mixed) {
-        // The job is over: its progress no longer stands for a split under way.
-        this.state.update((state) => ({
-          ...withSlot(state, deck, { splitFailure: failure, jobId: null }),
-          announcement: `Deck ${letter(deck)} keeps playing the full mix: ${failure.component}, ${failure.message}`,
-        }));
-      } else this.failLoad(deck, track, failure);
+      if (mixed) this.playMixInstead(deck, failure);
+      else this.failLoad(deck, track, failure);
       return;
     }
     this.pending.delete(jobId);
@@ -526,9 +535,7 @@ export class Studio {
     if (!current()) return;
     // A mix the engine has not made ready yet has no position or trim to keep: the stems load in its place.
     if (mixed && this.state.get().decks[deck].stage === "ready") {
-      this.state.update((state) => withSlot(state, deck, { stemsReady: prepared.stems }));
-      if (this.state.get().decks[deck].transport.playing) this.announce(`Deck ${letter(deck)}: stems are ready. Pause the deck to switch to them.`);
-      else await this.swapToStems(deck);
+      await this.swapToStems(deck, prepared.stems);
       return;
     }
     try {
@@ -542,8 +549,26 @@ export class Studio {
       await this.engine.send(this.loadCommand(deck, { stems: prepared.stems }, prepared.track, grid, analysis, stored));
     } catch (error) {
       if (!current()) return;
-      this.failLoad(deck, track, error instanceof EngineCommandError ? { component: "Engine", message: error.message } : { component: "Stems", message: messageOf(error) });
+      const failure: Failure = error instanceof EngineCommandError ? { component: "Engine", message: error.message } : { component: "Stems", message: messageOf(error) };
+      if (!mixed && (await this.loadFallback(load)) && current()) this.playMixInstead(deck, failure);
+      else if (current()) this.failLoad(deck, track, failure);
     }
+  }
+
+  /** Runs a pending load's skipped mix load (`PendingLoad.fallback`), once; false when none was skipped or the deck did not take it. */
+  private async loadFallback(load: PendingLoad): Promise<boolean> {
+    const fallback = load.fallback;
+    load.fallback = null;
+    return fallback ? fallback() : false;
+  }
+
+  /** The stems of a deck that plays its full mix could not load: the deck keeps the mix and says why. */
+  private playMixInstead(deck: DeckId, failure: Failure): void {
+    // The job is over: its progress no longer stands for a split under way.
+    this.state.update((state) => ({
+      ...withSlot(state, deck, { splitFailure: failure, jobId: null }),
+      announcement: `Deck ${letter(deck)} plays the full mix: ${failure.component}, ${failure.message}`,
+    }));
   }
 
   private failLoad(deck: DeckId, track: Track, failure: Failure): void {
@@ -573,11 +598,15 @@ export class Studio {
   }
 
   /** `prep.analysed` of a pending load: loads the full mix while the split runs. Settles whether the deck took it. */
-  private async loadMix(load: PendingLoad, event: Extract<StemJobEvent, { type: "prep.analysed" }>, mix: MixRef): Promise<boolean> {
+  private async loadMix(load: PendingLoad, event: Extract<StemJobEvent, { type: "prep.analysed" }>, mix: MixRef, skipSplit = true): Promise<boolean> {
     const { deck, current } = load;
     const entry = await load.ensured;
-    // The library knows the stems are split: they load at once, so the mix would only be decoded to be replaced.
-    if (!current() || entry?.flags.has_stems) return false;
+    if (!current()) return false;
+    // The library knows the stems are split: they load at once, so the mix would only be decoded to be replaced. It stays the fallback.
+    if (skipSplit && entry?.flags.has_stems) {
+      load.fallback = () => this.loadMix(load, event, mix, false);
+      return false;
+    }
     const trackUid = entry?.uid ?? null;
     const [stored, override] = await Promise.all([this.storedCues(trackUid), trackUid ? this.library.gridGet(trackUid).catch(() => null) : null]);
     if (!current()) return false;
@@ -595,52 +624,23 @@ export class Studio {
   }
 
   /**
-   * Switches a deck that plays its full mix to its split stems (`stemsReady`, or `stems` a split elsewhere made) by loading it again at
-   * the same position, with its grid, trim, cues, loops, edit and tempo. The engine never swaps material under a playing deck, so a
-   * playing deck is refused with a notice. Answers whether the engine took the load.
+   * Switches a deck that plays its full mix to its split stems (`stems`, or `stemsReady` from a switch the engine refused), playing or
+   * paused: `deck.load` with the stems of the same track attaches them in place (docs/engine-protocol.md, Attaching the stems), so the
+   * playhead, transport, epoch, grid, cues, loops, edit, tempo and sync stay and no `deck.ready` follows; `deck.loaded` names the model.
+   * A refusal keeps the stems as `stemsReady` for another try. Answers whether the engine took the load.
    */
   async swapToStems(deck: DeckId, stems?: StemCacheRef): Promise<boolean> {
     const slot = this.state.get().decks[deck];
     const target = stems ?? slot.stemsReady;
     if (!target || !slot.track || !slot.pluginId) return false;
-    if (slot.transport.playing) {
-      this.fail("Engine", `Deck ${letter(deck)} is playing: pause it to switch to its stems.`);
-      return false;
-    }
-    const { transport, grid } = slot;
-    const at = this.livePosition(deck);
-    const cues: StoredCues = this.state.get().features.length === 0 ? {} : {
-      ...(slot.cuePoint !== null ? { cue_point: { ms: Math.round(slot.cuePoint * 1000) } } : {}),
-      hot_cues: Object.entries(slot.cues).map(([index, seconds]) => ({ index: Number(index), position: { ms: Math.round(seconds * 1000) } })),
-      ...(this.has("saved_loops") ? { saved_loops: Object.entries(slot.savedLoops).map(([index, loop]) => ({ index: Number(index), start: { ms: loop.startMs }, beats: loop.beats })) } : {}),
-    };
-    const { saved_loops: loops, ...rest } = cues;
     this.state.update((state) => withSlot(state, deck, { stemsReady: null, splitFailure: null }));
-    this.settleSwap(deck);
-    let settle!: () => void;
-    const done = new Promise<void>((resolve) => { settle = resolve; });
-    this.swaps.set(deck, { done, settle });
-    const loaded = await this.command({
-      cmd: "deck.load", deck, track: { plugin_id: slot.pluginId, track_id: slot.track.id }, stems: target, ...(grid ? { beat_grid: grid } : {}), prepare: true,
-      start: { ms: Math.round(at * 1000) }, ...(this.has("trim") ? { gain_db: transport.trimDb } : {}), ...rest,
-      ...(grid && loops ? { saved_loops: loops } : {}), ...(grid && slot.edit && this.has("edit_list") ? { edit: slot.edit.regions } : {}),
-    });
+    const loaded = await this.command({ cmd: "deck.load", deck, track: { plugin_id: slot.pluginId, track_id: slot.track.id }, stems: target });
     if (!loaded) {
-      this.settleSwap(deck);
       this.state.update((state) => withSlot(state, deck, { stemsReady: target }));
       return false;
     }
-    if (transport.tempoRatio !== 1) await this.command({ cmd: "deck.tempo", deck, ratio: transport.tempoRatio });
-    if (transport.pitchSemitones !== 0) await this.command({ cmd: "deck.pitch", deck, semitones: transport.pitchSemitones });
-    if (transport.keylock) await this.command({ cmd: "deck.keylock", deck, on: true });
     this.announce(`Deck ${letter(deck)} switched to its stems.`);
     return true;
-  }
-
-  /** Lets the deck commands waiting on a switch to stems go (`swaps`). */
-  private settleSwap(deck: DeckId): void {
-    this.swaps.get(deck)?.settle();
-    this.swaps.delete(deck);
   }
 
   /** Names the edit list a deck plays (the stored version it came from), after its `deck.edit.set`. */
@@ -655,7 +655,6 @@ export class Studio {
 
   async eject(deck: DeckId): Promise<void> {
     this.loads.set(deck, (this.loads.get(deck) ?? 0) + 1);
-    this.settleSwap(deck);
     this.recordPlay(deck, false);
     this.state.update((state) => withSlot(state, deck, emptySlot()));
     if (this.state.get().connection === "connected") await this.command({ cmd: "deck.eject", deck });
@@ -722,10 +721,15 @@ export class Studio {
         .cuesSaveDeck({ track, cues_changed: event, ...(grid ? { beat_grid: grid } : {}) })
         .catch((error: unknown) => this.fail("Library", `Cues on deck ${letter(event.deck)} were not saved. ${messageOf(error)}`));
     } else if (event.event === "deck.beatgrid.changed") {
-      // A reset returns the deck to the grid it loaded with: the stored override goes, and the library falls back to the analysis grid.
+      // A reset returns the deck to the grid it loaded with: the stored override goes, and the library falls back to the analysis grid. So
+      // does a change that lands back on the analysis grid (undoing the only edit): keeping an override equal to it would still read "edited".
       const track = this.uidOf(event.deck);
       if (!track) return;
-      const saved = event.reason === "reset" ? this.library.gridClear(track) : this.library.gridSaveDeck({ track, beat_grid: event.beat_grid });
+      const hash = this.state.get().decks[event.deck].transport.trackHash;
+      const analysed: Promise<AnalysisResult | null> = event.reason === "reset" || !hash ? Promise.resolve(null) : this.analysis.result(hash, { effective: false }).catch(() => null);
+      const saved = analysed.then<unknown>((result) => event.reason === "reset" || (result?.grid && sameGrid(event.beat_grid, result.grid))
+        ? this.library.gridClear(track)
+        : this.library.gridSaveDeck({ track, beat_grid: event.beat_grid }));
       saved.catch((error: unknown) =>
         this.fail("Library", error instanceof LibraryError && error.code === "grid_locked"
           ? `Grid is locked: the change on deck ${letter(event.deck)} plays but is not saved. Unlock the grid to keep it.`
@@ -734,11 +738,20 @@ export class Studio {
     }
   }
 
+  /** Turns a newly loaded deck's quantize to the preference, when the deck has a grid to quantize to and differs from it. */
+  private async startQuantize(deck: DeckId, epoch: number): Promise<void> {
+    if (!this.quantize || !this.has("quantized_seek")) return;
+    const { deck: on } = await this.quantize();
+    const slot = this.state.get().decks[deck];
+    if (slot.stage === "ready" && slot.grid && slot.transport.epoch === epoch && slot.transport.quantize !== on) await this.command({ cmd: "deck.quantize", deck, on });
+  }
+
   private async handshake(): Promise<void> {
     if (!(await this.command({ cmd: "hello", protocol: { ...UI_PROTOCOL } }))) return;
     await this.command({ cmd: "state.subscribe", id: "ui", paths: SUBSCRIPTION_PATHS, rate_hz: 30 });
     if (this.state.get().features.length > 0) await this.command({ cmd: "state.subscribe", id: "ui-12", paths: SUBSCRIPTION_PATHS_12, rate_hz: 30 });
     if (this.has("fx_catalog")) await this.command({ cmd: "fx.catalog.query" });
+    if (this.quantize && this.has("pad_grid")) await this.command({ cmd: "grid.quantize", value: (await this.quantize()).launch });
     await this.command({ cmd: "capabilities.query" });
   }
 
@@ -748,10 +761,7 @@ export class Studio {
         this.state.update((state) => ({ ...state, connection: "connected", disconnectReason: null }));
         void this.handshake();
       } else {
-        for (const deck of ALL_DECKS) {
-          this.settleSwap(deck);
-          this.recordPlay(deck, false);
-        }
+        for (const deck of ALL_DECKS) this.recordPlay(deck, false);
         this.meter.set(null);
         this.state.update((state) => ({ ...initialState(), connection: "disconnected", disconnectReason: message.reason, queue: state.queue }));
       }
@@ -779,7 +789,8 @@ export class Studio {
       for (const waiter of [...this.captures]) if (waiter(event)) this.captures.delete(waiter);
     }
     this.state.update((state) => applyEngineEvent(state, event));
-    if (event.event === "deck.ready") this.settleSwap(event.deck);
+    // A switch to stems has no deck.ready: the deck keeps the quantize the DJ left it with.
+    if (event.event === "deck.ready") void this.startQuantize(event.deck, event.epoch);
     if (event.event === "deck.loaded" && event.model_id !== null) this.fetchWaveform({ track_hash: event.track_hash, model_id: event.model_id });
     this.persist(event);
   }

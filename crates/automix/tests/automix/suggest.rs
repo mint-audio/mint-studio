@@ -1,7 +1,6 @@
 //! What `suggest` promises: ranking by the contract's parts on a fictional set, skipping, determinism and readable reasons.
-mod support;
 use mint_studio_automix::*;
-use support::*;
+use crate::support::*;
 
 fn key(tonic: u8, mode: Mode) -> Option<Key> {
     Some(Key { tonic, mode })

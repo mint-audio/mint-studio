@@ -16,6 +16,8 @@ Implemented in `src/bridge/tauriEngine.ts`.
 
 Events: `engine://status`, `engine://batch`.
 
+Recordings: every engine the shell opens (at start and on `engine_reconnect`) first gets the shell's own `record.configure` (`client: "ui"`, `seq: 0`, whose `ack` the webview's counter, starting at 1, never waits on) naming the recordings folder: `<Music>/Mint Studio/Recordings`, or `<app data>/recordings` without a music folder or with `MINT_STUDIO_DATA_DIR` set, until an `engine_send` `record.configure` names another folder the user chose (the default folder is accepted too), which a reconnected engine then keeps. `engine_send` makes that folder before a `record.start` without `path` and rejects the command, naming the folder, when it cannot. So `record.progress` `path` is absolute, and `system_reveal` shows files in the default folder.
+
 ## Plugins (docs/plugin-api.md)
 
 Implemented in `src/bridge/tauriHost.ts`.

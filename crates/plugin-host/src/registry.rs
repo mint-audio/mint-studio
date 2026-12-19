@@ -288,6 +288,16 @@ impl Registry {
         self.slot(id).ok().map(|s| s.runtime().settings.clone())
     }
 
+    /// The folder an installed plugin was loaded from.
+    pub fn plugin_dir(&self, id: &str) -> Option<PathBuf> {
+        self.slot(id).ok().map(|s| s.runtime().dir.clone())
+    }
+
+    /// Whether the state file holds any choice for the plugin: none on its first run.
+    pub fn has_saved(&self, id: &str) -> bool {
+        self.state.get(id).is_some()
+    }
+
     /// What the state file records for the plugin, including folders that were unavailable at startup.
     pub fn saved(&self, id: &str) -> SavedPlugin {
         self.state.get(id).unwrap_or_default()

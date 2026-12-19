@@ -46,6 +46,8 @@ pub enum Command {
     Analyze(AnalyzeArgs),
     #[command(subcommand)]
     Stems(StemsCommand),
+    #[command(subcommand)]
+    Source(SourceCommand),
     /// Rank tracks to play next (library.suggest).
     Suggest(SuggestArgs),
     #[command(subcommand)]
@@ -258,6 +260,14 @@ pub enum StemsCommand {
     },
     /// Split tracks or files into stems (stems.split).
     Split(SplitArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SourceCommand {
+    /// Give a source plugin a folder to read, as the app's folder picker does (library.source.grant; needs the app).
+    Grant { plugin_id: String, dir: PathBuf },
+    /// Take a granted folder from a source plugin (library.source.revoke; needs the app).
+    Revoke { plugin_id: String, dir: PathBuf },
 }
 
 #[derive(Args, Debug)]

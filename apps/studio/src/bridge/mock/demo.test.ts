@@ -7,7 +7,9 @@ import type { AnalysisEvent } from "../analysis";
 import type { LibraryEvent, LibraryJobEvent } from "../library";
 import type { ProvisionEvent } from "../setup";
 import { MockAnalysis } from "./analysis";
-import { demoCatalog } from "./catalog";
+import type { StemJobEvent } from "../host";
+import { createMockBridges } from "../index";
+import { demoCatalog, sourceTrack } from "./catalog";
 import { MockLibrary } from "./library";
 import { MockSetup } from "./setup";
 
@@ -147,12 +149,37 @@ describe("demo collection", () => {
     expect(end.counts!.seen).toBe(end.total);
   });
 
+  it("starts a first run empty: the first Local files scan adds the folder's songs, none analysed or split, and a reload keeps them", async () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
+    const fresh = () => new MockLibrary({ latencyMs: 0, demo: true, firstRun: true, storage });
+    const library = fresh();
+    expect((await library.tracksQuery({ limit: 1 })).total).toBe(0);
+    expect((await library.cratesTree()).nodes).toEqual([]);
+    const { end } = await jobEnd(library, () => library.scanStart({ plugin_id: "org.mint.source.local-files" }));
+    const local = demoCatalog().filter((entry) => entry.plugin_id === "org.mint.source.local-files" && !entry.missing).length;
+    expect(end).toMatchObject({ state: "done", total: local, counts: { seen: local, added: local, updated: 0, unchanged: 0, missing: 0 } });
+    const unanalysed = { match: "all" as const, rules: [{ field: "analyzed" as const, op: "is" as const, value: false }] };
+    expect((await library.tracksQuery({ limit: 1 })).total).toBe(local);
+    expect((await library.tracksQuery({ limit: 1, filter: unanalysed })).total).toBe(local);
+    const analysis = new MockAnalysis({ latencyMs: 0, library, demo: true, firstRun: true, storage });
+    const first = demoCatalog().find((entry) => entry.plugin_id === "org.mint.source.local-files" && entry.analysed && entry.hasStems)!;
+    expect(await analysis.result(first.hash)).toBeNull();
+    await expect(analysis.waveformStems(first.hash, "htdemucs")).rejects.toMatchObject({ code: "stems_not_ready" });
+    // The demo's own saved changes stay apart, and a reload keeps what the scan added: the next scan adds nothing.
+    await wait();
+    expect((await new MockLibrary({ latencyMs: 0, demo: true, storage }).tracksQuery({ limit: 1 })).total).toBe(demoCatalog().length);
+    const again = fresh();
+    expect((await again.tracksQuery({ limit: 1 })).total).toBe(local);
+    expect((await jobEnd(again, () => again.scanStart({ plugin_id: "org.mint.source.local-files" }))).end).toMatchObject({ counts: { added: 0 } });
+  });
+
   it("writes rekordbox and club export reports the report reader returns", async () => {
     const library = demo();
     const imported = (await jobEnd(library, () => library.rekordboxImport({ path: "/home/dj/rekordbox.xml" }))).end;
     const report = await library.reportRead(imported.report!);
     expect(valid("rekordbox-report", report)).toBe("valid");
-    expect((await library.cratesTree()).nodes.some((node) => node.name === "rekordbox import")).toBe(true);
+    expect((await library.cratesTree()).nodes.some((node) => /^rekordbox \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(node.name))).toBe(true);
     const { nodes } = await library.cratesTree();
     const scope = { nodes: [nodes.find((node) => node.name === "Glasshouse Friday")!.uid, nodes.find((node) => node.name === "Missing files")!.uid] };
     const club = (await jobEnd(library, () => library.clubExport({ target: "/media/USB stick", scope, render_edits: true }))).end;
@@ -169,6 +196,51 @@ describe("demo collection", () => {
     await expect(library.clubExport({ target: "stick", scope })).rejects.toMatchObject({ code: "target_invalid" });
     const xml = (await jobEnd(library, () => library.rekordboxExport({ path: "/home/dj/out.xml", scope: "all" }))).end;
     expect(valid("rekordbox-report", await library.reportRead(xml.report!))).toBe("valid");
+    // A saved set exports as one playlist of its songs' tracks; selected tracks export without one.
+    const { uid: set } = (await library.setsList()).sets[0]!;
+    const songs = (await library.setsGet(set)).arrangement.songs;
+    const fromSet = await library.reportRead((await jobEnd(library, () => library.rekordboxExport({ path: "/home/dj/set.xml", scope: { set } }))).end.report!);
+    expect(fromSet).toMatchObject({ counts: { tracks: new Set(songs.map((song) => song.track_hash)).size } });
+    const [one] = (await library.tracksQuery({ limit: 1 })).tracks;
+    const picked = await library.reportRead((await jobEnd(library, () => library.rekordboxExport({ path: "/home/dj/one.xml", scope: { tracks: [one!.uid] } }))).end.report!);
+    expect(picked).toMatchObject({ counts: { tracks: 1 } });
+  });
+
+  it("round-trips rekordbox: the import counts what it stored, and relinked imports export as files", async () => {
+    const library = demo();
+    const imported = (await jobEnd(library, () => library.rekordboxImport({ path: "/home/dj/rekordbox.xml" }))).end;
+    const report = await library.reportRead(imported.report!);
+    if (!("direction" in report)) throw new Error("not a rekordbox report");
+    const { nodes } = await library.cratesTree();
+    const promos = nodes.find((node) => node.name === "Promos")!;
+    const created = (await library.tracksQuery({ limit: 50, scope: { crate: promos.uid } })).tracks;
+    expect(created).toHaveLength(report.counts.tracks_created);
+    const cues = (await Promise.all(created.map((track) => library.cuesGet(track.uid)))).flatMap((stored) => stored.cues);
+    const grids = (await Promise.all(created.map((track) => library.gridGet(track.uid)))).filter((grid) => grid !== null);
+    expect(report.counts).toMatchObject({
+      hot_cues: cues.filter((cue) => cue.kind === "hot").length, memory_cues: cues.filter((cue) => cue.kind === "memory").length, grids: grids.length,
+    });
+    expect(report.counts.hot_cues).toBeGreaterThan(0);
+    const imports = nodes.filter((node) => node.parent === report.into_folder);
+    let entries = 0;
+    for (const node of imports) entries += (await library.tracksQuery({ limit: 500, scope: { crate: node.uid } })).total;
+    expect(report.counts.playlist_entries).toBe(entries);
+    for (const track of created) await library.tracksRelocate({ uid: track.uid, plugin_id: "app.mint.studio.file", track_id: `/home/dj/Music/${track.meta.title}.mp3` });
+    const all = [];
+    for (let cursor: string | null | undefined; cursor !== null;) {
+      const page = await library.tracksQuery({ limit: 500, ...(cursor ? { cursor } : {}) });
+      all.push(...page.tracks);
+      cursor = page.next;
+    }
+    const total = all.length;
+    const remote = all.filter((track) => !track.locations.some((one) => one.plugin_id === "app.mint.studio.file" || one.file)).length;
+    const xml = await library.reportRead((await jobEnd(library, () => library.rekordboxExport({ path: "/home/dj/out.xml", scope: "all" }))).end.report!);
+    if (!("direction" in xml)) throw new Error("not a rekordbox report");
+    expect(xml.counts.tracks).toBe(total - remote);
+    expect(xml.lost.find((one) => one.what === "remote_tracks")?.count ?? 0).toBe(remote);
+    expect(xml.counts.hot_cues).toBeGreaterThanOrEqual(report.counts.hot_cues);
+    const relinked = (await library.tracksGet(created.map((track) => track.uid))).tracks;
+    expect(relinked.every((track) => !track.flags.missing && track.locations[0]!.file?.path === track.locations[0]!.track_id)).toBe(true);
   });
 
   it("records plays into a session and counts plays of 30 s or more", async () => {
@@ -259,5 +331,38 @@ describe("demo setup", () => {
     expect(valid("stem-first-run", first)).toBe("valid");
     expect(first).toMatchObject({ selected: { provider: "directml" }, fallback_from: { provider: "cuda", error_code: "provider_crashed" } });
     expect((await setup.plan({ analysis: false })).benchmark_needed).toBe(false);
+  });
+
+  it("keeps a first run's installed models, licence consents and benchmark across a reload, beside the library", async () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
+    const first = createMockBridges({ latencyMs: 0, demo: true, firstRun: true, storage, splitMs: 0 });
+    expect(first.mock.setup.stemModelInstalled()).toBe(false);
+    const plan = await first.setup.plan({ analysis: true });
+    const key = plan.steps.find((step) => step.state === "needs_consent")!;
+    await first.setup.recordConsent(key.asset, key.license!.spdx);
+    for (const step of plan.steps) await first.setup.install(`i-${step.asset.id}`, step.asset, { acceptUnverifiedLicense: false });
+    await wait(5);
+    await first.setup.firstRun("htdemucs");
+    expect(first.mock.setup.stemModelInstalled()).toBe(true);
+    // A split on this page load: the library marks it, and the next page load finds it in the stem cache.
+    await jobEnd(first.mock.library, () => first.library.scanStart({ plugin_id: "org.mint.source.local-files" }));
+    const entry = demoCatalog().find((one) => one.plugin_id === "org.mint.source.local-files" && !one.missing)!;
+    await first.host.prepareTrack(entry.plugin_id, sourceTrack(entry), "split-1");
+    await wait(5);
+    expect((await first.library.tracksLookup({ plugin_id: entry.plugin_id, track_id: entry.track_id })).flags.has_stems).toBe(true);
+
+    const again = createMockBridges({ latencyMs: 0, demo: true, firstRun: true, storage, splitMs: 0 });
+    expect(again.mock.setup.stemModelInstalled()).toBe(true);
+    const status = await again.setup.status();
+    expect([...status.models, ...status.analysis_models].every((model) => model.state === "installed")).toBe(true);
+    expect(await again.setup.consent(key.asset)).toMatchObject({ spdx: key.license!.spdx });
+    expect((await again.setup.plan({ analysis: true })).benchmark_needed).toBe(false);
+    const events: StemJobEvent[] = [];
+    again.host.onStemJob((event) => events.push(event));
+    await again.host.prepareTrack(entry.plugin_id, sourceTrack(entry), "split-2");
+    expect(events).toContainEqual(expect.objectContaining({ type: "stems.done", cached: true }));
+    // The demo (not a first run) keeps its own.
+    expect(createMockBridges({ latencyMs: 0, demo: true, storage }).mock.setup.stemModelInstalled()).toBe(true);
   });
 });

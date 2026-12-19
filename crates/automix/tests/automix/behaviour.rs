@@ -1,7 +1,6 @@
 //! What `plan`, `validate` and `compile` promise beyond the schemas: determinism, locks, diagnostics.
-mod support;
 use mint_studio_automix::*;
-use support::*;
+use crate::support::*;
 
 fn live() -> CompileOptions {
     CompileOptions::new(48_000, Playback::Live)
@@ -46,14 +45,78 @@ fn another_seed_gives_another_set() {
 fn nothing_usable_is_an_error() {
     let mut request = request(3, 1);
     for t in &mut request.tracks {
-        t.stems = Stems { state: StemState::Pending, model_id: None };
+        let bpm = t.bpm;
+        t.bpm = bpm * 1.5;
     }
     assert_eq!(plan(&request), Err(Error::NoUsableTrack));
-    let mut one = support::request(3, 1);
-    one.tracks[0].stems = Stems { state: StemState::Absent, model_id: None };
-    let arrangement = plan(&one).unwrap();
-    assert!(arrangement.diagnostics.iter().any(|d| d.code == Code::StemsMissing && d.track.as_ref() == Some(&one.tracks[0].track)));
-    assert!(arrangement.songs.iter().all(|s| s.track != one.tracks[0].track));
+    let message = Error::NoUsableTrack.to_string();
+    assert!(message.contains("beat grid") && message.contains("Analyse the songs again") && message.contains("plan again"), "the refusal names the fix: {message}");
+    assert!(!message.contains("stems"), "stems are not needed to plan: {message}");
+}
+
+#[test]
+fn songs_without_stems_play_their_full_mix_with_cuts_and_fades() {
+    let mut request = request(6, 4);
+    for t in &mut request.tracks {
+        t.stems = Stems { state: if t.track.track_id.ends_with('1') { StemState::Pending } else { StemState::Absent }, model_id: None };
+    }
+    request.tracks[2].stems = Stems { state: StemState::Ready, model_id: Some("htdemucs".into()) };
+    let a = plan(&request).unwrap();
+    assert!(a.songs.len() >= 3, "{:?}", a.diagnostics);
+    assert!(!a.has_errors(), "{:?}", a.diagnostics);
+    for t in request.tracks.iter().filter(|t| t.stems.state != StemState::Ready) {
+        assert!(a.diagnostics.iter().any(|d| d.code == Code::StemsMissing && d.severity == Severity::Info && d.track.as_ref() == Some(&t.track)), "{} is told it plays its full mix", t.track.track_id);
+    }
+    for song in &a.songs {
+        let track = request.tracks.iter().find(|t| t.track == song.track).unwrap();
+        let lanes: Vec<Stem> = a.lanes.iter().filter(|l| l.song == song.id).map(|l| l.stem).collect();
+        if track.stems.state == StemState::Ready {
+            assert_eq!(song.model_id.as_deref(), Some("htdemucs"));
+            assert_eq!(lanes, Stem::ALL);
+        } else {
+            assert_eq!(song.model_id, None);
+            assert_eq!(lanes, [Stem::Rest], "a full-mix song has one lane");
+        }
+    }
+    let stems = |id: &str| a.songs.iter().find(|s| s.id == id).unwrap().model_id.is_some();
+    for t in &a.transitions {
+        if !(stems(&t.from_song) && stems(&t.to_song)) {
+            assert!(matches!(t.kind, TransitionKind::Fade | TransitionKind::Cut), "{:?} joins a full-mix song", t.kind);
+        }
+    }
+    // The plan follows the arrangement schema; a mix-only song loads its file and fades on the mixer's deck gain.
+    assert_valid(&validator("automix-arrangement"), &serde_json::to_value(&a).unwrap(), "arrangement");
+    let mix_song = a.songs.iter().find(|s| s.model_id.is_none()).unwrap();
+    let e = compile(&a, &request.tracks, &live()).unwrap_err();
+    assert!(matches!(&e, Error::Unplayable(d) if d.iter().any(|d| d.code == Code::StemsMissing)), "{e:?}");
+    let mut options = live();
+    options.mix_files = request.tracks.iter().map(|t| (t.track_hash.clone(), format!("/music/{}.flac", t.track.track_id))).collect();
+    let commands = compile(&a, &request.tracks, &options).unwrap();
+    let schema = validator("engine-command");
+    for (seq, c) in commands.iter().enumerate() {
+        assert_valid(&schema, &serde_json::to_value(c.wire(seq as u64)).unwrap(), &format!("command {seq}"));
+    }
+    let load = commands.iter().find_map(|c| match &c.command {
+        Command::Load { deck, track, stems, mix, .. } if *track == mix_song.track => Some((*deck, stems.clone(), mix.clone())),
+        _ => None,
+    });
+    let (deck, stems_ref, mix_ref) = load.unwrap();
+    assert_eq!((stems_ref, mix_ref), (None, Some(MixRef { path: format!("/music/{}.flac", mix_song.track.track_id), track_hash: mix_song.track_hash.clone() })));
+    let on_deck = |c: &&ScheduledCommand| match &c.command {
+        Command::StemGain { deck: d, .. } | Command::DeckGain { deck: d, .. } => *d == deck,
+        _ => false,
+    };
+    let first = commands.iter().position(|c| matches!(&c.command, Command::Load { track, .. } if *track == mix_song.track)).unwrap();
+    let until = commands.iter().skip(first).position(|c| matches!(c.command, Command::Eject { deck: d } if d == deck)).unwrap() + first;
+    let gains: Vec<&ScheduledCommand> = commands[first..=until].iter().filter(on_deck).collect();
+    assert!(gains.len() > 2 && gains.iter().all(|c| matches!(c.command, Command::DeckGain { .. })), "a mix-only deck takes no stem gain");
+    assert!(matches!(commands[until + 1..].iter().find(on_deck).map(|c| &c.command), Some(Command::DeckGain { gain, .. }) if *gain == 1.0), "the deck is back at unity after the song");
+
+    // A stem lane on a full-mix song cannot play.
+    let mut wrong = a.clone();
+    let lane = wrong.lanes.iter_mut().find(|l| l.song == mix_song.id).unwrap();
+    lane.stem = Stem::Drums;
+    assert!(validate(&wrong, &request.tracks, &live()).iter().any(|d| d.code == Code::InvalidArrangement && d.severity == Severity::Error));
 }
 
 #[test]

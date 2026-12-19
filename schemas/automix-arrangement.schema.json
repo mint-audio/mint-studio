@@ -73,13 +73,13 @@
     },
     "song": {
       "type": "object",
-      "required": ["id", "track", "track_hash", "model_id", "at_beat", "start_beat", "beats", "counting", "shift_semitones", "locked", "origin"],
+      "required": ["id", "track", "track_hash", "at_beat", "start_beat", "beats", "counting", "shift_semitones", "locked", "origin"],
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "track": { "$ref": "#/$defs/trackRef" },
         "track_hash": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/trackHash" },
-        "model_id": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId" },
+        "model_id": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId", "description": "Absent on a full-mix song (plays its unsplit track on a mix-only deck), docs/automix.md Full-mix songs." },
         "at_beat": { "type": "number", "minimum": 0, "description": "Mix beat where the song's start_beat lands." },
         "start_beat": { "type": "number", "minimum": 0, "description": "Track beat (engine deck beat, from the grid's first beat) the song starts from." },
         "beats": { "type": "number", "exclusiveMinimum": 0, "description": "Mix beats the song stays on a deck." },

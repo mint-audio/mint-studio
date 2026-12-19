@@ -7,7 +7,7 @@ import { AutomixError, type AutomixArrangement, type AutomixBridge, type Automix
 import type { TransitionKind } from "../suggest";
 
 type Origin = "auto" | "user";
-interface Song { id: string; track: { plugin_id: string; track_id: string }; track_hash: string; model_id: string; at_beat: number; start_beat: number; beats: number; counting: 0.5 | 1 | 2; shift_semitones: number; locked: boolean; origin: Origin }
+interface Song { id: string; track: { plugin_id: string; track_id: string }; track_hash: string; model_id?: string; at_beat: number; start_beat: number; beats: number; counting: 0.5 | 1 | 2; shift_semitones: number; locked: boolean; origin: Origin }
 interface Lane { id: string; song: string; stem: StemName }
 interface Part { id: string; lane: string; at_beat: number; beats: number; gain: number; rise: number; fall: number; muted: boolean; locked: boolean; origin: Origin }
 interface Transition { id: string; kind: TransitionKind; from_song: string; to_song: string; at_beat: number; beats: number; locked: boolean; origin: Origin }
@@ -119,11 +119,14 @@ export function planArrangement(request: Parameters<AutomixBridge["plan"]>[0]): 
   const excluded = base?.excluded ?? [];
   const diagnostics: AutomixDiagnostic[] = [];
   const offered = request.tracks.filter((track) => !excluded.some((ref) => sameTrack(ref, track.track)));
+  // A track without ready stems is placed as a full-mix song: it plays its unsplit track, so its changes are cuts and fades (docs/automix.md).
   for (const track of offered) {
-    if (track.stems.state !== "ready") diagnostics.push({ code: "stems_missing", severity: "warning", message: `${track.title ?? track.track.track_id} has no stems yet: split it to place it.`, ref: track.track.track_id });
+    if (track.stems.state !== "ready") {
+      diagnostics.push({ code: "stems_missing", severity: "info", message: `The stems of ${track.title ?? track.track.track_id} are not split, so it plays its full mix and only cuts and fades.`, ref: track.track.track_id });
+    }
   }
-  const usable = offered.filter((track) => track.stems.state === "ready" && track.beats.length >= SHORTEST);
-  if (usable.length === 0) throw new AutomixError("no_usable_track", "No song in the lineup has stems and a beat grid yet.", diagnostics);
+  const usable = offered.filter((track) => track.beats.length >= SHORTEST);
+  if (usable.length === 0) throw new AutomixError("no_usable_track", "No song in the lineup has a beat grid yet.", diagnostics);
   const byTrack = (song: { track: { plugin_id: string; track_id: string } }) => usable.find((one) => sameTrack(one.track, song.track));
   const bpb = usable[0]!.beats_per_bar;
 
@@ -169,7 +172,7 @@ export function planArrangement(request: Parameters<AutomixBridge["plan"]>[0]): 
       continue;
     }
     const song: Song = {
-      id: idFor(track), track: track.track, track_hash: track.track_hash, model_id: track.stems.model_id ?? "htdemucs", at_beat: cursor, start_beat: start, beats: want,
+      id: idFor(track), track: track.track, track_hash: track.track_hash, ...(track.stems.state === "ready" ? { model_id: track.stems.model_id ?? "htdemucs" } : {}), at_beat: cursor, start_beat: start, beats: want,
       counting: count, shift_semitones: 0, locked: false, origin: "auto",
     };
     placed.push(song);
@@ -206,7 +209,8 @@ export function planArrangement(request: Parameters<AutomixBridge["plan"]>[0]): 
       continue;
     }
     const overlap = songEnd(from) - to.at_beat;
-    const chosen: TransitionKind = overlap === 0 ? "cut" : overlap <= 16 ? (rand() < 0.5 ? "swap" : "drop") : rand() < 0.6 ? "fade" : "tease";
+    const fullMix = from.model_id === undefined || to.model_id === undefined;
+    const chosen: TransitionKind = overlap === 0 ? "cut" : fullMix ? "fade" : overlap <= 16 ? (rand() < 0.5 ? "swap" : "drop") : rand() < 0.6 ? "fade" : "tease";
     transitions.push({ id: `t-${from.id}-${to.id}`, kind: chosen, from_song: from.id, to_song: to.id, at_beat: to.at_beat, beats: overlap, locked: false, origin: "auto" });
   }
 
@@ -229,12 +233,14 @@ export function planArrangement(request: Parameters<AutomixBridge["plan"]>[0]): 
     if (point.ramp_beats !== undefined && point.ramp_beats > room) point.ramp_beats = Math.max(1, room);
   }
 
-  const lanes = songs.flatMap((song) => STEM_NAMES.map((stem) => ({ id: `${song.id}-${stem}`, song: song.id, stem })));
+  // A full-mix song has only its `rest` lane: the whole track as one part.
+  const stemsOf = (song: Song): readonly StemName[] => (song.model_id === undefined ? ["rest"] : STEM_NAMES);
+  const lanes = songs.flatMap((song) => stemsOf(song).map((stem) => ({ id: `${song.id}-${stem}`, song: song.id, stem })));
   const parts: Part[] = [];
   for (const song of songs) {
     const spans = stemSpans(song, transitions.find((one) => one.to_song === song.id), transitions.find((one) => one.from_song === song.id));
-    const broken = song.beats >= 128 && rand() < (options.vibe === "party" || options.vibe === "build" ? 0.7 : 0.4);
-    for (const stem of STEM_NAMES) {
+    const broken = song.model_id !== undefined && song.beats >= 128 && rand() < (options.vibe === "party" || options.vibe === "build" ? 0.7 : 0.4);
+    for (const stem of stemsOf(song)) {
       const lane = `${song.id}-${stem}`;
       const keep = (base?.parts ?? []).filter((part) => part.lane === lane && part.locked);
       if (keep.length > 0) { parts.push(...keep); continue; }
@@ -375,14 +381,16 @@ class SetPlayer {
         const track = this.track(song);
         this.stage.set(song.id, "loading");
         this.send({
-          cmd: "deck.load", deck, track: song.track, stems: { track_hash: song.track_hash, model_id: song.model_id },
+          cmd: "deck.load", deck, track: song.track,
+          ...(song.model_id === undefined ? { mix: { path: song.track.track_id, track_hash: song.track_hash } } : { stems: { track_hash: song.track_hash, model_id: song.model_id } }),
           beat_grid: { beats: track.beats, bpm: track.bpm, downbeat_index: track.downbeat_index, beats_per_bar: track.beats_per_bar }, start: { beat: song.start_beat },
         });
       } else if (stage === "loaded") {
         this.stage.set(song.id, "starting");
         const point = [...this.arrangement.tempo].reverse().find((one) => one.beat <= song.at_beat) ?? this.arrangement.tempo[0]!;
         this.send({ cmd: "deck.tempo", deck, bpm: Math.round(point.bpm * song.counting * 100) / 100 });
-        for (const stem of STEM_NAMES) this.send({ cmd: "deck.stem.gain", deck, stem, gain: 0 });
+        if (song.model_id === undefined) this.send({ cmd: "mixer.deck.gain", deck, gain: 0 });
+        else for (const stem of STEM_NAMES) this.send({ cmd: "deck.stem.gain", deck, stem, gain: 0 });
         if (!lead) this.send({ cmd: "deck.play", deck });
         else {
           const leadDeck = this.deckOf.get(lead.id)!;
@@ -400,9 +408,9 @@ class SetPlayer {
     if (this.songs.every((song) => this.stage.get(song.id) === "done")) this.stop();
   }
 
-  /** Sends each stem's gain at the current mix beat when it moved by more than 2 %. */
+  /** Sends each stem's gain (a full-mix song's deck gain, from its rest lane) at the current mix beat when it moved by more than 2 %. */
   private shape(song: Song, deck: DeckId): void {
-    for (const stem of STEM_NAMES) {
+    for (const stem of song.model_id === undefined ? (["rest"] as const) : STEM_NAMES) {
       const lane = `${song.id}-${stem}`;
       const gain = this.arrangement.parts.filter((part) => part.lane === lane && !part.muted).reduce((most, part) => {
         const into = this.mix - part.at_beat;
@@ -415,7 +423,8 @@ class SetPlayer {
       const key = `${deck}-${stem}`;
       if (Math.abs((this.gains.get(key) ?? -1) - gain) > 0.02) {
         this.gains.set(key, gain);
-        this.send({ cmd: "deck.stem.gain", deck, stem, gain: Math.round(gain * 1000) / 1000 });
+        const rounded = Math.round(gain * 1000) / 1000;
+        this.send(song.model_id === undefined ? { cmd: "mixer.deck.gain", deck, gain: rounded } : { cmd: "deck.stem.gain", deck, stem, gain: rounded });
       }
     }
   }

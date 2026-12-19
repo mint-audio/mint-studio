@@ -11,6 +11,7 @@ export type Settings = Record<string, SettingValue>;
 export interface Track {
   id: string;
   title: string;
+  /** `""` when the source has none; never a placeholder such as "Unknown artist". */
   artist: string;
   album?: string;
   durationSec?: number;

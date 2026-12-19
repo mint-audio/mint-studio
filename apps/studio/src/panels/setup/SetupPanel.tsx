@@ -31,12 +31,26 @@ export function stepStatus(step: StepId, flow: SetupFlowState, outputReady: bool
     return { text: flow.analysis.total > 0 ? `${Math.round((flow.analysis.done / flow.analysis.total) * 100)}%` : "Starting", tone: "working" };
   }
   if (step === "analysis" && flow.analysis.phase === "paused") return { text: "Paused", tone: "working" };
-  const done = mark === "done" || (mark !== "skipped" && finished(step, flow, outputReady));
+  // Real state first: work that is finished is done whatever the mark says, and a "done" mark the machine contradicts is not.
+  const done = finished(step, flow, outputReady) || (mark === "done" && !contradicted(step, flow));
   // A model still waiting for its licence keeps the step open: the rest is in, that one is not.
   if (done && step === "stems" && awaitingConsent(flow.provision).length > 0) return { text: "Needs consent", tone: "todo" };
   if (done) return { text: "Done", tone: "done" };
   if (mark === "skipped") return { text: "Skipped", tone: "skipped" };
+  const left = flow.facts.unanalysed;
+  if (step === "analysis" && left !== null && left > 0) return { text: `${count.format(left)} to analyse`, tone: "todo" };
   return { text: "", tone: "todo" };
+}
+
+const count = new Intl.NumberFormat();
+
+/** Whether what the machine says now denies a step's "done" mark: no music folder shared, or songs still without an analysis. */
+function contradicted(step: StepId, flow: SetupFlowState): boolean {
+  if (step === "music") return flow.facts.folders === 0;
+  if (step === "analysis") return flow.facts.unanalysed !== null && flow.facts.unanalysed > 0;
+  // Pins and devices live in the hardware host, not in the mark: none there now means no controller is set up.
+  if (step === "controller") return flow.facts.controller === false;
+  return false;
 }
 
 /** Whether a step's work stopped on an error the DJ has not retried yet: a download, the plan or benchmark, the scan, the batch. */
@@ -54,14 +68,18 @@ function failed(step: StepId, flow: SetupFlowState): boolean {
   }
 }
 
-/** Whether a step's work is visibly complete, marked or not: an output plays, a scan finished, a model is installed, the batch is done. */
+/**
+ * Whether a step's work is visibly complete, marked or not, from what the machine says: an output plays, a music folder is shared, a
+ * model is installed, every song has an analysis (or this run's batch finished), a controller has a mapping in use or pinned.
+ */
 function finished(step: StepId, flow: SetupFlowState, outputReady: boolean): boolean {
+  const { facts } = flow;
   switch (step) {
     case "output": return outputReady;
-    case "music": return flow.scan.event?.state === "done";
+    case "music": return (facts.folders ?? 0) > 0 || (facts.folders === null && flow.scan.event?.state === "done");
     case "stems": return flow.provision.status.kind === "ready" && !noStemModel(flow.provision.status.value);
-    case "analysis": return flow.analysis.phase === "done";
-    case "controller": return false;
+    case "analysis": return facts.unanalysed === null ? flow.analysis.phase === "done" : facts.unanalysed === 0 && (facts.songs ?? 0) > 0;
+    case "controller": return facts.controller === true;
   }
 }
 
@@ -172,8 +190,11 @@ export function SetupPanel() {
       flow.mark(current, mark);
       return;
     }
-    // A step still working (a download, the scan, the batch) is not skipped: its job keeps running and reports in the hint bar.
-    const skipped = flow.finish(mark, (step) => finished(step, flow.state.get(), outputReady) || stepStatus(step, flow.state.get(), outputReady).tone === "working");
+    // A step still working (a download, the scan, the batch) is neither skipped nor done: its job keeps running, its chip follows it.
+    const skipped = flow.finish(mark, (step) => {
+      const now = flow.state.get();
+      return stepStatus(step, now, outputReady).tone === "working" ? "working" : finished(step, now, outputReady) ? "done" : "open";
+    });
     if (skipped.length > 0) say(`Setup skipped ${listWords(skipped.map((step) => STEP_TITLE[step]))}; reopen it from Settings`);
     sheet?.close();
   };
@@ -186,7 +207,7 @@ export function SetupPanel() {
           <h2 className="setup-title">Set up Mint Studio</h2>
           <p className="setup-subtitle">{allMarked ? "Everything is set. Change any step here, or later in Settings." : "Every step can be skipped and changed later in Settings."}</p>
         </div>
-        <button type="button" className="studio-button studio-button-ghost" onClick={finishLater}>{allMarked ? "Close" : "Finish later"}</button>
+        <button type="button" className="studio-button studio-button-ghost" onClick={finishLater}>{allMarked || last ? "Close" : "Finish later"}</button>
       </header>
       <div className="setup-steps" role="tablist" aria-label="Setup steps">
         {STEP_IDS.map((step, at) => {

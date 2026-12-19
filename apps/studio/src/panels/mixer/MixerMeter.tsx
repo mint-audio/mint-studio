@@ -30,7 +30,8 @@ export interface MixerMeterProps {
 /**
  * A level meter in dB with a peak-hold line per channel and an optional clip lamp. It reads the engine's meter frames on the shared
  * frame loop and writes styles directly, so meter events never re-render React; it pauses while it is off screen (a hidden tab,
- * the other workspace). Meters are data, not announced: aria-hidden. The lamp carries a "!" as well as its colour.
+ * the other workspace), and touches an element only when its figure changes. Meters are data, not announced: aria-hidden. The lamp
+ * carries a "!" as well as its colour where there is room for it.
  */
 export function MixerMeter({ pick, channels = 2, lamp = true, orientation = "vertical", className }: MixerMeterProps) {
   const vertical = orientation === "vertical";
@@ -42,6 +43,13 @@ export function MixerMeter({ pick, channels = 2, lamp = true, orientation = "ver
   const held = useRef<Hold[]>([{ level: 0, at: 0 }, { level: 0, at: 0 }]);
   const clipAt = useRef(-Infinity);
   const last = useRef(0);
+  /** What was last written to each element, so a frame touches the page only when a figure changes (an idle meter writes nothing). */
+  const written = useRef(new Map<HTMLElement, string>());
+  const write = (element: HTMLElement | null | undefined, value: string, apply: (element: HTMLElement) => void) => {
+    if (!element || written.current.get(element) === value) return;
+    written.current.set(element, value);
+    apply(element);
+  };
 
   useFrame((now) => {
     const peak = pick(studio.meter.get());
@@ -57,22 +65,22 @@ export function MixerMeter({ pick, channels = 2, lamp = true, orientation = "ver
       } else if (now - hold.at > HOLD_MS) {
         hold.level = Math.max(share, hold.level - FALL_PER_S * seconds);
       }
-      const bar = bars.current[at];
-      const rest = ((1 - share) * 100).toFixed(2);
-      if (bar) bar.style.clipPath = vertical ? `inset(${rest}% 0 0 0)` : `inset(0 ${rest}% 0 0)`;
-      const line = holds.current[at];
-      if (line) {
-        line.style[vertical ? "bottom" : "left"] = `${(hold.level * 100).toFixed(2)}%`;
-        line.style.opacity = hold.level > 0.01 ? "1" : "0";
-      }
+      const rest = ((1 - share) * 100).toFixed(1);
+      write(bars.current[at], rest, (bar) => { bar.style.clipPath = vertical ? `inset(${rest}% 0 0 0)` : `inset(0 ${rest}% 0 0)`; });
+      const level = hold.level > 0.01 ? (hold.level * 100).toFixed(1) : "off";
+      write(holds.current[at], level, (line) => {
+        if (level !== "off") line.style[vertical ? "bottom" : "left"] = `${level}%`;
+        line.style.opacity = level === "off" ? "0" : "1";
+      });
       if (value > 1) clipAt.current = now;
     });
-    if (lampRef.current) lampRef.current.dataset.on = String(now - clipAt.current < CLIP_HOLD_MS);
+    const on = String(now - clipAt.current < CLIP_HOLD_MS);
+    write(lampRef.current, on, (lamp) => { lamp.dataset.on = on; });
   }, root);
 
   return (
     <span ref={root} className={`mx-meter${className ? ` ${className}` : ""}`} data-orientation={orientation} aria-hidden="true">
-      {lamp ? <span ref={lampRef} className="mx-clip" data-on="false">!</span> : null}
+      {lamp ? <span ref={lampRef} className="mx-clip" data-on="false"><span className="mx-clip-glyph">!</span></span> : null}
       <span className="mx-meter-bars">
         {Array.from({ length: channels }, (_, at) => (
           <span key={at} className="mx-meter-channel">

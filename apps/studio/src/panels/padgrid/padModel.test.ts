@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PAD_INDICES } from "../../bridge/engine";
+import { emptySlot, IDLE_TRANSPORT, type DeckSlot } from "../../state/decks";
 import { EMPTY_PAD, type PadCell } from "../../state/pads";
+import { mixOnlyReason } from "./CaptureStrip";
 import {
   barsPlayed, beatsText, blinkOn, captureName, clipPeaks, countdownText, gridColumns, keyForPad, moveCursor, padForKey, padLook, padName, padTitle, passBeat,
   passFraction,
@@ -125,5 +127,20 @@ describe("pad model", () => {
     expect(Math.max(...quiet)).toBe(0);
     expect(beatsText(0.5)).toBe("1/2 beat");
     expect(beatsText(4)).toBe("4 beats");
+  });
+
+  it("says why a capture takes the mix: splitting with its percent, ready to switch, failed, or no stems", () => {
+    const mix: DeckSlot = { ...emptySlot(), stage: "ready", transport: { ...IDLE_TRANSPORT, stems: null } };
+    expect(mixOnlyReason(emptySlot())).toBeNull();
+    expect(mixOnlyReason({ ...mix, transport: { ...IDLE_TRANSPORT, stems: 4 as never } })).toBeNull();
+    expect(mixOnlyReason({ ...mix, jobId: "ui-1", splitFraction: 0.424 })).toEqual({
+      short: "Mix only: stems splitting, 42%", long: "Stems are splitting, 42%: until they are ready the capture takes the mix",
+    });
+    expect(mixOnlyReason({ ...mix, jobId: "ui-1", stemsReady: {} as never })?.short).toBe("Mix only: the switch to stems was refused");
+    expect(mixOnlyReason({ ...mix, splitFailure: { component: "Stems", message: "model_missing" } })?.long).toBe("The stem split failed (model_missing): the capture takes the mix");
+    expect(mixOnlyReason(mix)?.short).toBe("Mix only: this deck has no stems");
+    // No stem model installed: no split was ever possible, so no failure is claimed.
+    expect(mixOnlyReason({ ...mix, splitFailure: { component: "Stems", message: "model_missing" } }, true)?.short).toBe("Mix only: no stem model installed");
+    expect(mixOnlyReason(mix, true)?.long).toBe("No stem model is installed, so this deck has no stems: the capture takes the mix. Set up stems installs one.");
   });
 });

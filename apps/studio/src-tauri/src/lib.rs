@@ -66,6 +66,8 @@ pub struct Paths {
     pub runtime: PathBuf,
     pub plugins: Vec<PathBuf>,
     pub mappings: PathBuf,
+    /// Where recordings go until the user chooses another folder.
+    pub recordings: PathBuf,
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -81,6 +83,13 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
+/// The default recordings folder: `<Music>/Mint Studio/Recordings`, or `<data>/recordings` when the data dir is overridden
+/// (development, tests) or the system has no music folder. Never the process's working directory, which for an app started
+/// from a shortcut or the Finder is `C:\Windows\System32` or `/`.
+fn default_recordings(music: Option<PathBuf>, data: &Path, data_overridden: bool) -> PathBuf {
+    music.filter(|_| !data_overridden).map_or_else(|| data.join("recordings"), |m| m.join("Mint Studio").join("Recordings"))
+}
+
 impl Paths {
     fn resolve(app: &AppHandle) -> Result<Paths, String> {
         let data = data_dir(app)?;
@@ -94,6 +103,7 @@ impl Paths {
             models: env_path("MINT_STUDIO_MODELS_DIR").unwrap_or_else(|| data.join("models")),
             runtime: env_path("MINT_STUDIO_RUNTIME_DIR").unwrap_or_else(|| data.join("runtime")),
             mappings: env_path("MINT_STUDIO_MAPPINGS_DIR").or_else(|| dev("mappings")).or_else(|| bundled("mappings")).unwrap_or_else(|| data.join("shipped-mappings")),
+            recordings: default_recordings(app.path().audio_dir().ok(), &data, env_path("MINT_STUDIO_DATA_DIR").is_some()),
             plugins,
             data,
         })
@@ -126,6 +136,9 @@ pub struct AppState {
     jobs: Mutex<HashMap<String, PrepCancel>>,
     /// Audio files the shell resolved for mix loads: the only `deck.load` `mix.path` values `engine_send` passes on.
     mix_paths: Arc<Mutex<HashSet<String>>>,
+    /// The folder the engine records into without a `path`: the default until a `record.configure` names another; a
+    /// restarted engine is configured with it again.
+    recordings: Arc<Mutex<PathBuf>>,
     batches: AtomicU64,
     sample_rate: Arc<Mutex<u32>>,
     live: Live,
@@ -147,6 +160,25 @@ fn mix_paths(command: &Value) -> Vec<&str> {
     own.into_iter().chain(scripted).collect()
 }
 
+/// Keeps `recordings` in step with what the engine records into, and makes the folder before a recording without a
+/// `path` needs it (the engine writes into an existing folder only).
+fn follow_recordings(recordings: &Mutex<PathBuf>, command: &Value) -> Result<(), String> {
+    match command["cmd"].as_str() {
+        // The engine refuses the whole command for flac, directory included.
+        Some("record.configure") if command["format"] != "flac" => {
+            if let Some(dir) = command["directory"].as_str() {
+                *recordings.lock().expect("recordings lock") = PathBuf::from(dir);
+            }
+        }
+        Some("record.start") if command["path"].is_null() => {
+            let dir = recordings.lock().expect("recordings lock").clone();
+            std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create the recordings folder {}: {e}", dir.display()))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn start_engine(app: &AppHandle, state: &AppState) {
     let handle = app.clone();
     let rate = state.sample_rate.clone();
@@ -166,7 +198,13 @@ fn start_engine(app: &AppHandle, state: &AppState) {
         }
     });
     let cache = state.paths.cache.clone();
-    let host = EngineHost::start(move || engine_host::open_default(cache), vec![state.live.pump(), state.hardware.pump(), state.automix.pump()], sink);
+    let configure = engine_host::record_configure(&state.recordings.lock().expect("recordings lock"));
+    let open = move || {
+        let mut engine = engine_host::open_default(cache)?;
+        engine.handle_text(&configure);
+        Ok(engine)
+    };
+    let host = EngineHost::start(open, vec![state.live.pump(), state.hardware.pump(), state.automix.pump()], sink);
     *state.engine.lock().expect("engine lock") = Some(host);
 }
 
@@ -178,6 +216,7 @@ fn engine_send(state: State<AppState>, text: String) -> Result<(), String> {
             return Err(format!("{path} was not prepared by the app; prepare the track to load its mix"));
         }
         state.library_service.check_engine_command(&command)?;
+        follow_recordings(&state.recordings, &command)?;
         state.live.observe_command(&command);
     }
     state.engine.lock().expect("engine lock").as_ref().ok_or("the engine is not running")?.send(text)
@@ -492,7 +531,9 @@ fn automix_check(state: State<AppState>, arrangement: Value, tracks: Value) -> R
 #[tauri::command]
 fn automix_apply(state: State<AppState>, arrangement: Value, tracks: Value, load_lead_ms: Option<f64>) -> Result<Value, automix::AutomixError> {
     let rate = *state.sample_rate.lock().expect("rate lock");
-    state.automix.apply(arrangement, tracks, rate, load_lead_ms)
+    let arrangement = automix::parse_arrangement(arrangement)?;
+    let mix_files = state.suggester.mix_files(&arrangement).map_err(|e| automix::AutomixError { code: "source_unavailable", message: e.message, diagnostics: Vec::new() })?;
+    state.automix.apply(arrangement, tracks, mix_files, rate, load_lead_ms)
 }
 
 #[tauri::command]
@@ -566,6 +607,7 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
             let _ = notices.emit("hardware://notice", notice);
         }),
     )?);
+    let live = Live::default();
     let library_events = app.clone();
     let library_service = Arc::new(LibraryService::new(
         opened,
@@ -575,7 +617,9 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
             analysis: analysis.clone(),
             cache_dir: paths.cache.clone(),
             models_dir: paths.models.clone(),
+            recordings: paths.recordings.clone(),
             runtime: tauri::async_runtime::handle().inner().clone(),
+            live: live.clone(),
         },
         Arc::new(move |event| {
             let _ = library_events.emit("library://event", event);
@@ -591,7 +635,6 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
             let _ = setup_events.emit("setup://event", event);
         }),
     ));
-    let live = Live::default();
     let automix = Automix::default();
     let sample_rate = Arc::new(Mutex::new(44_100));
     let suggester = Arc::new(Suggester::new(library_service.clone(), analysis.clone(), paths.cache.clone(), live.clone(), automix.clone(), sample_rate.clone()));
@@ -619,6 +662,7 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
     ));
     let runner = control.clone();
     hardware.set_runner(Arc::new(move |mapping: &str, command: &str, params: Value| runner.run_for_mapping(mapping, command, params)));
+    let recordings = Arc::new(Mutex::new(paths.recordings.clone()));
     Ok(AppState {
         paths,
         engine: Mutex::new(None),
@@ -631,6 +675,7 @@ fn build_state(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> 
         splitter,
         jobs: Mutex::new(HashMap::new()),
         mix_paths: Arc::default(),
+        recordings,
         batches: AtomicU64::new(0),
         sample_rate,
         live,
@@ -754,5 +799,62 @@ mod tests {
         let export = json!({"cmd": "export.start", "script": [{"cmd": "deck.load", "mix": {"path": "/music/b.flac"}}, {"cmd": "deck.play"}]});
         assert_eq!(mix_paths(&export), ["/music/b.flac"]);
         assert!(mix_paths(&json!({"cmd": "deck.load", "stems": {"track_hash": "h", "model_id": "m"}})).is_empty());
+    }
+
+    #[test]
+    fn recordings_default_to_the_music_folder_and_never_the_working_directory() {
+        let data = Path::new("/data/app.mint.studio");
+        assert_eq!(default_recordings(Some("/home/dj/Music".into()), data, false), Path::new("/home/dj/Music/Mint Studio/Recordings"));
+        assert_eq!(default_recordings(None, data, false), data.join("recordings"), "no music folder: the data dir");
+        assert_eq!(default_recordings(Some("/home/dj/Music".into()), data, true), data.join("recordings"), "an overridden data dir keeps recordings beside it");
+    }
+
+    #[test]
+    fn the_recordings_folder_follows_configure_and_is_made_before_a_recording() {
+        let root = testutil::scratch_dir("follow-recordings");
+        let recordings = Mutex::new(root.join("default"));
+        follow_recordings(&recordings, &json!({"cmd": "record.configure", "directory": text(&root.join("chosen"))})).unwrap();
+        assert_eq!(*recordings.lock().unwrap(), root.join("chosen"));
+        follow_recordings(&recordings, &json!({"cmd": "record.configure", "directory": text(&root.join("flac")), "format": "flac"})).unwrap();
+        assert_eq!(*recordings.lock().unwrap(), root.join("chosen"), "the engine refuses flac, folder and all");
+        follow_recordings(&recordings, &json!({"cmd": "record.configure", "bit_depth": 16})).unwrap();
+        assert_eq!(*recordings.lock().unwrap(), root.join("chosen"));
+        follow_recordings(&recordings, &json!({"cmd": "record.start", "path": text(&root.join("elsewhere/one.wav"))})).unwrap();
+        assert!(!root.join("chosen").exists() && !root.join("elsewhere").exists(), "a recording with a path makes nothing");
+        follow_recordings(&recordings, &json!({"cmd": "record.start"})).unwrap();
+        assert!(root.join("chosen").is_dir());
+        std::fs::write(root.join("blocked"), b"a file where the folder should be").unwrap();
+        *recordings.lock().unwrap() = root.join("blocked");
+        let refused = follow_recordings(&recordings, &json!({"cmd": "record.start"})).unwrap_err();
+        assert!(refused.contains("blocked"), "{refused}");
+    }
+
+    #[test]
+    fn a_configured_engine_records_into_the_recordings_folder() {
+        use mint_studio_engine::backend::{Offline, StreamRequest};
+        use mint_studio_engine::protocol::EventBody;
+        use mint_studio_engine::{Engine, EngineConfig};
+        let root = testutil::scratch_dir("engine-recordings");
+        let folder = root.join("Mint Studio").join("Recordings");
+        let request = StreamRequest { buffer_frames: 256, sample_rate: 48_000, ..StreamRequest::default() };
+        let mut engine = Engine::open(EngineConfig { cache: root.join("cache"), request }, Offline).unwrap();
+        engine.handle_text(&engine_host::record_configure(&folder));
+        let recordings = Mutex::new(folder.clone());
+        let start = json!({"v": 1, "seq": 1, "client": "ui", "cmd": "record.start"});
+        follow_recordings(&recordings, &start).unwrap();
+        engine.handle_text(&start.to_string());
+        let mut events = Vec::new();
+        for _ in 0..8 {
+            let _ = engine.render(256);
+            events.extend(engine.poll());
+        }
+        assert!(!events.iter().any(|e| matches!(e.body, EventBody::Error { .. })), "{events:?}");
+        let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].file_name().unwrap().to_string_lossy().starts_with("mint-studio-"), "{files:?}");
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
     }
 }

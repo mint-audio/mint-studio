@@ -65,7 +65,7 @@
           "required": ["state"],
           "additionalProperties": false,
           "properties": {
-            "state": { "enum": ["ready", "pending", "absent"], "description": "Only ready tracks are placed; others are reported as stems_missing." },
+            "state": { "enum": ["ready", "pending", "absent"], "description": "Ready tracks play their stems; others play their full mix (stems_missing info)." },
             "model_id": { "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId" }
           },
           "if": { "properties": { "state": { "const": "ready" } } },

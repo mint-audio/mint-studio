@@ -64,6 +64,12 @@ export interface AnalysisResult {
 /** Below this `trust` the grid is shown as unsure (`SURE` in mix::grid::fit). */
 export const GRID_SURE = 0.55;
 
+/**
+ * Below this confidence an analysed key reads as unsure: docs/analysis.md gives a lone root-position triad its key at 0.08, the lowest a
+ * key is given, and that is a guess from three notes. A key the user set is never unsure.
+ */
+export const KEY_UNSURE = 0.1;
+
 export type AnalysisPriority = "deck" | "batch";
 export type AnalysisStage = "decode" | "waveform" | "loudness" | "grid" | "key" | "sections" | "write";
 /** `not_open` comes from the app shell, never the crate: a job named a library track while no library is open. */

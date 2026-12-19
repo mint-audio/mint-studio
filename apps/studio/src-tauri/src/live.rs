@@ -97,6 +97,8 @@ pub struct LiveState {
     /// The clip file each pad was loaded with (from the `clip.load`s sent), by `(row, column)`.
     pub pad_clips: BTreeMap<(u8, u8), String>,
     pub record: Option<Value>,
+    /// The engine's latest whole `output.state`.
+    pub output: Option<Value>,
     pub load_lead_ms: Option<f64>,
     pub sample_rate: Option<u32>,
 }
@@ -112,6 +114,15 @@ impl LiveState {
 
     pub fn control_bool(&self, path: &str) -> bool {
         self.controls.get(path).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// The `app.inspect` `output` part (schemas/control-inspect.schema.json) from the latest `output.state`, null before one.
+    pub fn output_part(&self) -> Value {
+        let Some(output) = &self.output else { return Value::Null };
+        json!({
+            "mode": output["mode"], "host": output["host"], "master": output["master"], "cue": output["cue"],
+            "sample_rate": output["sample_rate"], "granted_frames": output["granted_frames"], "reported_latency_ms": output["reported_latency_ms"],
+        })
     }
 
     /// The master clock's deck, if one is.
@@ -138,6 +149,7 @@ impl LiveState {
         match event["event"].as_str().unwrap_or_default() {
             "hello" => self.sample_rate = event["sample_rate"].as_u64().map(|r| r as u32),
             "output.state" => {
+                self.output = Some(event.clone());
                 self.load_lead_ms = event["load_lead_ms"].as_f64();
                 self.sample_rate = event["sample_rate"].as_u64().map(|r| r as u32).or(self.sample_rate);
             }
@@ -410,5 +422,20 @@ mod tests {
         assert!(!state.controls.contains_key("deck.2.fader"));
         state.apply(&json!({"event": "deck.state", "deck": 1, "loaded": false, "playing": false}));
         assert!(state.deck(1).loaded.is_none() && state.deck(1).grid.is_none());
+    }
+
+    #[test]
+    fn the_inspect_output_part_is_the_latest_output_state() {
+        let mut state = LiveState::default();
+        assert!(state.output_part().is_null(), "null before the engine reports an output");
+        let route = json!({"device_id": "pipewire:default", "name": "Speakers", "channel_pair": 0});
+        state.apply(&json!({"event": "output.state", "host": "pipewire", "mode": "shared", "master": route, "cue": null, "sample_rate": 48000,
+            "requested_frames": 256, "granted_frames": 256, "reported_latency_ms": 10.7, "measured_round_trip_ms": null, "render_ahead_frames": 4096, "load_lead_ms": 120.0}));
+        assert_eq!(state.output_part(), json!({"mode": "shared", "host": "pipewire", "master": route, "cue": null, "sample_rate": 48000, "granted_frames": 256, "reported_latency_ms": 10.7}));
+        assert_eq!(state.load_lead_ms, Some(120.0));
+        state.apply(&json!({"event": "output.state", "host": null, "mode": "none", "master": null, "cue": null, "sample_rate": 48000,
+            "requested_frames": 256, "granted_frames": 256, "reported_latency_ms": 0.0, "measured_round_trip_ms": null, "render_ahead_frames": 4096, "load_lead_ms": null}));
+        assert_eq!(state.output_part()["mode"], "none");
+        assert!(state.output_part()["host"].is_null());
     }
 }

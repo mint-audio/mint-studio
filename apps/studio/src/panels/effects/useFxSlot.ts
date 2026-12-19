@@ -3,6 +3,7 @@ import { STEM_NAMES, type DeckId, type FxSlot, type FxUnit, type MasterFxSlot, t
 import { DECK_LETTER } from "../../components/format";
 import { useServices, useStudio } from "../../services";
 import { fxPrefix } from "../../state/fx";
+import { restoreAfterRelease } from "./releaseRestore";
 
 /** A deck slot (1–4 on a deck) or a master bus slot (1–2). */
 export type SlotTarget =
@@ -95,7 +96,7 @@ export function releaseBlock(unitId: string | null, unit: FxUnit | undefined, ca
 
 /** What a slot shows and the registry commands it runs (`fx.deck.*`, `fx.master.*`), with the slot's refusal kept for its line. */
 export function useFxSlot(target: SlotTarget): SlotModel {
-  const { commands } = useServices();
+  const { commands, studio } = useServices();
   const prefix = prefixOf(target);
   const catalog = useStudio((state) => state.fx.catalog) ?? NO_UNITS;
   const held = useStudio((state) => (target.kind === "deck" ? state.fx.decks[target.deck][target.slot] : state.fx.master[target.slot]));
@@ -154,13 +155,17 @@ export function useFxSlot(target: SlotTarget): SlotModel {
     setStems: (next) => run(`${group}.unit`, unitParams(held.unit, next)),
     release: async () => {
       const echo = held.unit === null ? catalog.find((one) => one.release) : unit;
-      if (!echo?.release) return false;
+      if (!echo?.release || target.kind !== "deck") return false;
+      const before = { unit: held.unit, on, mix };
       if (held.unit === null && !(await run(`${group}.unit`, unitParams(echo.id, mixOnly ? ALL_STEMS : stems)))) return false;
       if (mix === 0 && !(await run(`${group}.mix`, { ...where, mix: AUDIBLE_MIX }))) return false;
       if (!on && !(await run(`${group}.on`, { ...where, on: true }))) return false;
       const ok = await run("fx.deck.release", where);
-      if (ok) setReleased(true);
-      return ok;
+      if (!ok) return false;
+      setReleased(true);
+      // What this press changed to make the slot ring goes back once the echo is over (the deck plays again or loads another song).
+      restoreAfterRelease(studio, run, target.deck, target.slot, before, { unit: echo.id, on: true, mix: mix === 0 ? AUDIBLE_MIX : mix });
+      return true;
     },
   };
 }

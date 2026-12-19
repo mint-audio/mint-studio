@@ -1,4 +1,5 @@
-import { Knob } from "@mint-studio/ui";
+import { Knob, rovingTarget } from "@mint-studio/ui";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { STEM_NAMES, type StemName } from "../../bridge/engine";
 import { STEM_LABEL } from "../../components/format";
 import { Icon } from "../../components/Icon";
@@ -6,6 +7,29 @@ import { percent } from "./fxFormat";
 import { ParamControl } from "./ParamControl";
 import { UnitPicker } from "./UnitPicker";
 import { AUDIBLE_MIX, type SlotModel } from "./useFxSlot";
+
+/**
+ * One Tab stop for a row of buttons (a toolbar): the current one is tabbable, arrows, Home and End move between them (DESIGN.md,
+ * Keyboard: roving focus). Answers the toolbar's key handler and, per button, its tabindex, focus handler and ref.
+ */
+export function useRoving(count: number, orientation: "horizontal" | "vertical") {
+  const [at, setAt] = useState(0);
+  const items = useRef<(HTMLButtonElement | null)[]>([]);
+  const current = Math.min(at, Math.max(0, count - 1));
+  const onKeyDown = (event: KeyboardEvent) => {
+    const next = rovingTarget(event, current, count, () => false, orientation);
+    if (next === null) return;
+    event.preventDefault();
+    setAt(next);
+    items.current[next]?.focus();
+  };
+  const item = (index: number) => ({
+    tabIndex: index === current ? 0 : -1,
+    onFocus: () => setAt(index),
+    ref: (element: HTMLButtonElement | null) => { items.current[index] = element; },
+  });
+  return { onKeyDown, item };
+}
 
 const group = (model: SlotModel) => (model.target.kind === "deck" ? "fx.deck" : "fx.master");
 
@@ -34,8 +58,8 @@ function OnButton({ model, booth }: { model: SlotModel; booth: boolean }) {
 
 /**
  * Echo-out on deck slots (feature `fx_release`): one press fills an empty slot with the catalog's first echo-out unit, makes it audible and on,
- * then pauses the deck at its next beat. Studio shows it on empty slots and echo-out units; Booth keeps its place (fixed positions). Every
- * disabled state names its reason in the hint bar and the tooltip.
+ * then pauses the deck at its next beat. Studio shows it on empty slots and echo-out units; Booth keeps its place (fixed positions). It is
+ * labelled in both workspaces (one slot component, DESIGN.md, Effects). Every disabled state names its reason in the hint bar and the tooltip.
  */
 function ReleaseButton({ model, booth }: { model: SlotModel; booth: boolean }) {
   if (model.target.kind !== "deck" || !model.canRelease) return null;
@@ -59,13 +83,17 @@ function ReleaseButton({ model, booth }: { model: SlotModel; booth: boolean }) {
       }}
     >
       <Icon name="wave" size={booth ? 18 : 16} />
-      {booth ? <span>{model.releasing ? "At next beat" : "Echo out"}</span> : null}
+      <span>{model.releasing ? "At next beat" : "Echo out"}</span>
     </button>
   );
 }
 
-/** Which stems the deck slot processes: four chips in stem colours; all on is the whole deck, and one always stays on. */
+/**
+ * Which stems the deck slot processes: four chips in stem colours, one Tab stop with arrows between them; all on is the whole deck, and one
+ * always stays on.
+ */
 function Routing({ model, booth }: { model: SlotModel; booth: boolean }) {
+  const roving = useRoving(STEM_NAMES.length, "horizontal");
   if (model.target.kind !== "deck") return null;
   const why = model.unitId === null ? "Choose an effect first" : model.mixOnly ? "This deck plays the mix without stems, so the slot takes all of it" : null;
   const toggle = (stem: StemName) => {
@@ -74,8 +102,8 @@ function Routing({ model, booth }: { model: SlotModel; booth: boolean }) {
     if (next.length > 0) void model.setStems(next);
   };
   return (
-    <div className="fx-routing" role="group" aria-label={`Stems ${model.name} processes`} data-booth={booth || undefined}>
-      {STEM_NAMES.map((stem) => {
+    <div className="fx-routing" role="toolbar" aria-orientation="horizontal" aria-label={`Stems ${model.name} processes`} data-booth={booth || undefined} onKeyDown={roving.onKeyDown}>
+      {STEM_NAMES.map((stem, index) => {
         const on = why === null ? model.stems.includes(stem) : model.mixOnly;
         const last = on && model.stems.length === 1;
         const blocked = why ?? (last ? "At least one stem stays on" : null);
@@ -84,6 +112,7 @@ function Routing({ model, booth }: { model: SlotModel; booth: boolean }) {
             key={stem}
             type="button"
             className="fx-stem"
+            {...roving.item(index)}
             data-stem={stem}
             aria-pressed={on}
             aria-disabled={blocked !== null || undefined}
@@ -192,13 +221,14 @@ export function SlotCard({ model, booth }: { model: SlotModel; booth: boolean })
 }
 
 /** A Booth slot chooser: the slot's tag, its effect and whether it is on and how wet; pressing it shows that slot's card. */
-export function SlotChooser({ model, shown, onShow }: { model: SlotModel; shown: boolean; onShow: () => void }) {
+export function SlotChooser({ model, shown, onShow, roving }: { model: SlotModel; shown: boolean; onShow: () => void; roving: ReturnType<ReturnType<typeof useRoving>["item"]> }) {
   const effect = model.unit?.name ?? (model.unitId === null ? "Empty" : model.unitId);
   const state = model.unitId === null ? "" : model.on ? `, on, mix ${percent(model.mix)}` : ", off";
   return (
     <button
       type="button"
       className="fx-chooser"
+      {...roving}
       aria-pressed={shown}
       aria-label={`Show ${model.name}: ${effect}${state}`}
       data-master={model.target.kind === "master" || undefined}

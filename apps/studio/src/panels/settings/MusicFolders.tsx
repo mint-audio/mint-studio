@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { PluginInfo } from "../../bridge/host";
 import { useServices, useStore } from "../../services";
 import { ErrorCode } from "../setup/ErrorCode";
-import { setupFlowFor } from "../setup/flow";
+import { folderSources, setupFlowFor } from "../setup/flow";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -26,10 +26,6 @@ function usePluginList(): { readonly plugins: Plugins; readonly retry: () => voi
   }, [host, asked]);
   return { plugins, retry: () => { setPlugins({ kind: "pending" }); setAsked((n) => n + 1); } };
 }
-
-/** Sources that read folders the DJ chooses (permission `user-selected`): Local files, and any plugin like it. */
-export const folderSources = (plugins: readonly PluginInfo[]): readonly PluginInfo[] =>
-  plugins.filter((plugin) => plugin.extensionPoints.includes("source") && plugin.permissions.folders.includes("user-selected"));
 
 const RUNNING = new Set(["ready", "degraded", "starting"]);
 
@@ -91,15 +87,23 @@ function SourceFolders({ plugin }: { readonly plugin: PluginInfo }) {
     if (folder !== null) await flow.scan(plugin.id);
   });
 
+  // Turned on (or retried) here, in place: Setup and Settings stay where they are, and the folder list follows once it runs.
   if (!RUNNING.has(plugin.lifecycle)) {
+    const failed = plugin.lifecycle === "failed";
     return (
-      <StateBlock
-        kind={plugin.lifecycle === "failed" ? "failed" : "unavailable"}
-        title={plugin.lifecycle === "failed" ? `${plugin.name} failed` : `${plugin.name} is turned off`}
-        detail={plugin.statusMessage ?? "Turn it on in Plugins to add music folders."}
-      >
-        <button type="button" className="studio-button" onClick={() => void services.commands.run("view.panel.open", { panel: "plugins" })}>Open Plugins</button>
-      </StateBlock>
+      <>
+        <StateBlock
+          kind={failed ? "failed" : "unavailable"}
+          title={failed ? `${plugin.name} failed` : `${plugin.name} is turned off`}
+          detail={plugin.statusMessage ?? `Turn it on to add music folders.${folders.length > 0 ? ` ${folders.length === 1 ? "Its folder stays" : `Its ${folders.length} folders stay`} shared while it is off.` : ""}`}
+        >
+          <button type="button" className="studio-button studio-button-primary" disabled={busy}
+            onClick={() => void act(() => (failed ? services.host.retryPlugin(plugin.id) : services.host.setPluginEnabled(plugin.id, true)))}>
+            {failed ? `Retry ${plugin.name}` : `Turn on ${plugin.name}`}
+          </button>
+        </StateBlock>
+        <p className="settings-line" role={refusal ? "alert" : undefined}>{refusal ? <span className="settings-error">{plugin.name}: {refusal}</span> : null}</p>
+      </>
     );
   }
   return (

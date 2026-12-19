@@ -9,7 +9,7 @@ import { useServices, useStore, useStudio } from "../../services";
 import { FX_SLOTS, fxPrefix, MASTER_FX_SLOTS } from "../../state/fx";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
 import { boothDeck, boothFocusStore, type ShownSlot } from "./boothFocus";
-import { SlotCard, SlotChooser } from "./FxSlot";
+import { SlotCard, SlotChooser, useRoving } from "./FxSlot";
 import { slotKey, useFxSlot, type SlotModel, type SlotTarget } from "./useFxSlot";
 
 /** Layout-matching skeleton while the catalog is on its way: one slot card per slot of the first deck. */
@@ -107,6 +107,7 @@ function BoothStrip({ deck }: { deck: DeckId }) {
     useFxSlot({ kind: "master", slot: 2 }),
   ];
   const rows = master ? models : models.slice(0, 4);
+  const roving = useRoving(rows.length, "vertical");
   const current = rows.find((model) => sameShown(shown, model.target)) ?? rows[0]!;
   const show = (target: SlotTarget) => focus.update((state) => ({
     ...state,
@@ -114,8 +115,8 @@ function BoothStrip({ deck }: { deck: DeckId }) {
   }));
   return (
     <div className="fx-booth-body">
-      <div className="fx-rows" role="group" aria-label={`Slots of deck ${DECK_LETTER[deck]}${master ? " and the master" : ""}`}>
-        {rows.map((model) => <SlotChooser key={slotKey(model.target)} model={model} shown={model === current} onShow={() => show(model.target)} />)}
+      <div className="fx-rows" role="toolbar" aria-orientation="vertical" aria-label={`Slots of deck ${DECK_LETTER[deck]}${master ? " and the master" : ""}`} onKeyDown={roving.onKeyDown}>
+        {rows.map((model, index) => <SlotChooser key={slotKey(model.target)} model={model} shown={model === current} onShow={() => show(model.target)} roving={roving.item(index)} />)}
         {master ? null : <p className="fx-booth-note">No master effects: this engine has no master bus.</p>}
       </div>
       <SlotCard model={current} booth />

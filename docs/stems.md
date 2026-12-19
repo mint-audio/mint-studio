@@ -197,5 +197,6 @@ audio::decode_track(path) -> Result<Arc<DecodedTrack>, SplitError>; // DecodedTr
 ## Consumers
 
 - The engine loads only entries with `done`, using `meta.json` for layout, files and sample rate, and never writes into the cache.
+- Stems are time-aligned with the track they were split from (frame 0 of every stem is frame 0 of the decoded track, at the same rate after resampling), which is what lets the engine attach a finished split under a deck that is already playing the track's mix ([Mix-only decks](engine-protocol.md#mix-only-decks)): when a split finishes, the app loads its entry onto that deck at once, playing or not.
 - The UI shows provider, device, `rtf` and `fallback_from` from events and `meta.json`, and benchmark status from `bench.json`; it starts a benchmark, runs setup and cancels jobs only through the stems API above, via the app shell.
 - The analysis crate decodes through `audio::decode_track` and takes `Arc<DecodedTrack>` from `on_decoded` in a batch; the control CLI submits `stem-batch-request` through `Queue::submit_batch`.

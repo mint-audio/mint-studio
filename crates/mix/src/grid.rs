@@ -1,4 +1,5 @@
-// Origin: ~/mint/services/mix-rs/src/grid.rs, unchanged (see PORTING.md).
+// Origin: ~/mint/services/mix-rs/src/grid.rs (see PORTING.md). Changed: where `Onsets` places a hit; `Grid::beats` and
+// `slide` are new.
 //! Where the beats are, to the millisecond, around one place in a song.
 //!
 //! The analysis finds beats in steps of 16 ms. Two drums 16 ms apart already sound like a mistake, so a straight line
@@ -8,6 +9,10 @@ use rustfft::{num_complex::Complex32, FftPlanner};
 
 pub const HOP: usize = 128;
 const SIZE: usize = 1024;
+/// Where in its window a value of `Onsets` puts the hit it measures. A value is the rise from the window two steps
+/// back, and that rise is largest when the hit has just started three quarters of the way into the window, not at its
+/// middle: kicks, clicks and hi-hats measured 200 to 260 samples (4.5 to 6 ms) later than the middle.
+const ONSET_LAG: usize = SIZE / 2 + 2 * HOP;
 
 /// How suddenly the sound grows, every `HOP` samples from `start`.
 pub struct Onsets {
@@ -50,7 +55,7 @@ impl Onsets {
                 (values[i] - ((sums[b] - sums[a]) / (b - a) as f64) as f32).max(0.0)
             })
             .collect();
-        Self::new(from + SIZE / 2, values)
+        Self::new(from + ONSET_LAG, values)
     }
 
     fn new(start: usize, values: Vec<f32>) -> Self {
@@ -95,6 +100,22 @@ impl Grid {
     pub fn bpm(&self) -> f64 {
         60.0 * RATE as f64 / self.period
     }
+
+    /// Every beat from the start of the song until `seconds`: its number counted from the origin and its time in seconds.
+    /// A beat less than half a step of the hit finder before the start is the song's first sound and is kept, at 0 s.
+    pub fn beats(&self, seconds: f64) -> impl Iterator<Item = (i64, f64)> + '_ {
+        let first = ((-self.origin - HOP as f64 / 2.0) / self.period).ceil() as i64;
+        (first..).map(|k| (k, ((self.origin + k as f64 * self.period) / RATE as f64).max(0.0))).take_while(move |(_, at)| *at < seconds)
+    }
+}
+
+/// `grid` slid by at most `reach` samples either way, in steps of half a hop of the hit finder, to where its lines up to
+/// `to` seconds meet the strongest hits; its tempo and trust are kept.
+pub fn slide(onsets: &Onsets, grid: Grid, reach: f64, to: f64) -> Grid {
+    let hits = |origin: f64| Grid { origin, ..grid }.beats(to).map(|(_, at)| onsets.near(at * RATE as f64)).sum::<f64>();
+    let steps = (reach / (HOP as f64 / 2.0)).floor() as i64;
+    let origin = (-steps..=steps).map(|i| grid.origin + i as f64 * HOP as f64 / 2.0).max_by(|a, b| hits(*a).total_cmp(&hits(*b))).unwrap_or(grid.origin);
+    Grid { origin, ..grid }
 }
 
 /// A steady grid between two places. `beats` and `downbeat` are in seconds.
@@ -199,8 +220,41 @@ mod tests {
         let grid = fit(&onsets, &beats, beats[4], 0.0, 38.0).unwrap();
         assert!((grid.period / RATE as f64 - every).abs() < 0.0002, "{}", grid.period / RATE as f64);
         let wanted = first + 4.0 * every;
-        assert!((grid.origin / RATE as f64 - wanted).abs() < 0.006, "{} for {wanted}", grid.origin / RATE as f64);
+        assert!((grid.origin / RATE as f64 - wanted).abs() < 0.002, "{} for {wanted}", grid.origin / RATE as f64);
         assert!(grid.trust > 0.8, "{}", grid.trust);
+    }
+
+    /// A kick (falling sine) or a click (short 1.5 kHz ping) alone at every place within a step of the hit finder.
+    fn hit(click: bool, start: usize) -> Stereo {
+        let mut one = vec![0.0f32; 3 * RATE];
+        for i in 0..(0.3 * RATE as f64) as usize {
+            let t = i as f32 / RATE as f32;
+            one[start + i] = if click {
+                (std::f32::consts::TAU * 1500.0 * t).sin() * (-t * 300.0).exp()
+            } else {
+                (std::f32::consts::TAU * (50.0 + 120.0 * (-t * 30.0).exp()) * t).sin() * (-t * 14.0).exp()
+            };
+        }
+        [one.clone(), one]
+    }
+
+    #[test]
+    fn a_hit_is_placed_where_it_starts() {
+        for click in [false, true] {
+            let errors: Vec<f64> = (0..HOP)
+                .map(|shift| {
+                    let start = RATE + shift;
+                    let onsets = Onsets::of(&hit(click, start), 0, 3 * RATE);
+                    let (i, _) = onsets.values.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+                    (onsets.start + i * HOP) as f64 - start as f64
+                })
+                .collect();
+            let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+            let worst = errors.iter().fold(0.0f64, |w, e| w.max(e.abs()));
+            // Within a step of the hit finder, and on average within half a millisecond.
+            assert!(mean.abs() < 0.0005 * RATE as f64, "click {click}: on average {mean} samples off");
+            assert!(worst <= HOP as f64, "click {click}: up to {worst} samples off");
+        }
     }
 
     #[test]

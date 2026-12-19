@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { formatTime } from "../../components/format";
 import { usePalette } from "../../components/palette";
 import { useFrame } from "../../components/useFrame";
@@ -14,6 +14,8 @@ const RULER = 18;
 /** Each region's top row, under its label: the grip that drags the region to a new place. Below it a drag selects bars. */
 const GRIP = 21;
 const BAND = 14;
+/** Where the region's waveform starts, under the ruler, the label row and the section band. */
+const WAVE_TOP = RULER + GRIP + BAND + 2;
 
 export interface RegionStripProps {
   readonly track: EditorTrack;
@@ -32,8 +34,11 @@ export interface RegionStripProps {
   readonly onMove: (index: number, to: number) => void;
 }
 
-const regionName = (block: Block, index: number, count: number, seconds: number) =>
-  `Region ${index + 1} of ${count}, ${block.bars === 1 ? `bar ${block.start + 1}` : `bars ${block.start + 1} to ${block.start + block.bars}`}, ${block.bars} ${block.bars === 1 ? "bar" : "bars"}, ${formatTime(seconds)}`;
+const barRange = (from: number, bars: number) => (bars === 1 ? `bar ${from + 1}` : `bars ${from + 1} to ${from + bars}`);
+
+/** A region's name: where it plays on the timeline first (two regions can play the same source bars), then the source bars it plays. */
+const regionName = (block: Block, at: number, index: number, count: number, seconds: number) =>
+  `Region ${index + 1} of ${count}, timeline ${barRange(at, block.bars)}, source ${barRange(block.start, block.bars)}, ${block.bars} ${block.bars === 1 ? "bar" : "bars"}, ${formatTime(seconds)}`;
 
 /** The edit list as region blocks in timeline order: a horizontal listbox with a cursor between bars and a bar selection. */
 export function RegionStrip({ track, blocks, wave, sections, cursor, selection, echoes, live, onChange, onMove }: RegionStripProps) {
@@ -48,7 +53,7 @@ export function RegionStrip({ track, blocks, wave, sections, cursor, selection, 
   const canvas = useCanvasPaint((ctx, width, height) => {
     const body: Box = { x: 0, y: RULER, w: width, h: height - RULER };
     const xOf = (bar: number) => (bar / total) * width;
-    const waveTop = body.y + GRIP + BAND + 2;
+    const waveTop = WAVE_TOP;
     blocks.forEach((block, index) => {
       const a = xOf(begins[index]!);
       const b = xOf(begins[index]! + block.bars);
@@ -190,8 +195,8 @@ export function RegionStrip({ track, blocks, wave, sections, cursor, selection, 
         id={`editor-region-${index}`}
         role="option"
         aria-selected={picked}
-        aria-label={regionName(block, index, blocks.length, seconds)}
-        title={regionName(block, index, blocks.length, seconds)}
+        aria-label={regionName(block, span.from, index, blocks.length, seconds)}
+        title={regionName(block, span.from, index, blocks.length, seconds)}
         className="editor-region"
         data-active={(echoes.length === 0 && index === active) || undefined}
         data-dragging={drop?.index === index || undefined}
@@ -237,7 +242,8 @@ export function RegionStrip({ track, blocks, wave, sections, cursor, selection, 
       {echoes.map((echo) => (
         <div key={`${echo.from}-${echo.to}`} className="editor-strip-selection" data-echo aria-hidden="true" style={{ left: pct(echo.from), width: pct(echo.to - echo.from) }} />
       ))}
-      <div className="editor-strip-cursor" aria-hidden="true" style={{ left: pct(cursor) }} />
+      {/* The cursor leaves the label row and the section band clear, so it never cuts a region's bars or a section's name. */}
+      <div className="editor-strip-cursor" aria-hidden="true" style={{ left: pct(cursor), "--cursor-gap-from": `${RULER}px`, "--cursor-gap-to": `${WAVE_TOP}px` } as CSSProperties} />
       {dropAt === null ? null : <div className="editor-strip-drop" aria-hidden="true" style={{ left: pct(dropAt) }} />}
       <div ref={playhead} className="editor-playhead editor-playhead-strip" aria-hidden="true" hidden />
     </div>

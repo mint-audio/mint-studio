@@ -30,7 +30,10 @@ function coveredLists(nodes: readonly Uid[], tree: readonly CrateNode[]): CrateN
   return [...out.values()];
 }
 
-/** Counts a scope the way club export reads it (docs/library.md: a folder scope is the distinct tracks of every crate below it). */
+/**
+ * Counts a scope the way club export reads it (docs/library.md: a folder scope is the distinct tracks of every crate below it, a set its
+ * songs' tracks). A set song not in the library rejects, as the export would refuse it.
+ */
 export async function scopeStats(library: LibraryBridge, scope: ExportScope, tree: readonly CrateNode[]): Promise<ScopeStats> {
   if (scope === "all") {
     const [all, edits] = await Promise.all([
@@ -42,6 +45,14 @@ export async function scopeStats(library: LibraryBridge, scope: ExportScope, tre
   if ("tracks" in scope) {
     const { tracks } = await library.tracksGet(scope.tracks);
     return { tracks: tracks.length, entries: tracks.length, withEdits: tracks.filter((track) => track.flags.has_edits).length };
+  }
+  if ("set" in scope) {
+    // As the library reads a set: each song's track by its source location, else its content hash; a song played twice is two entries.
+    const { arrangement } = await library.setsGet(scope.set);
+    const found = await Promise.all(arrangement.songs.map((song) =>
+      library.tracksLookup(song.track).catch(() => library.tracksLookup({ content_hash: song.track_hash }))));
+    const distinct = new Map(found.map((track) => [track.uid, track.flags.has_edits]));
+    return { tracks: distinct.size, entries: found.length, withEdits: [...distinct.values()].filter(Boolean).length };
   }
   const edits = new Map<Uid, boolean>();
   for (const crate of scope.nodes) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { GRID_SURE } from "../../bridge/analysis";
+import { GRID_SURE, KEY_UNSURE } from "../../bridge/analysis";
 import { primaryLocation, type LibraryTrack, type Rating, type TagCatalog, type TrackColour } from "../../bridge/library";
-import { formatTime } from "../../components/format";
+import { UNKNOWN_ARTIST, formatTime } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { ClockIcon, StemsIcon } from "./icons";
 import type { RowJob } from "./jobs";
@@ -11,6 +11,11 @@ import { parseKey } from "./search";
 export const COLOUR_NAME: Readonly<Record<TrackColour, string>> = {
   pink: "Pink", red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", aqua: "Aqua", blue: "Blue", purple: "Purple",
 };
+
+/** An artist name, or the placeholder in italics so it does not read as a real artist called "Unknown artist". */
+export function ArtistText({ artist, className }: { artist: string | undefined; className: string }) {
+  return artist ? <span className={className} title={artist}>{artist}</span> : <span className={className} data-unknown="">{UNKNOWN_ARTIST}</span>;
+}
 
 export function Swatch({ colour }: { colour: TrackColour | null }) {
   return <span className="lib-swatch" data-colour={colour ?? "none"} aria-hidden="true" />;
@@ -96,13 +101,22 @@ export function KeyCell({ track, notation, fit, against }: { track: LibraryTrack
   const text = keyText(track.meta.key, notation);
   if (!text) {
     const hint = track.meta.key_hint ? keyText(parseKey(track.meta.key_hint), notation) || track.meta.key_hint : "";
-    if (!hint) return <span className="lib-key" />;
+    if (!hint) {
+      // Analysed, but no key stood out: the same "?" the CLI prints, never a blank that reads as "not analysed".
+      return track.analysis ? <span className="lib-key" data-unsure title="No key stood out in the analysis"><span aria-hidden="true">?</span><span className="visually-hidden">No key found</span></span> : <span className="lib-key" />;
+    }
     return <span className="lib-key" data-source="tags" title={`Key ${hint}, ${TAG_WORDS}`}>{hint}<span className="visually-hidden">, {TAG_WORDS}</span></span>;
   }
+  // An analysed key below KEY_UNSURE is a guess (DESIGN.md, Deck: key confidence); a key the user set is never unsure.
+  const confidence = track.analysis?.key_confidence ?? null;
+  const unsure = !track.overrides.includes("key") && confidence !== null && confidence < KEY_UNSURE;
+  const title = [fit && against ? `Fits ${against}: ${FIT_WORDS[fit]}` : null, unsure ? `Key unsure: ${Math.round(confidence * 100)} % confidence` : null].filter(Boolean).join(". ");
   return (
-    <span className="lib-key" data-fit={fit ?? undefined} title={fit && against ? `Fits ${against}: ${FIT_WORDS[fit]}` : undefined}>
+    <span className="lib-key" data-fit={fit ?? undefined} data-unsure={unsure || undefined} title={title || undefined}>
       {fit ? <span className="lib-fit" aria-hidden="true">{fit === "same" ? "=" : fit === "relative" ? "⇅" : "±"}</span> : null}
       {text}
+      {unsure ? <span className="lib-key-unsure" aria-hidden="true">?</span> : null}
+      {unsure ? <span className="visually-hidden">, unsure</span> : null}
       {fit && against ? <span className="visually-hidden">, fits {against}: {FIT_WORDS[fit]}</span> : null}
     </span>
   );

@@ -129,12 +129,30 @@ describe("Workspace", () => {
     const menu = screen.getByRole("button", { name: "Decks 2, dimmer 100 %" });
     await user.click(menu);
     const group = screen.getByRole("group", { name: "Deck count and dimmer" });
-    expect(within(group).getByRole("radio", { name: "2 decks" })).toHaveFocus();
+    await waitFor(() => expect(within(group).getByRole("radio", { name: "2 decks" })).toHaveFocus());
+    // A choice is one shot: the popover closes rather than staying over deck B's header, and focus goes back to its button.
     await user.click(within(group).getByRole("radio", { name: "70 %" }));
     await waitFor(() => expect(services.profiles.state.get().settings.dim).toBe(70));
+    expect(screen.queryByRole("group", { name: "Deck count and dimmer" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Decks 2, dimmer 70 %" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Decks 2, dimmer 70 %" }));
+    await user.click(within(screen.getByRole("group", { name: "Deck count and dimmer" })).getByRole("radio", { name: "4 decks" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.decks).toBe(4));
+    expect(screen.queryByRole("group", { name: "Deck count and dimmer" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Decks 4, dimmer 70 %" }));
+    await user.click(within(screen.getByRole("group", { name: "Deck count and dimmer" })).getByRole("radio", { name: "2 decks" }));
+    await waitFor(() => expect(services.profiles.state.get().settings.decks).toBe(2));
+    expect(screen.queryByRole("group", { name: "Deck count and dimmer" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Decks 2, dimmer 70 %" }));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: "Deck count and dimmer" })).toBeNull();
     expect(screen.getByRole("button", { name: "Decks 2, dimmer 70 %" })).toHaveFocus();
+    // Tab past its last control closes it rather than leaving it open over the desk.
+    await user.click(screen.getByRole("button", { name: "Decks 2, dimmer 70 %" }));
+    await waitFor(() => expect(within(screen.getByRole("group", { name: "Deck count and dimmer" })).getByRole("radio", { name: "2 decks" })).toHaveFocus());
+    await user.tab();
+    await user.tab();
+    expect(screen.queryByRole("group", { name: "Deck count and dimmer" })).toBeNull();
   });
 
   it("opens the command palette with its registry key; help is never a dialog", async () => {
@@ -205,23 +223,26 @@ describe("Workspace", () => {
   it("keeps both workspaces built: a switch hides the other dock's panels instead of rebuilding them", async () => {
     const { services } = await mount();
     const user = userEvent.setup();
-    const library = screen.getAllByRole("region", { name: "Library" }).find((region) => region.hasAttribute("data-panel-body"))!;
+    // In the dock a panel's body is a named group: the dock's group is the one region with that name (no landmark said twice).
+    const library = screen.getByRole("group", { name: "Library" });
+    expect(library).toHaveAttribute("data-panel-body");
+    expect(screen.getAllByRole("region", { name: "Library" }).filter((region) => region.contains(library))).toHaveLength(1);
     expect(library.closest("[data-dock]")).toHaveAttribute("data-dock", "studio");
     await user.click(screen.getByRole("radio", { name: "Booth" }));
     await waitFor(() => expect(services.profiles.state.get().settings.workspace).toBe("booth"));
     // The Studio library is out of reach (in the parked dock) but still the same element.
     expect(library.isConnected).toBe(true);
     expect(library.closest("[data-dock]")).toHaveAttribute("data-parked");
-    expect(screen.getAllByRole("region", { name: "Library" })).not.toContain(library);
+    expect(screen.queryAllByRole("group", { name: "Library" })).not.toContain(library);
     await user.click(screen.getByRole("radio", { name: "Studio" }));
-    await waitFor(() => expect(screen.getAllByRole("region", { name: "Library" })).toContain(library));
+    await waitFor(() => expect(screen.getAllByRole("group", { name: "Library" })).toContain(library));
     expect(library.closest("[data-dock]")).not.toHaveAttribute("data-parked");
   });
 
   it("brings the track editor forward for view.editor, pointed at the track, though it was not on screen", async () => {
     const { services } = await mount();
     const entry = await services.library.tracksEnsure({ plugin_id: "org.mint.source.local-files", track: { id: "edit-me", title: "Fictional Edit", artist: "Nobody" } });
-    const editorShown = () => screen.queryAllByRole("region", { name: "Track editor" }).some((region) => region.hasAttribute("data-panel-body"));
+    const editorShown = () => screen.queryAllByRole("group", { name: "Track editor" }).some((body) => body.hasAttribute("data-panel-body"));
     expect(editorShown()).toBe(false);
     const response = await act(async () => services.commands.run("view.editor", { track: entry.uid }));
     expect(response.ok).toBe(true);
@@ -229,12 +250,33 @@ describe("Workspace", () => {
     await waitFor(() => expect(editorShown()).toBe(true));
   });
 
+  it("maximises a Studio tab's group on a double-click on its tab, and puts the layout back on another", async () => {
+    await mount();
+    const user = userEvent.setup();
+    const studio = document.querySelector<HTMLElement>('[data-dock="studio"]')!;
+    const tab = [...studio.querySelectorAll<HTMLElement>(".dv-tab")].find((one) => one.textContent?.trim() === "Set")!;
+    const mixer = within(studio).getByRole("group", { name: "Mixer" });
+    const hidden = (element: Element) => element.closest(".dv-view:not(.visible)") !== null;
+    expect(hidden(mixer)).toBe(false);
+    await user.dblClick(tab);
+    await waitFor(() => expect(hidden(mixer)).toBe(true));
+    expect(within(studio).getByRole("group", { name: "Set" })).toBeInTheDocument();
+    await user.dblClick(tab);
+    await waitFor(() => expect(hidden(mixer)).toBe(false));
+  });
+
   it("marks the panels already open in the Panels menu", async () => {
     await mount();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Panels" }));
-    const menu = screen.getByRole("menu", { name: "Studio panels" });
-    expect(within(menu).getByRole("menuitem", { name: "Library" })).toHaveAttribute("aria-description", "Open: brings it forward");
-    expect(within(menu).getByRole("menuitem", { name: /Settings/ })).not.toHaveAttribute("aria-description");
+    const menu = await screen.findByRole("menu", { name: "Panels" });
+    // Open panels are checked items; a sheet is named by its title alone ("Sheets" is a heading, not part of the name).
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Library" })).toHaveAttribute("aria-checked", "true");
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Settings" })).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(within(menu).getByRole("menuitemcheckbox", { name: "Waveforms" })).toHaveFocus());
+    expect(within(menu).getByRole("menuitem", { name: "Reset layout" })).toBeInTheDocument();
+    // Tab leaves the menu and closes it.
+    await user.tab();
+    expect(screen.queryByRole("menu", { name: "Panels" })).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EngineBridge, EngineCommand, EngineEvent, EngineFeature, EngineMessage } from "../bridge/engine";
+import { analysisResultOf, demoCatalog } from "../bridge/mock/catalog";
 import { MockAnalysis } from "../bridge/mock/analysis";
 import { MockLibrary } from "../bridge/mock/library";
 import { MockHost } from "../bridge/mockHost";
@@ -64,7 +65,7 @@ async function rig(features: readonly EngineFeature[] = ["clock", "pad_grid", "f
   const { tracks } = await host.search(LOCAL, "");
   await studio.loadTrack(1, LOCAL, tracks[0]!);
   await wait(5);
-  return { engine, library, studio, advance: (ms: number) => { now += ms; } };
+  return { engine, library, analysis, studio, advance: (ms: number) => { now += ms; } };
 }
 
 describe("engine protocol 1.2 state", () => {
@@ -116,6 +117,21 @@ describe("engine protocol 1.2 state", () => {
     engine.emit({ ...base, event: "deck.beatgrid.changed", deck: 1, reason: "shift", beat_grid: { ...grid, beats: [0.01, 0.51, 1.01, 1.51] } });
     await wait(5);
     expect(studio.state.get().notice?.message).toMatch(/^Grid is locked/);
+  });
+
+  it("drops the stored override when a change brings the deck back to the analysis grid, so it no longer reads edited", async () => {
+    const { engine, library, analysis, studio } = await rig();
+    const uid = studio.state.get().decks[1].trackUid!;
+    const hash = studio.state.get().decks[1].transport.trackHash!;
+    analysis.putResult({ ...analysisResultOf(demoCatalog()[0]!, "2026-01-02T00:00:00Z"), track_hash: hash });
+    const analysed = (await analysis.result(hash))!.grid!;
+    const back = { beats: analysed.beats, bpm: 120, downbeat_index: analysed.downbeat_index, beats_per_bar: analysed.beats_per_bar };
+    engine.emit({ ...base, event: "deck.beatgrid.changed", deck: 1, reason: "shift", beat_grid: { ...back, beats: back.beats.map((beat) => beat + 0.01) } });
+    await wait(5);
+    expect(await library.gridGet(uid)).not.toBeNull();
+    engine.emit({ ...base, event: "deck.beatgrid.changed", deck: 1, reason: "shift", beat_grid: back });
+    await wait(5);
+    expect(await library.gridGet(uid)).toBeNull();
   });
 
   it("records a play in the history with the time the deck was heard", async () => {

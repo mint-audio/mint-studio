@@ -310,10 +310,9 @@ fn events_and_jobs_do_not_block_the_connection() {
     };
     assert_eq!(done.payload["state"], json!("cancelled"));
 
-    for frame in 0..20 {
-        app.exec.publish(ChannelEvent::new("deck.state", json!({"deck": 1, "frame": frame})));
-    }
-    app.exec.publish(ChannelEvent::new("library.changed", json!({"revision": 8})));
+    let published: Vec<bool> = (0..20).map(|frame| app.exec.publish(ChannelEvent::new("deck.state", json!({"deck": 1, "frame": frame})))).collect();
+    assert!(published[0] && published[1..].iter().all(|sent| !sent), "publish says which deck.state the throttle dropped: {published:?}");
+    assert!(app.exec.publish(ChannelEvent::new("library.changed", json!({"revision": 8}))));
     let first = attached.next_event(Duration::from_secs(5)).unwrap();
     assert_eq!((first.event.as_str(), &first.payload), ("deck.state", &json!({"deck": 1, "frame": 0})));
     assert!(attached.next_event(Duration::from_millis(200)).is_none(), "deck.state is throttled and library is not subscribed");

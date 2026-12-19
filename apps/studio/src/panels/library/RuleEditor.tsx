@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PluginInfo } from "../../bridge/host";
 import {
   camelot, LibraryError, TRACK_COLOURS, type CrateNode, type LibraryBridge, type MusicalKey, type Rule, type RuleGroup, type SmartRules, type SortField,
@@ -179,6 +179,9 @@ const SORT_CHOICES: readonly { readonly field: SortField; readonly label: string
  * The smart crate rule editor, in the panel (DESIGN.md, Library: not a dialog): field, operator and value rows, nested groups, a live count.
  * Its bar (count, limit, Save) stays put while the rules scroll in a region of their own, so the matching tracks below keep their rows.
  */
+/** Rules in a group and every group inside it. */
+const ruleCount = (group: RuleGroup): number => group.rules.reduce((sum, rule) => sum + ("rules" in rule ? 1 + ruleCount(rule) : 1), 0);
+
 export function RuleEditor({ crate, library, tags, sources, crates, onSave, onClose }: RuleEditorProps) {
   const [rules, setRules] = useState<RuleGroup>(crate.smart?.rules ?? { match: "all", rules: [] });
   const [limit, setLimit] = useState<{ count: number; field: SortField } | null>(
@@ -201,6 +204,17 @@ export function RuleEditor({ crate, library, tags, sources, crates, onSave, onCl
     return () => { live = false; clearTimeout(timer); };
   }, [library, rules, problem]);
 
+  // A rule added at the end is scrolled into view, so the box never leaves the DJ's new rule out of sight.
+  const body = useRef<HTMLDivElement>(null);
+  const size = ruleCount(rules);
+  const lastSize = useRef(size);
+  useEffect(() => {
+    if (size > lastSize.current && body.current) body.current.scrollTop = body.current.scrollHeight;
+    lastSize.current = size;
+  }, [size]);
+
+  const savedLimit = crate.smart?.limit ? { count: crate.smart.limit.count, field: crate.smart.limit.sort[0]?.field ?? "date_added" } : null;
+  const edited = JSON.stringify(rules) !== JSON.stringify(crate.smart?.rules ?? { match: "all", rules: [] }) || JSON.stringify(limit) !== JSON.stringify(savedLimit);
   const shown = count.kind === "ready" && limit ? Math.min(limit.count, count.total) : count.kind === "ready" ? count.total : null;
   return (
     <form
@@ -220,6 +234,7 @@ export function RuleEditor({ crate, library, tags, sources, crates, onSave, onCl
             : count.kind === "pending" ? "Counting…"
             : count.kind === "failed" ? <span className="lib-rules-problem">{count.code}: {count.message}</span>
             : `${(shown ?? 0).toLocaleString()} ${shown === 1 ? "track matches" : "tracks match"}${limit && count.total > limit.count ? ` (of ${count.total.toLocaleString()})` : ""}`}
+          {edited ? <span className="lib-rules-note"> · the list below keeps the saved rules until you save</span> : null}
         </p>
         <span className="lib-grow" />
         <span className="lib-rules-limit">
@@ -236,7 +251,7 @@ export function RuleEditor({ crate, library, tags, sources, crates, onSave, onCl
         <button type="button" className="studio-button" onClick={onClose}>Cancel</button>
         <button type="submit" className="studio-button studio-button-primary" disabled={problem !== null}>Save rules</button>
       </div>
-      <div className="lib-rules-body">
+      <div className="lib-rules-body" ref={body}>
         <GroupEditor group={rules} depth={1} context={context} onChange={setRules} />
       </div>
     </form>

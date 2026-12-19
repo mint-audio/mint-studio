@@ -15,6 +15,7 @@ use crate::types::*;
 use crate::util::{file_name_of, fold, parse_rfc3339};
 use crate::{ErrorCode, Library};
 use chrono::{Local, TimeZone};
+use rusqlite::OptionalExtension;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -35,6 +36,44 @@ pub(crate) struct ScopeTracks {
     pub tracks: Vec<String>,
     pub smart_crates: u64,
     pub whole_library: bool,
+}
+
+/// A saved set as one playlist: its songs' library tracks in song order (a song played twice is
+/// listed twice), each found by its source location, else by its content hash. A song whose
+/// track is not in the library refuses the export (`not_found`) rather than leave a gap.
+fn set_tracks(tx: &Tx, uid: &str) -> Result<ScopeTracks> {
+    let found: Option<(String, String)> =
+        tx.conn().query_row("SELECT name, arrangement FROM sets WHERE uid = ?1", [uid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((name, arrangement)) = found else { return not_found(format!("no set {uid}")) };
+    let arrangement: serde_json::Value =
+        serde_json::from_str(&arrangement).map_err(|e| LibraryError::new(ErrorCode::Corrupt, format!("set {uid} is unreadable: {e}")))?;
+    let mut playlist = Vec::new();
+    let mut missing = 0;
+    for song in arrangement["songs"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let by_location: Option<String> = tx
+            .conn()
+            .prepare_cached("SELECT track FROM track_locations WHERE plugin_id = ?1 AND track_id = ?2 LIMIT 1")?
+            .query_row([song["track"]["plugin_id"].as_str().unwrap_or_default(), song["track"]["track_id"].as_str().unwrap_or_default()], |r| r.get(0))
+            .optional()?;
+        let track = match by_location {
+            Some(t) => Some(t),
+            None => tx
+                .conn()
+                .prepare_cached("SELECT uid FROM tracks WHERE content_hash = ?1 LIMIT 1")?
+                .query_row([song["track_hash"].as_str().unwrap_or_default()], |r| r.get(0))
+                .optional()?,
+        };
+        match track {
+            Some(t) => playlist.push(t),
+            None => missing += 1,
+        }
+    }
+    if missing > 0 {
+        return not_found(format!("{missing} song(s) of the set \"{name}\" are not in the library; add them first"));
+    }
+    let mut seen = HashSet::new();
+    let tracks = playlist.iter().filter(|t| seen.insert((*t).clone())).cloned().collect();
+    Ok(ScopeTracks { nodes: vec![ExportNode::Playlist { name, tracks: playlist }], tracks, smart_crates: 0, whole_library: false })
 }
 
 /// The track's local file: the primary location's, else the first other location that has one
@@ -72,9 +111,15 @@ fn node_tracks(tx: &Tx, node: &CrateNode) -> Result<Vec<String>> {
     }
 }
 
-/// Resolves a scope: `All`, crate tree `nodes` (each with its subtree, ancestors as folders), or
-/// plain `tracks` (no tree).
-pub(crate) fn scope_tracks(tx: &Tx, nodes: Option<&[String]>, tracks: Option<&[String]>) -> Result<ScopeTracks> {
+/// Resolves a scope: `All`, crate tree `nodes` (each with its subtree, ancestors as folders), plain
+/// `tracks` (no tree), or a saved `set` (one playlist named after it, in its song order).
+pub(crate) fn scope_tracks(tx: &Tx, scope: &ExportScope) -> Result<ScopeTracks> {
+    let (nodes, tracks) = match scope {
+        ExportScope::All => (None, None),
+        ExportScope::Nodes(n) => (Some(n.as_slice()), None),
+        ExportScope::Tracks(t) => (None, Some(t.as_slice())),
+        ExportScope::Set(uid) => return set_tracks(tx, uid),
+    };
     let tree = tx.crates_tree()?.nodes;
     let mut children: HashMap<Option<String>, Vec<&CrateNode>> = HashMap::new();
     for n in &tree {
@@ -341,7 +386,8 @@ fn fmt3(v: f64) -> String {
 pub(crate) fn prepare(tx: &Tx, track: &Track, file: &str, host: Option<&Arc<dyn Host>>, tag_names: &HashMap<String, String>, tags_to_comment: bool) -> Result<PreparedTrack> {
     let m = &track.meta;
     let extra = m.extra.clone().unwrap_or_default();
-    let mut a: Vec<(&'static str, String)> = vec![("Name", m.title.clone()), ("Artist", m.artist.clone())];
+    let artist = if m.artist.trim().is_empty() { crate::UNKNOWN_ARTIST.to_owned() } else { m.artist.clone() };
+    let mut a: Vec<(&'static str, String)> = vec![("Name", m.title.clone()), ("Artist", artist)];
     let opt = |a: &mut Vec<(&'static str, String)>, k: &'static str, v: Option<String>| {
         if let Some(v) = v.filter(|v| !v.is_empty()) {
             a.push((k, v));
@@ -522,17 +568,9 @@ pub(crate) fn lose_library_wide(report: &mut ReportBuilder, tx: &Tx) -> Result<(
 
 pub(crate) fn start(lib: &Library, input: &RekordboxExport) -> Result<jobs::JobArg> {
     let path = super::absolute(&input.path, "path")?;
-    if let ExportScope::Nodes(nodes) = &input.scope {
-        lib.read(|tx| {
-            for n in nodes {
-                let known: bool = tx.conn().query_row("SELECT EXISTS (SELECT 1 FROM crate_nodes WHERE uid = ?1)", [n], |r| r.get(0))?;
-                if !known {
-                    return not_found(format!("no crate {n}"));
-                }
-            }
-            Ok(())
-        })?;
-    }
+    input.scope.check()?;
+    // An unknown crate, track or set is refused before the job starts.
+    lib.read(|tx| scope_tracks(tx, &input.scope).map(drop))?;
     let ctl = jobs::begin(lib, JobKind::RekordboxExport, &path.to_string_lossy(), None)?;
     let input = input.clone();
     jobs::spawn(lib, ctl, move |lib, ctl| run(lib, ctl, &input, &path).map(Some))
@@ -545,11 +583,7 @@ fn run(lib: &Library, ctl: &JobCtl, input: &RekordboxExport, path: &Path) -> Res
     let part = path.with_extension("xml.part");
     lib.read(|tx| {
         report = ReportBuilder::new(ReportDirection::Export, path.to_string_lossy().into_owned());
-        let nodes = match &input.scope {
-            ExportScope::All => None,
-            ExportScope::Nodes(n) => Some(n.as_slice()),
-        };
-        let scope = scope_tracks(tx, nodes, None)?;
+        let scope = scope_tracks(tx, &input.scope)?;
         report.lose(LostWhat::SmartCrateRules, scope.smart_crates);
         if scope.whole_library {
             lose_library_wide(&mut report, tx)?;

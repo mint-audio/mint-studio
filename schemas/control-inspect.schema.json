@@ -121,6 +121,26 @@
         }
       ]
     },
+    "output": {
+      "description": "The audio output, from the engine's latest output.state (docs/engine-protocol.md): mode none means no device, and then host, master and cue are null.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["mode", "host", "master", "cue", "sample_rate", "granted_frames", "reported_latency_ms"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["exclusive", "shared", "asio", "none"] },
+            "host": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+            "master": { "oneOf": [{ "$ref": "https://mint-studio.dev/schemas/engine-event.schema.json#/$defs/activeRoute" }, { "type": "null" }] },
+            "cue": { "oneOf": [{ "$ref": "https://mint-studio.dev/schemas/engine-event.schema.json#/$defs/activeRoute" }, { "type": "null" }] },
+            "sample_rate": { "type": "integer", "minimum": 8000 },
+            "granted_frames": { "type": "integer", "minimum": 32 },
+            "reported_latency_ms": { "type": "number", "minimum": 0 }
+          }
+        }
+      ]
+    },
     "jobs": {
       "type": "array",
       "maxItems": 256,

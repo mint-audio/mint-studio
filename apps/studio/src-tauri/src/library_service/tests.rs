@@ -67,7 +67,7 @@ impl Fixture {
         let analysis = Arc::new(AnalysisService::start(&self.root.join("cache"), ModelSet::none(), 1, opened.as_ref().ok().cloned(), Arc::new(|_| {})));
         let (sender, events) = channel();
         let sender = Mutex::new(sender);
-        let deps = Deps { plugins: self.plugins.clone(), analysis, cache_dir: self.root.join("cache"), models_dir: self.root.join("models"), runtime: Handle::current() };
+        let deps = Deps { plugins: self.plugins.clone(), analysis, cache_dir: self.root.join("cache"), models_dir: self.root.join("models"), recordings: self.root.join("recordings"), runtime: Handle::current(), live: crate::live::Live::default() };
         let emit: EmitLibrary = Arc::new(move |event| {
             let _ = sender.lock().unwrap().send(event.clone());
         });
@@ -81,7 +81,8 @@ fn finished(events: &Receiver<LibraryEvent>, job: &str) -> (JobState, Option<Str
         let event = events.recv_timeout(Duration::from_secs(30)).expect("the job ends");
         if let LibraryEvent::Job { job: id, state, report, counts, error, .. } = event {
             if id == job && state != JobState::Running {
-                assert!(error.is_none() || state == JobState::Failed, "{error:?}");
+                // No test here expects a failed job: say why it failed (a source call under load, say) rather than a bare state.
+                assert!(state != JobState::Failed && error.is_none(), "job {job} ended {state:?}: {error:?}");
                 return (state, report, counts);
             }
         }
@@ -110,6 +111,14 @@ async fn a_scan_pages_the_source_into_the_library_and_a_rescan_changes_nothing()
     assert_eq!(titles(&service), ["alpha", "bravo", "charlie", "delta", "echo"]);
     let track = service.tracks_query(&Query::new(1)).unwrap().tracks.remove(0);
     assert_eq!(track.locations[0].plugin_id, FAKE);
+    let alpha = service.tracks_query(&input(json!({"text": "alpha", "limit": 10}))).unwrap().tracks.remove(0);
+    let file = alpha.locations[0].file.clone().expect("a folder source's scanned track keeps its file");
+    assert_eq!(Path::new(&file.path).file_name().unwrap(), "alpha.wav");
+    assert_eq!(file.size_bytes, std::fs::metadata(fixture.root.join("music/alpha.wav")).unwrap().len());
+    let registry = fixture.plugins.registry();
+    let ensured = super::folder_track_file(registry, FAKE, &alpha.locations[0].track_id).await.expect("a deck load of a folder source's track carries its file");
+    assert_eq!(ensured, file);
+    assert!(super::folder_track_file(registry, FILE_PLUGIN, &file.path).await.is_none(), "only folder sources resolve files here");
 
     let again = service.scan_start(FAKE, false).await.unwrap().job;
     let (state, _, counts) = finished(&events, &again);
@@ -200,6 +209,11 @@ async fn paths_from_the_webview_stay_where_the_user_and_the_library_put_them() {
     assert!(service.check_reveal(&text(&secret)).is_err());
     assert!(service.check_reveal(&text(&fixture.root.join("library"))).is_ok());
     assert!(service.check_reveal(&text(&fixture.root.join("music"))).is_ok(), "a granted folder may be shown");
+    let recordings = fixture.root.join("recordings");
+    std::fs::create_dir_all(&recordings).unwrap();
+    std::fs::write(recordings.join("mint-studio-1.wav"), b"RIFF").unwrap();
+    assert!(service.check_reveal(&text(&recordings.join("mint-studio-1.wav"))).is_ok(), "a recording in the default folder may be shown");
+    assert!(service.check_engine_command(&json!({"cmd": "record.configure", "directory": text(&recordings)})).is_ok(), "the default recordings folder may be configured back");
 
     service.picks().remember(Pick::File, &wav).unwrap();
     assert_eq!(service.tracks_ensure(&input(ensure)).unwrap().meta.title, "Loose");
@@ -239,7 +253,7 @@ async fn a_library_that_cannot_open_answers_not_open_naming_why() {
     let paths = PluginPaths { data_root: root.join("plugin-data"), state_file: root.join("plugins.json"), audio_cache: root.join("audio") };
     let plugins = Arc::new(PluginService::with_keychain(paths, node_runtime(None), Arc::new(MemoryKeychain::default())).unwrap());
     let analysis = Arc::new(AnalysisService::start(&root.join("cache"), ModelSet::none(), 1, None, Arc::new(|_| {})));
-    let deps = Deps { plugins, analysis, cache_dir: root.join("cache"), models_dir: root.join("models"), runtime: Handle::current() };
+    let deps = Deps { plugins, analysis, cache_dir: root.join("cache"), models_dir: root.join("models"), recordings: root.join("recordings"), runtime: Handle::current(), live: crate::live::Live::default() };
     let service = LibraryService::new(opened, root.join("library"), deps, Arc::new(|_| {}));
     let refused = service.library().err().expect("no library is open");
     assert_eq!(refused.code, ErrorCode::NotOpen);

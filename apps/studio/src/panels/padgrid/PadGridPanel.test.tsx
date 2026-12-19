@@ -6,6 +6,7 @@ import { HintProvider, ShellHints } from "../../shell/hints";
 import { testServices } from "../../testServices";
 import { CLIP_MIME } from "./clipDrag";
 import { PadGridPanel } from "./PadGridPanel";
+import { setupFlowFor } from "../setup/flow";
 
 let disposers: (() => void)[] = [];
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
@@ -169,6 +170,28 @@ describe("pad grid panel", () => {
     expect(clips[0]!.beats).toBe(8);
     expect(pad(3, 2)).toHaveAccessibleName(new RegExp(`^Row 3, column 2, ${clips[0]!.name}, loop, loaded$`));
     expect(screen.queryByRole("group", { name: "Capture from a deck" })).not.toBeInTheDocument();
+  });
+
+  it("says a capture takes the mix because no stem model is installed, and offers Setup's Stems step", async () => {
+    const { services, user } = await setup();
+    const { tracks } = await services.host.search(SOURCE, "");
+    await services.studio.loadTrack(1, SOURCE, tracks[0]!);
+    await waitFor(() => expect(services.studio.state.get().decks[1].grid).not.toBeNull());
+    services.mock.setup.setDemoState("not_installed");
+    // Then a mix-only load (engine protocol 1.2 `mix`): the deck plays its full mix, with no stems.
+    await act(async () => {
+      await services.studio.command({ cmd: "deck.load", deck: 1, track: { plugin_id: SOURCE, track_id: tracks[0]!.id }, mix: { path: "/music/demo.wav", track_hash: "ab".repeat(32) },
+        beat_grid: { beats: Array.from({ length: 256 }, (_, at) => at / 2), bpm: 120, downbeat_index: 0, beats_per_bar: 4 },
+      });
+    });
+    await waitFor(() => expect(services.studio.state.get().decks[1].stage).toBe("ready"));
+    expect(services.studio.state.get().decks[1].transport.stems).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Capture from a deck" }));
+    const strip = screen.getByRole("group", { name: "Capture from a deck" });
+    expect(await within(strip).findByText("Mix only: no stem model installed · Press a pad")).toBeInTheDocument();
+    expect(within(strip).queryByText(/failed/)).not.toBeInTheDocument();
+    await user.click(within(strip).getByRole("button", { name: "Set up stems" }));
+    expect(setupFlowFor(services).state.get().progress.current).toBe("stems");
   });
 
   it("takes the next bars when a deck has not played enough, counting them in on the pad until it fires; the pad or Esc goes back", async () => {

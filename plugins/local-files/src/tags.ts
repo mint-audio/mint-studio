@@ -8,6 +8,16 @@ export const AUDIO_EXTENSIONS = new Set([".mp3", ".flac", ".wav", ".ogg", ".opus
 
 export const isAudio = (name: string) => AUDIO_EXTENSIONS.has(extname(name).toLowerCase());
 
+/**
+ * The version of what `readMeta` reports for a file, part of every change token: when it changes (2: an artist-less file reports
+ * `artist: ""`, no longer the placeholder "Unknown artist"), every track's token changes once, so the host takes its tags again
+ * instead of keeping what an earlier reader said (docs/plugin-api.md, `contentChangeToken`).
+ */
+export const TAGS_READER = 2;
+
+/** A file's change token: its modification time in ns and size, and the tag reader's version. */
+export const changeToken = (stats: { readonly mtimeNs: bigint; readonly size: bigint }) => `${stats.mtimeNs}-${stats.size}-r${TAGS_READER}`;
+
 /** What the file itself says about a track: everything in a Track except what the index adds (id, dateAdded, fileSize, contentChangeToken). */
 export type Meta = Omit<Track, "id" | "dateAdded" | "fileSize" | "contentChangeToken" | "artwork">;
 
@@ -55,7 +65,8 @@ export async function readMeta(path: string): Promise<Meta> {
   const format = parsed?.format;
   const meta: Meta = {
     title: common?.title?.trim() || named.title,
-    artist: common?.artist?.trim() || named.artist || "Unknown artist",
+    // No placeholder: the host stores the artist as real metadata, and the UI and exporters show their own for "".
+    artist: common?.artist?.trim() || named.artist || "",
   };
   if (common?.album?.trim()) meta.album = common.album.trim();
   if (format?.duration !== undefined && format.duration > 0) meta.durationSec = Math.round(format.duration * 1000) / 1000;

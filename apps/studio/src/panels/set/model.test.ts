@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  barsAway, changeProblem, deleteSong, diagnosticsByItem, envelope, moveSong, nextTransition, packRows, playheadOf, readArrangement, reshapeChange, setTransitionKind, tempoAt, toggleSongLock, toggleTransitionLock, trimSong,
+  barsAway, changeProblem, deleteSong, diagnosticsByItem, envelope, moveSong, nextTransition, packRows, playheadOf, readArrangement, reshapeChange, setTransitionKind, songNumbers, stayText, tempoAt, toggleSongLock, toggleTransitionLock, trimSong,
   upNext, withRefusal, type Arrangement, type Song,
 } from "./model";
 import type { AutomixArrangement } from "../../bridge/host";
@@ -185,5 +185,16 @@ describe("set reading", () => {
     expect(after.transitions[0]).toMatchObject({ kind: "fade", beats: 32 });
     expect(after.parts.find((one) => one.id === "s1-drums-1")).toMatchObject({ beats: 128, fall: 32 });
     expect(after.parts.find((one) => one.id === "s2-drums-1")).toMatchObject({ at_beat: 96, rise: 32 });
+  });
+
+  it("numbers songs in the order they start, and says what each Time per song choice means in bars and seconds", () => {
+    const later = song(1, 256, 128);
+    const first = song(2, 0, 128);
+    const arrangement = { songs: [later, first] } as unknown as Arrangement;
+    expect([...songNumbers(arrangement)]).toEqual([["s2", 1], ["s1", 2]]);
+    expect(stayText("short", 120)).toBe("About 8 bars of each song between changes (about 16 s at 120 BPM)");
+    expect(stayText("medium", 120)).toBe("Up to 24 bars of each song between changes (up to 48 s at 120 BPM)");
+    expect(stayText("long", 120)).toBe("Up to 88 bars of each song between changes (up to 2:56 at 120 BPM)");
+    expect(stayText("medium", null)).toBe("Up to 24 bars of each song between changes");
   });
 });

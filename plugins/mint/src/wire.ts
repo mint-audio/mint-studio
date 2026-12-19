@@ -23,6 +23,16 @@ export const text = (value: unknown, what: string): string => {
   return value;
 };
 
+/**
+ * The artist as the contract wants it: `""` when Mint has none. Mint's ingest stores its own placeholder ("Unknown
+ * Artist" from file tags, "Unknown artist" from catalog requests) instead of leaving the artist empty, and the host would
+ * keep that as real metadata and copy it into exports.
+ */
+const artistOf = (value: unknown): string => {
+  const artist = text(value, "track artist");
+  return artist.trim().toLowerCase() === "unknown artist" ? "" : artist;
+};
+
 const optionalText = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
 const positive = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);
 /** Mint's `year` (null when unknown), as the contract's release year: a whole number from 1 to 9999. */
@@ -44,7 +54,7 @@ function artworkUrl(base: string, path: unknown): string | undefined {
 /** A TrackView, as in likes, library search and playlist entries. `year` and `contentChangeToken` are revision 1 fields; `serve` leaves them out for an older host. */
 export function trackFromView(base: string, value: unknown): Track {
   const view = record(value, "track");
-  const track: Track = { id: text(view.id, "track id"), title: text(view.title, "track title"), artist: text(view.artist, "track artist") };
+  const track: Track = { id: text(view.id, "track id"), title: text(view.title, "track title"), artist: artistOf(view.artist) };
   const album = optionalText(view.album);
   if (album) track.album = album;
   const duration = positive(view.durationSec);
@@ -62,7 +72,7 @@ export function trackFromView(base: string, value: unknown): Track {
 /** A player item, as `GET /tracks?ids=` returns: the duration is in whole seconds and the picture is `thumb`. */
 export function trackFromItem(base: string, value: unknown): Track {
   const item = record(value, "track");
-  const track: Track = { id: text(item.id, "track id"), title: text(item.title, "track title"), artist: text(item.artist, "track artist") };
+  const track: Track = { id: text(item.id, "track id"), title: text(item.title, "track title"), artist: artistOf(item.artist) };
   const album = optionalText(item.album);
   if (album) track.album = album;
   const duration = positive(item.duration);

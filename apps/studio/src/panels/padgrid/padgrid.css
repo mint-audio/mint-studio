@@ -50,7 +50,7 @@
 .pad-empty-note {
   position: absolute; z-index: 1; top: calc(var(--pad-ctl) * 2 + var(--pad-gap) * 2); left: calc(var(--pad-lead) + var(--pad-gap)); right: 0; bottom: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--studio-space-1); margin: 0; padding: var(--studio-space-2);
-  pointer-events: none; text-align: center; font: 500 var(--studio-text-sm)/1.3 var(--studio-font); color: var(--studio-muted);
+  pointer-events: none; text-align: center; font: 400 var(--studio-text-sm)/1.3 var(--studio-font); color: var(--studio-muted);
 }
 .pad-empty-note strong { font: 600 var(--studio-text-lg)/1.3 var(--studio-font); color: var(--studio-text); }
 .pad-main[data-folded] .pad-empty-note strong { font-size: var(--studio-text-md); }
@@ -108,7 +108,7 @@
 
 .pad-column-launch {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--studio-space-1); width: 100%; height: 100%;
-  font: 700 var(--studio-text-sm)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
+  font: 600 var(--studio-text-sm)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
   background: var(--studio-elevated); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer;
 }
 .pad-column-launch .pad-icon { color: var(--studio-accent); }
@@ -118,7 +118,7 @@
 
 .pad-row-stop {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%;
-  font: 700 var(--studio-text-md)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted);
+  font: 600 var(--studio-text-md)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-muted);
   background: var(--studio-elevated); border: 1px solid var(--panel-edge); border-radius: var(--pad-radius); cursor: pointer; overflow: hidden;
 }
 /* Idle rows keep the stop glyph quiet; it turns danger only while the row has something to stop. */
@@ -176,7 +176,7 @@
 .pad-wave-ticks i[data-bar] { height: 6px; opacity: 1; }
 .pad-foot {
   position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding-right: 3px; background: var(--pad-bg); border-radius: 0 3px 3px 0;
-  font: 700 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); white-space: nowrap;
+  font: 600 var(--studio-text-xs)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text); white-space: nowrap;
 }
 .pad-mode { flex: none; line-height: 0; color: var(--studio-muted); }
 .pad-stems { display: inline-flex; flex: none; gap: 2px; margin-right: 1px; }
@@ -249,7 +249,7 @@
 .pad[data-armed="loaded"] { opacity: 0.75; }
 .pad[data-staged] { opacity: 1; box-shadow: inset 0 0 0 2px var(--studio-accent); }
 .pad[data-staged]::after {
-  content: "Hold"; position: absolute; inset: auto 3px 3px auto; padding: 1px 4px; font: 700 var(--studio-text-xs)/1.2 var(--studio-font);
+  content: "Hold"; position: absolute; inset: auto 3px 3px auto; padding: 1px 4px; font: 600 var(--studio-text-xs)/1.2 var(--studio-font);
   color: var(--studio-ink); background: var(--studio-accent); border-radius: 3px;
 }
 
@@ -266,7 +266,7 @@
   background: var(--studio-elevated); border: 1px solid color-mix(in srgb, var(--studio-accent) 55%, var(--panel-edge)); border-radius: var(--pad-radius);
 }
 .pad-capture-line:first-child { margin-left: calc(var(--pad-lead) + var(--studio-space-2)); }
-.pad-capture-title { display: inline-flex; align-items: center; gap: var(--studio-space-1); font: 700 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-accent); }
+.pad-capture-title { display: inline-flex; align-items: center; gap: var(--studio-space-1); font: 600 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-accent); }
 .pad-capture-cancel { margin-left: auto; }
 .pad-capture-unit { margin-left: calc(var(--studio-space-1) * -1); font-size: var(--studio-text-xs); color: var(--studio-muted); }
 .pad-capture-pass { font: 600 var(--studio-text-sm)/1 var(--studio-font); color: var(--studio-text); }
@@ -274,8 +274,8 @@
 .pad-capture-prompt[data-blocked] { color: var(--studio-text); font-weight: 600; }
 .pad-capture-issue { display: inline-flex; align-items: center; gap: var(--studio-space-1); flex: 1 1 auto; min-width: 0; font: 600 var(--studio-text-sm)/1.2 var(--studio-font); color: var(--studio-text); }
 .pad-capture-issue > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pad-capture-failed { flex: none; padding: 2px 6px; font-weight: 700; color: var(--studio-ink); background: var(--studio-danger); border-radius: 3px; }
-.pad-capture-why { font-weight: 500; }
+.pad-capture-failed { flex: none; padding: 2px 6px; font-weight: 600; color: var(--studio-ink); background: var(--studio-danger); border-radius: 3px; }
+.pad-capture-why { font-weight: 400; }
 .pad-capture .pad-seg, .pad-capture .pad-tool { height: calc(var(--pad-ctl) - 4px); }
 .pad-capture .pad-seg-item { height: calc(var(--pad-ctl) - 8px); }
 /* Booth: every strip control is a full 44 px target; the line's and the stem group's edges are outlines, which take no room. */
@@ -345,8 +345,8 @@
 .pad-preset-save .studio-input { flex: 1; min-width: 0; }
 .pad-preset-skeleton { display: grid; gap: var(--studio-space-2); }
 
-/* Booth: the dimmer lowers the non-critical layer; pads, stops and anything focused stay at full strength. */
-.pad-panel-booth :is(.pad-empty-note, .pad-quantize, .pad-keys, .pad-column-launch, .pad-row-button[aria-pressed="false"]):not(:focus-visible) { opacity: var(--studio-dim, 1); }
+/* Booth: the dimmer lowers the non-critical layer, idle empty pads included; pads holding clips, stops, armed or waiting pads and anything focused stay at full strength. */
+.pad-panel-booth :is(.pad-empty-note, .pad-quantize, .pad-keys, .pad-column-launch, .pad-row-button[aria-pressed="false"], .pad[data-look="empty"]:not([data-armed], [data-wait])):not(:focus-visible) { opacity: var(--studio-dim, 1); }
 
 /* Reduced motion (Studio's setting, which follows the system unless set): queued and stopping hold a steady outline. */
 :root[data-reduced-motion="true"] .pad[data-look="queued"][data-blink="off"] { box-shadow: inset 0 0 0 2px var(--studio-accent); }

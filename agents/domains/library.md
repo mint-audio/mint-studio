@@ -34,10 +34,10 @@
 - **Read before editing:** [docs/library.md](../../docs/library.md), [docs/architecture.md](../../docs/architecture.md)
 - **Contracts owned:** Library store, crates and rekordbox exchange ([docs/library.md](../../docs/library.md))
 
-### Owned files (173)
+### Owned files (174)
 
 - `crates/library/` `Cargo.toml`
-- `crates/library/migrations/` `0001_initial.sql`, `0002_artwork_embedded.sql`
+- `crates/library/migrations/` `0001_initial.sql`, `0002_artwork_embedded.sql`, `0003_key_confidence.sql`
 - `crates/library/src/` `audio.rs`, `clip_import.rs`, `clips.rs`, `club.rs`, `crates.rs`, `cues.rs`, `edits.rs`, `error.rs`, `grid.rs`, `grids.rs`, `history.rs`, `host.rs`, `jobs.rs`, `lib.rs`, `pads.rs`, `query.rs`, `rules.rs`, `scan.rs`, `sets.rs`, `store.rs`, `tags.rs`, `tracks.rs`, `tx.rs`, `types.rs`, `util.rs`, `volume.rs`
 - `crates/library/src/rekordbox/` `export.rs`, `import.rs`, `key.rs`, `location.rs`, `mod.rs`, `xml.rs`
 - `crates/library/tests/` `stream.rs`
@@ -57,7 +57,7 @@
 - `schemas/fixtures/library-event/invalid/` `done-with-error.json`, `external-with-detail.json`, `failed-without-error.json`, `unknown-type.json`
 - `schemas/fixtures/library-event/valid/` `changed-external.json`, `changed-merge.json`, `import-done.json`, `recovered-empty.json`, `scan-running.json`
 - `schemas/fixtures/library-export-report/invalid/` `copied-without-path.json`, `rendered-without-source.json`, `skipped-with-path.json`, `unknown-warning.json`, `xml-elsewhere.json`
-- `schemas/fixtures/library-export-report/valid/` `edit-without-stems-skipped.json`, `usb-mixed.json`
+- `schemas/fixtures/library-export-report/valid/` `edit-from-full-mix.json`, `usb-mixed.json`
 - `schemas/fixtures/library-grid/invalid/` `beats-and-markers.json`, `beats-per-bar-one.json`, `beats-without-downbeat.json`, `bpm-zero.json`, `missing-locked.json`, `no-markers.json`
 - `schemas/fixtures/library-grid/valid/` `beats-from-deck.json`, `two-segments-locked.json`
 - `schemas/fixtures/library-history/invalid/` `deck-five.json`, `missing-ended.json`

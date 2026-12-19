@@ -63,10 +63,26 @@ async function internalClock() {
   await send({ cmd: "clock.source", source: "internal" });
 }
 
+
+describe("MockEngine: track length", () => {
+  it("lasts as long as the track's file when it knows it, otherwise to one beat past the grid", async () => {
+    await load(1);
+    expect(last("deck.loaded", (event) => event.deck === 1)!.duration_frames).toBe(Math.ceil((GRID.beats.at(-1)! + 0.5) * RATE));
+    const known = new MockEngine({ connectMs: 0, loadMs: 0, primeMs: 0, trackSeconds: (hash) => (hash === STEMS.track_hash ? 187.25 : null) });
+    const seen: EngineEvent[] = [];
+    known.subscribe((message) => { if (message.kind === "event") seen.push(message.event); });
+    advance(0);
+    await known.send({ cmd: "deck.load", deck: 2, track: TRACK, stems: STEMS, beat_grid: GRID });
+    advance(1);
+    const loaded = seen.find((event): event is EngineEventOf<"deck.loaded"> => event.event === "deck.loaded");
+    expect(loaded!.duration_frames).toBe(Math.ceil(187.25 * RATE));
+    known.dispose();
+  });
+});
 describe("mock engine 1.2: handshake and output", () => {
   it("says hello as protocol 1.2 with every feature, four decks and an 8 × 8 grid", async () => {
     await send({ cmd: "hello", protocol: { major: 1, minor: 2 } });
-    expect(last("hello")).toMatchObject({ protocol: { major: 1, minor: 2 }, features: ENGINE_FEATURES, decks: 4, grid: { rows: 8, columns: 8 } });
+    expect(last("hello")).toMatchObject({ protocol: { major: 1, minor: 2 }, features: ENGINE_FEATURES.filter((feature) => feature !== "calibrate"), decks: 4, grid: { rows: 8, columns: 8 } });
     expect(await refusal({ cmd: "hello", protocol: { major: 2, minor: 0 } })).toBe("version_mismatch");
   });
 
@@ -317,11 +333,85 @@ describe("mock engine 1.2: deck performance", () => {
     expect(jump.beat).toBeCloseTo((jump.frame - startedAt) / BEAT + 4, 6);
   });
 
+  it("adds a beat jump sent while an earlier one waits for its beat, and lets an absolute seek replace it", async () => {
+    await load(1);
+    await send({ cmd: "deck.play", deck: 1 });
+    advance(1010);
+    const before = deckState(1);
+    await send({ cmd: "deck.seek", deck: 1, to: { beat: 32 }, relative: true, quantize: true });
+    await send({ cmd: "deck.seek", deck: 1, to: { beat: 32 }, relative: true, quantize: true });
+    advance(1000);
+    const jump = all("deck.state", (event) => event.deck === 1 && event.epoch > before.epoch)[0]!;
+    const startedAt = all("deck.state", (event) => event.deck === 1 && event.playing)[0]!.frame;
+    expect(jump.beat).toBeCloseTo((jump.frame - startedAt) / BEAT + 64, 6);
+    const now = deckState(1);
+    await send({ cmd: "deck.seek", deck: 1, to: { beat: 8 }, relative: true, quantize: true });
+    await send({ cmd: "deck.seek", deck: 1, to: { beat: 100 }, quantize: true });
+    advance(1000);
+    expect(all("deck.state", (event) => event.deck === 1 && event.epoch > now.epoch)[0]!.beat).toBeCloseTo(100, 6);
+  });
+
+  it("pauses a deck that plays to its end, so a quantized seek there lands at once", async () => {
+    await send({ cmd: "deck.load", deck: 1, track: TRACK, stems: STEMS, beat_grid: { ...GRID, beats: GRID.beats.slice(0, 8) } });
+    advance(1);
+    await send({ cmd: "deck.seek", deck: 1, to: { beat: 7 } });
+    await send({ cmd: "deck.play", deck: 1 });
+    advance(3000);
+    expect(deckState(1).playing).toBe(false);
+    await send({ cmd: "deck.seek", deck: 1, to: { beat: 2 }, quantize: true });
+    expect(deckState(1).beat).toBeCloseTo(2, 6);
+  });
+
+  it("keeps a deck's sync across a load, taking the leader's tempo, and turns it off for a track that cannot follow", async () => {
+    await load(1);
+    await send({ cmd: "deck.tempo", deck: 1, ratio: 1.05 });
+    await load(2);
+    await send({ cmd: "deck.sync", deck: 2, mode: "tempo", to: 1 });
+    await load(2, { beat_grid: { ...GRID, bpm: 125, beats: GRID.beats.map((beat) => beat * 0.96) } });
+    expect(deckState(2)).toMatchObject({ sync: "tempo" });
+    expect(deckState(2).bpm).toBeCloseTo(126, 6);
+    await load(2, { beat_grid: { ...GRID, bpm: 50, beats: GRID.beats.map((beat) => beat * 2.4) } });
+    expect(deckState(2)).toMatchObject({ sync: "off" });
+    await load(2);
+    await send({ cmd: "deck.sync", deck: 2, mode: "tempo", to: 1 });
+    await send({ cmd: "deck.load", deck: 2, track: TRACK, stems: STEMS });
+    advance(1);
+    expect(deckState(2)).toMatchObject({ sync: "off" });
+  });
+
+  it("attaches stems under a playing mix-only deck in place: same epoch, playhead and transport, the model named, no deck.ready", async () => {
+    await send({ cmd: "deck.load", deck: 1, track: TRACK, mix: { path: "/music/generated.flac", track_hash: STEMS.track_hash }, beat_grid: GRID });
+    advance(1);
+    await send({ cmd: "deck.play", deck: 1 });
+    advance(500);
+    const before = deckState(1);
+    const readies = all("deck.ready").length;
+    await send({ cmd: "deck.load", deck: 1, track: TRACK, stems: STEMS, beat_grid: GRID });
+    advance(1);
+    expect(last("deck.loaded")).toMatchObject({ model_id: STEMS.model_id, epoch: before.epoch });
+    expect(all("deck.ready")).toHaveLength(readies);
+    const after = deckState(1);
+    expect(after).toMatchObject({ playing: true, epoch: before.epoch });
+    expect(after.frame).toBeGreaterThanOrEqual(before.frame);
+    expect(await send({ cmd: "deck.stem.kill", deck: 1, stem: "drums", on: true })).toBeDefined();
+  });
+
   it("snaps a quantized seek at once while paused", async () => {
     await load(1);
     await send({ cmd: "deck.quantize", deck: 1, on: true });
     await send({ cmd: "deck.seek", deck: 1, to: { ms: 2600 } });
     expect(deckState(1)).toMatchObject({ beat: 5, quantize: true });
+  });
+
+  it("starts a loop set before the first beat at beat 0, so it keeps its length", async () => {
+    for (const quantize of [false, true]) {
+      const late = { ...GRID, beats: GRID.beats.map((at) => at + 0.1) };
+      await load(1, { beat_grid: late });
+      await send({ cmd: "deck.quantize", deck: 1, on: quantize });
+      await send({ cmd: "deck.loop.set", deck: 1, beats: 8 });
+      expect(deckState(1).loop).toMatchObject({ active: true, start_beat: 0 });
+      expect(deckState(1).loop!.end_beat).toBeCloseTo(8, 6);
+    }
   });
 
   it("returns to the shadow position after a loop with slip on", async () => {

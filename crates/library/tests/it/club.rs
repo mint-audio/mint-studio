@@ -21,8 +21,12 @@ fn wav(path: &Path, rate: u32, seconds: f64) {
     w.finalize().unwrap();
 }
 
-/// The app shell stand-in: one resolvable remote source, stems for one hash, renders a tone,
-/// and optionally cancels the running export from inside the first render.
+/// The full mix's sample rate in the fake host's renders without stems.
+const MIX_RATE: u32 = 48_000;
+
+/// The app shell stand-in: one resolvable remote source, stems for one hash, renders a tone (at
+/// the stems' rate, or [`MIX_RATE`] from the full mix), and optionally cancels the running export
+/// from inside the first render.
 struct FakeHost {
     remote_file: PathBuf,
     renders: Mutex<Vec<RenderEdit>>,
@@ -58,7 +62,7 @@ impl Host for FakeHost {
             lib.job_cancel(&JobArg { job: id }).unwrap();
         }
         let beats: u64 = request.edit_list.regions.iter().map(|r| r.beats).sum();
-        wav(&request.output, request.sample_rate, beats as f64 * 0.5);
+        wav(&request.output, request.stems.as_ref().map_or(MIX_RATE, |s| s.sample_rate), beats as f64 * 0.5);
         self.renders.lock().unwrap().push(request.clone());
         Ok(())
     }
@@ -116,7 +120,8 @@ fn setup() -> Setup {
     let flac_path = music.join("limited.flac");
     std::fs::write(&flac_path, audio_bytes(4, 2500)).unwrap();
     let flac = local(lib, &flac_path, "Limited", "Example Artist");
-    // An edit on a track without stems.
+    let flac = Track { uid: lib.tracks_set_content_hash(&SetContentHash { uid: flac.uid.clone(), content_hash: hash(2) }).unwrap().uid, ..flac };
+    // An edit on a track without stems: rendered from its full mix.
     lib.grid_put(&GridInput { track: flac.uid.clone(), beats_per_bar: 4, markers: Some(vec![GridMarker { position_ms: 0.0, bpm: 128.0, beat_in_bar: 1 }]), locked: false, origin: GridOrigin::User, beats: None, bpm: None, downbeat_index: None }).unwrap();
     lib.edits_put(&EditList { uid: "01JF8Z3K7Q0000000000000402".into(), track: flac.uid.clone(), name: "Short".into(), position: 0, beats_per_bar: 4, regions: vec![Region { source_beat: 0, beats: 4 }], created_at: now.clone(), updated_at: now }).unwrap();
     let ogg_path = music.join("vorbis.ogg");
@@ -186,21 +191,27 @@ fn exports_copies_renders_and_reports_every_case() {
     assert_eq!(edit.action, ExportItemAction::Rendered);
     assert_eq!(edit.target_path.as_deref(), Some("MintStudio/Edits/Nova Field - Glass Harbour (Extended intro).wav"));
     assert_eq!(edit.warnings, [ExportWarningCode::CueDroppedByEdit]);
-    assert_eq!(edit.rendered_from, Some(RenderedFrom { model_id: "htdemucs-ft-4s".into(), sample_rate: 44_100 }));
-    assert_eq!(item(&r, "Limited (Short)").reason, Some(SkipReason::StemsMissing));
+    assert_eq!(edit.rendered_from, Some(RenderedFrom { model_id: Some("htdemucs-ft-4s".into()), sample_rate: 44_100 }));
+    let mix_edit = item(&r, "Limited (Short)");
+    assert_eq!((mix_edit.action, mix_edit.target_path.as_deref()), (ExportItemAction::Rendered, Some("MintStudio/Edits/Example Artist - Limited (Short).wav")));
+    assert_eq!(mix_edit.rendered_from, Some(RenderedFrom { model_id: None, sample_rate: MIX_RATE }));
+    assert!(mix_edit.warnings.is_empty(), "{:?}", mix_edit.warnings);
     let renders = s.host.renders.lock().unwrap();
-    assert_eq!(renders.len(), 1);
+    assert_eq!(renders.len(), 2);
     assert_eq!(renders[0].beat_grid.beats[..3], [0.12, 0.62, 1.12]);
+    assert_eq!(renders[0].stems, Some(StemsInfo { model_id: "htdemucs-ft-4s".into(), sample_rate: 44_100 }));
+    assert_eq!(renders[1].stems, None, "a track without stems renders from its full mix");
+    assert_eq!(renders[1].source, s.t.dir.path().join("music").join("limited.flac"), "a full-mix render decodes the file the export copies");
 
     let total_bytes: u64 = ["glass.wav", "bad.mp3", "twin.mp3", "limited.flac", "vorbis.ogg", "cache-remote.mp3"].iter().map(|f| std::fs::metadata(s.t.dir.path().join("music").join(f)).unwrap().len()).sum();
-    assert_eq!(r.totals, ExportTotals { tracks: 8, copied: 6, rendered: 1, up_to_date: 0, skipped: 3, bytes_copied: total_bytes, playlists: 1 });
+    assert_eq!(r.totals, ExportTotals { tracks: 8, copied: 6, rendered: 2, up_to_date: 0, skipped: 2, bytes_copied: total_bytes, playlists: 1 });
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 
     // The XML points at the copies; importing it elsewhere gives the edit's mapped cues.
     let xml_path = s.target.join("MintStudio/rekordbox.xml");
     let xml = std::fs::read_to_string(&xml_path).unwrap();
     let target_url = s.target.to_string_lossy().replace(' ', "%20");
-    assert_eq!(xml.matches(&format!("Location=\"file://localhost{target_url}/MintStudio/")).count(), 7, "{xml}");
+    assert_eq!(xml.matches(&format!("Location=\"file://localhost{target_url}/MintStudio/")).count(), 8, "{xml}");
     let other = open();
     let (_sub, events) = record(&other.lib);
     let job = other.lib.rekordbox_import(&RekordboxImport { path: xml_path.to_string_lossy().into_owned(), on_conflict: OnConflict::Merge, path_map: None, offset_ms: None, grids: GridsMode::Import, into_folder: None }).unwrap().job;

@@ -16,6 +16,15 @@ export function gainDb(gain: number): string {
 
 export const DECK_LETTER: Record<number, string> = { 1: "A", 2: "B", 3: "C", 4: "D" };
 
+/**
+ * What an artist reads as when the source has none: sources send "" and never a placeholder of their own (docs/plugin-api.md, Track
+ * metadata). Every place that shows an artist line uses this, set in italics (`data-unknown`) so it does not read as a real artist.
+ */
+export const UNKNOWN_ARTIST = "Unknown artist";
+
+/** The artist to show: the source's, or the placeholder when it is empty. */
+export const artistOrPlaceholder = (artist: string | undefined): string => artist?.trim() || UNKNOWN_ARTIST;
+
 export const STEM_LABEL = { voice: "Vocals", drums: "Drums", bass: "Bass", rest: "Music" } as const;
 
 export function formatSigned(value: number, digits = 1): string {

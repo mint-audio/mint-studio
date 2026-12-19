@@ -12,12 +12,15 @@ export interface MockAnalysisOptions {
   readonly library?: MockLibrary;
   /** Serves the demo catalog's results and waveforms. */
   readonly demo?: boolean;
+  /** With `demo`, a first run: nothing is analysed or split yet, so only jobs make results (kept apart from the demo's). */
+  readonly firstRun?: boolean;
   readonly now?: () => number;
   /** Keeps the demo's finished analyses across reloads (the browser's localStorage), as the shell keeps them in its cache. */
   readonly storage?: Pick<Storage, "getItem" | "setItem">;
 }
 
 const STORAGE_KEY = "mint-studio.mock-analysis.v1";
+const FIRST_RUN_STORAGE_KEY = "mint-studio.mock-analysis.first-run.v1";
 /** A finished demo analysis as saved: when it ran and the library track it names; the result is made again from the catalog. */
 type SavedAnalyses = Record<string, { readonly at: string; readonly track: Uid | null }>;
 
@@ -58,6 +61,9 @@ export class MockAnalysis implements AnalysisBridge {
   private readonly latencyMs: number;
   private readonly library: MockLibrary | undefined;
   private readonly demo: boolean;
+  /** A first run: the catalog's own analyses and splits do not exist yet. */
+  private readonly firstRun: boolean;
+  private readonly storageKey: string;
   private readonly now: () => number;
   private readonly storage: Pick<Storage, "getItem" | "setItem"> | undefined;
 
@@ -65,6 +71,8 @@ export class MockAnalysis implements AnalysisBridge {
     this.latencyMs = options.latencyMs ?? 40;
     this.library = options.library;
     this.demo = options.demo ?? false;
+    this.firstRun = this.demo && options.firstRun === true;
+    this.storageKey = this.firstRun ? FIRST_RUN_STORAGE_KEY : STORAGE_KEY;
     this.now = options.now ?? (() => Date.now());
     this.storage = options.storage;
     this.restore();
@@ -72,7 +80,7 @@ export class MockAnalysis implements AnalysisBridge {
 
   private saved(): SavedAnalyses {
     try {
-      return JSON.parse(this.storage?.getItem(STORAGE_KEY) ?? "{}") as SavedAnalyses;
+      return JSON.parse(this.storage?.getItem(this.storageKey) ?? "{}") as SavedAnalyses;
     } catch {
       return {};
     }
@@ -92,7 +100,7 @@ export class MockAnalysis implements AnalysisBridge {
   /** Records a finished demo analysis so a reload keeps it. */
   private keep(result: AnalysisResult, track: Uid | null): void {
     if (!this.storage || !this.demo) return;
-    this.storage.setItem(STORAGE_KEY, JSON.stringify({ ...this.saved(), [result.track_hash]: { at: result.analysed_at, track } }));
+    this.storage.setItem(this.storageKey, JSON.stringify({ ...this.saved(), [result.track_hash]: { at: result.analysed_at, track } }));
   }
 
   putResult(result: AnalysisResult, track?: string): void {
@@ -141,9 +149,9 @@ export class MockAnalysis implements AnalysisBridge {
     for (const listener of [...this.listeners]) listener(event);
   }
 
-  /** A demo entry whose analysis exists: analysed in the catalog or by a job since. */
+  /** A demo entry whose analysis exists: analysed in the catalog (not on a first run) or by a job since. */
   private analysedEntry(hash: string): CatalogEntry | undefined {
-    if (!this.demo) return undefined;
+    if (!this.demo || this.firstRun) return undefined;
     const entry = entryByHash(hash);
     return entry && entry.analysed ? entry : undefined;
   }
@@ -229,7 +237,8 @@ export class MockAnalysis implements AnalysisBridge {
     this.library?.applyAnalysis(track, {
       content_hash: result.track_hash,
       analysis: {
-        bpm: result.bpm, key: result.key ? { tonic: result.key.tonic, mode: result.key.mode } : null, energy: result.energy, loudness_lufs: result.loudness.integrated_lufs,
+        bpm: result.bpm, key: result.key ? { tonic: result.key.tonic, mode: result.key.mode } : null, key_confidence: result.key?.confidence ?? null,
+        energy: result.energy, loudness_lufs: result.loudness.integrated_lufs,
         grid_trust: result.grid?.trust ?? null, beats_per_bar: result.grid?.beats_per_bar ?? null,
         downbeat_index: result.grid?.downbeat_index ?? null, analyzed_at: result.analysed_at, analysis_version: result.analysis_version,
       },
@@ -322,7 +331,7 @@ export class MockAnalysis implements AnalysisBridge {
     if (found) return found;
     // In the demo, the host's split of a catalog track makes one, and the catalog's tracks with stems have theirs from the start.
     const entry = this.demo ? entryByHash(trackHash) : undefined;
-    const split = this.splits.has(`${trackHash}/${modelId}`) || (entry?.hasStems === true && modelId === STEM_MODEL);
+    const split = this.splits.has(`${trackHash}/${modelId}`) || (!this.firstRun && entry?.hasStems === true && modelId === STEM_MODEL);
     if (!entry || !split) throw new AnalysisError("stems_not_ready", "No stems waveform for this track and model: its split is not done.");
     return this.remember(`stems/${trackHash}`, () => parseWaveformV2(mockStemsWaveformV2(shapeOf(entry), entry.sampleRate)) as StemsWaveform);
   }

@@ -1,18 +1,20 @@
 import { MenuButton, Slider, StateBlock, type MenuEntry } from "@mint-studio/ui";
+import { useEffect, useRef } from "react";
 import type { DeckId } from "../../bridge/engine";
 import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { useServices, useStore, useStudio } from "../../services";
+import { useHint } from "../../shell/hints";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
 import { MasterPage, PadsPage } from "./DeskPages";
 import { MixerMeter, padsPeak } from "./MixerMeter";
-import { crossfaderText, isStripPage, mixerPages, numberOf, PAGES, type MixerPage } from "./mixerModel";
+import { control, crossfaderText, isStripPage, mixerPages, numberOf, PAGES, xfadeSide, type MixerPage } from "./mixerModel";
 import { Strip } from "./Strip";
 
 /** The page switch: a menu button left of the crossfader, so every strip keeps its full height for the fader. */
 function PageMenu({ page, onPage, large }: { page: MixerPage; onPage: (page: MixerPage) => void; large: boolean }) {
   const current = PAGES.find((one) => one.id === page) ?? PAGES[0]!;
-  const items: MenuEntry[] = PAGES.map((one) => ({ id: one.id, label: one.title, checked: one.id === page, hint: `Mixer page: ${one.title}`, onSelect: () => onPage(one.id) }));
+  const items: MenuEntry[] = PAGES.map((one) => ({ id: one.id, label: one.title, checked: one.id === page, radio: true, hint: `Mixer page: ${one.title}`, onSelect: () => onPage(one.id) }));
   return (
     <MenuButton label={`Mixer page: ${current.title}`} items={items} className="mx-key mx-page-menu" placement="top-start" large={large} hint={`Mixer page: ${current.title}. Choose what the strips show`}>
       <span className="mx-page-menu-label">{current.label}</span>
@@ -43,11 +45,28 @@ function BusMeters() {
   );
 }
 
-function Crossfader() {
+/**
+ * The crossfader. Every deck starts through (the engine's default assign, docs/engine-protocol.md), so a crossfader with no loaded deck on
+ * either side moves nothing: then it is marked, says so in its hint and spoken value, and a move says so in the hint bar.
+ */
+function Crossfader({ decks }: { decks: readonly DeckId[] }) {
   const { studio } = useServices();
+  const hint = useHint();
   const value = useStudio((state) => numberOf(state.controls["mixer.crossfader"], 0));
+  const unassigned = useStudio((state) => {
+    const loaded = decks.filter((deck) => state.decks[deck].stage === "ready");
+    return loaded.length > 0 && loaded.every((deck) => xfadeSide(state.controls[control(deck, "xfade")]) === "center");
+  });
+  const warning = "No deck is on the crossfader, so it changes nothing: put one deck on A and one on B under the channel faders";
+  // Said when the crossfader moves (drag, keys, a mapping) while nothing is on it, not on every render.
+  const said = useRef(value);
+  useEffect(() => {
+    if (value === said.current) return;
+    said.current = value;
+    if (unassigned) hint(warning);
+  }, [value, unassigned, hint, warning]);
   return (
-    <div className="mx-xfader" role="group" aria-label="Crossfader">
+    <div className="mx-xfader" role="group" aria-label="Crossfader" data-unassigned={unassigned || undefined} data-hint={unassigned ? warning : "Crossfader"}>
       <span className="mx-xfader-side" aria-hidden="true">A</span>
       <Slider
         label="Crossfader"
@@ -57,7 +76,7 @@ function Crossfader() {
         step={0.01}
         defaultValue={0}
         variant="fader"
-        valueText={crossfaderText(value)}
+        valueText={unassigned ? `${crossfaderText(value)}. No deck is on the crossfader` : crossfaderText(value)}
         onChange={(next) => void studio.command({ cmd: "mixer.crossfader", value: next })}
       />
       <span className="mx-xfader-side" aria-hidden="true">B</span>
@@ -122,7 +141,7 @@ export function MixerPanel() {
         <Desk decks={decks} page={page} />
         <div className="mx-bottom">
           <PageMenu page={page} onPage={setPage} large={workspace === "booth"} />
-          <Crossfader />
+          <Crossfader decks={decks} />
           <BusMeters />
         </div>
       </>

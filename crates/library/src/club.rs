@@ -3,8 +3,8 @@
 //! the copies plus `export-report.json`. It never deletes anything on the target, and a second run
 //! finds what the first copied (`up_to_date`).
 
-use crate::audio::{music_facts, Codec};
-use crate::error::{err, invalid, ErrorCode, LibraryError, Result};
+use crate::audio::{self, music_facts, Codec};
+use crate::error::{err, ErrorCode, LibraryError, Result};
 use crate::grid::Beats;
 use crate::grids::{grid_beats, load_grid};
 use crate::host::{Host, RenderEdit};
@@ -18,7 +18,6 @@ use crate::util::{ms_to_rfc3339, now_ms};
 use crate::volume::{self, Volume};
 use crate::Library;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufWriter};
@@ -26,37 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-/// `club_export` `scope`: `"all"`, `{nodes}` or `{tracks}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Value", into = "Value")]
-pub enum ClubScope {
-    All,
-    Nodes(Vec<String>),
-    Tracks(Vec<String>),
-}
-
-impl TryFrom<Value> for ClubScope {
-    type Error = String;
-    fn try_from(v: Value) -> std::result::Result<Self, String> {
-        let list = |v: Value| serde_json::from_value::<Vec<String>>(v).map_err(|e| e.to_string());
-        match v {
-            Value::String(s) if s == "all" => Ok(ClubScope::All),
-            Value::Object(mut m) if m.len() == 1 && m.contains_key("nodes") => list(m.remove("nodes").unwrap_or_default()).map(ClubScope::Nodes),
-            Value::Object(mut m) if m.len() == 1 && m.contains_key("tracks") => list(m.remove("tracks").unwrap_or_default()).map(ClubScope::Tracks),
-            _ => Err("scope is \"all\", {nodes} or {tracks}".into()),
-        }
-    }
-}
-
-impl From<ClubScope> for Value {
-    fn from(s: ClubScope) -> Value {
-        match s {
-            ClubScope::All => Value::String("all".into()),
-            ClubScope::Nodes(n) => serde_json::json!({ "nodes": n }),
-            ClubScope::Tracks(t) => serde_json::json!({ "tracks": t }),
-        }
-    }
-}
+/// `club_export` `scope`: the rekordbox export's (`"all"`, `{nodes}`, `{tracks}` or `{set}`).
+pub type ClubScope = crate::rekordbox::ExportScope;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClubProfile {
@@ -99,7 +69,6 @@ pub enum SkipReason {
     #[serde(rename = "file_too_large_fat32")]
     FileTooLargeFat32,
     FormatUnsupportedCdj,
-    StemsMissing,
     RenderFailed,
     IoFailed,
     Cancelled,
@@ -127,7 +96,9 @@ pub enum ExportWarningCode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RenderedFrom {
-    pub model_id: String,
+    /// The stem split the edit was summed from; absent when it was rendered from the full mix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
     pub sample_rate: u32,
 }
 
@@ -419,11 +390,7 @@ pub(crate) fn start_with(lib: &Library, input: &ClubExport, probe: fn(&Path) -> 
     if input.target.is_empty() || !target.is_absolute() || !volume::writable_dir(&target) {
         return err(ErrorCode::TargetInvalid, format!("{} is not a writable folder", input.target));
     }
-    match &input.scope {
-        ClubScope::Nodes(n) if n.is_empty() => return invalid("scope nodes is empty"),
-        ClubScope::Tracks(t) if t.is_empty() || t.len() > 10_000 => return invalid("scope tracks names 1-10000 tracks"),
-        _ => {}
-    }
+    input.scope.check()?;
     let ctl = jobs::begin(lib, JobKind::ClubExport, &target.to_string_lossy(), None)?;
     let input = input.clone();
     jobs::spawn(lib, ctl, move |lib, ctl| run(lib, ctl, &input, &target, probe).map(Some))
@@ -435,11 +402,7 @@ fn run(lib: &Library, ctl: &JobCtl, input: &ClubExport, target: &Path, probe: fn
     let vol = probe(target).map_err(|e| LibraryError::new(ErrorCode::TargetInvalid, format!("cannot read the target volume: {e}")))?;
     // Plan: what each track is, where it goes, whether it is there already.
     let (scope, tracks) = lib.read(|tx| {
-        let scope = match &input.scope {
-            ClubScope::All => rbx::scope_tracks(tx, None, None)?,
-            ClubScope::Nodes(n) => rbx::scope_tracks(tx, Some(n), None)?,
-            ClubScope::Tracks(t) => rbx::scope_tracks(tx, None, Some(t))?,
-        };
+        let scope = rbx::scope_tracks(tx, &input.scope)?;
         let mut tracks = Vec::with_capacity(scope.tracks.len());
         for chunk in scope.tracks.chunks(500) {
             tracks.extend(load_tracks(tx, chunk)?);
@@ -490,7 +453,7 @@ fn run(lib: &Library, ctl: &JobCtl, input: &ClubExport, target: &Path, probe: fn
                     p.skip = Some(SkipReason::FileTooLargeFat32);
                 } else {
                     let m = &p.track.meta;
-                    let artist = if m.artist.trim().is_empty() { "Unknown Artist".to_owned() } else { m.artist.clone() };
+                    let artist = if m.artist.trim().is_empty() { crate::UNKNOWN_ARTIST.to_owned() } else { m.artist.clone() };
                     let ext = extension(&src.to_string_lossy());
                     let rel = namer.name("Music", Some(&artist), &format!("{artist} - {}", m.title), &ext, &mut p.warnings);
                     p.up_to_date = same_file(&src, &target.join(&rel), p.size);
@@ -624,21 +587,19 @@ fn run(lib: &Library, ctl: &JobCtl, input: &ClubExport, target: &Path, probe: fn
                 items.push(skip_edit(SkipReason::Cancelled));
                 continue;
             }
-            let stems = match (&host, &p.track.content_hash) {
-                (Some(h), Some(hash)) if p.track.flags.has_stems => h.stems(hash).map(|s| (h.clone(), hash.clone(), s)),
-                _ => None,
-            };
-            let Some((h, hash, stems)) = stems else {
-                items.push(skip_edit(SkipReason::StemsMissing));
+            // From the track's stems when they are split, else from its full mix, as `export.track` renders.
+            let (Some(h), Some(hash)) = (&host, &p.track.content_hash) else {
+                items.push(skip_edit(SkipReason::RenderFailed));
                 continue;
             };
-            let grid = lib.read(|tx| effective_grid(tx, &p.track, Some(&h)))?;
+            let stems = if p.track.flags.has_stems { h.stems(hash) } else { None };
+            let grid = lib.read(|tx| effective_grid(tx, &p.track, Some(h)))?;
             let Some((beats, beat_grid)) = grid else {
                 items.push(skip_edit(SkipReason::RenderFailed));
                 continue;
             };
             let mut ew = Vec::new();
-            let artist_name = if artist.trim().is_empty() { "Unknown Artist" } else { artist.as_str() };
+            let artist_name = if artist.trim().is_empty() { crate::UNKNOWN_ARTIST } else { artist.as_str() };
             let rel = namer.name("Edits", None, &format!("{artist_name} - {edit_title}"), "wav", &mut ew);
             let dest = target.join(&rel);
             let part = part_path(&dest);
@@ -648,7 +609,8 @@ fn run(lib: &Library, ctl: &JobCtl, input: &ClubExport, target: &Path, probe: fn
                     content_hash: hash.clone(),
                     edit_list: e.clone(),
                     beat_grid: beat_grid.clone(),
-                    sample_rate: stems.sample_rate,
+                    stems: stems.clone(),
+                    source: src.clone(),
                     output: part.clone(),
                 })
             });
@@ -656,7 +618,11 @@ fn run(lib: &Library, ctl: &JobCtl, input: &ClubExport, target: &Path, probe: fn
                 items.push(skip_edit(SkipReason::RenderFailed));
                 continue;
             }
-            if input.profile == ClubProfile::CdjSafe && stems.sample_rate != 44_100 && stems.sample_rate != 48_000 {
+            let Some(info) = audio::probe(&dest) else {
+                items.push(skip_edit(SkipReason::RenderFailed));
+                continue;
+            };
+            if input.profile == ClubProfile::CdjSafe && info.sample_rate != 44_100 && info.sample_rate != 48_000 {
                 ew.push(ExportWarningCode::SampleRateUnsupportedCdj);
             }
             let (cues, dropped, tempos, total_ms) = map_edit(&collection[base_index].1.cues, &beats, &e.regions);
@@ -684,7 +650,7 @@ fn run(lib: &Library, ctl: &JobCtl, input: &ClubExport, target: &Path, probe: fn
                 target_path: Some(rel),
                 reason: None,
                 warnings: ew,
-                rendered_from: Some(RenderedFrom { model_id: stems.model_id.clone(), sample_rate: stems.sample_rate }),
+                rendered_from: Some(RenderedFrom { model_id: stems.map(|s| s.model_id), sample_rate: info.sample_rate }),
             });
             totals.rendered += 1;
             collection.push((dest_str, edit_track));

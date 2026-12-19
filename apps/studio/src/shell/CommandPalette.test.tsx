@@ -70,10 +70,15 @@ describe("CommandPalette", () => {
     await user.type(input, "beat jump b{Enter}");
     const form = screen.getByRole("form", { name: "Beat jump · Deck B" });
     expect(within(form).queryByRole("button", { name: "Deck A" })).toBeNull();
+    // What is missing shows before Run is pressed, and Run does nothing until it is given.
+    expect(within(form).getByRole("status")).toHaveTextContent("Beats is needed.");
+    expect(within(form).getByRole("button", { name: "Run" })).toHaveAttribute("aria-disabled", "true");
     await user.click(within(form).getByRole("button", { name: "Run" }));
     expect(within(form).getByRole("status")).toHaveTextContent("Beats is needed.");
     expect(run).not.toHaveBeenCalled();
     await user.type(within(form).getByRole("spinbutton", { name: /Beats/ }), "4");
+    expect(within(form).getByRole("button", { name: "Run" })).not.toHaveAttribute("aria-disabled");
+    expect(within(form).getByRole("status")).toHaveTextContent("");
     await user.click(within(form).getByRole("button", { name: "Run" }));
     expect(run).toHaveBeenCalledWith("deck.beat_jump", { deck: 2, beats: 4 });
   });
@@ -114,6 +119,23 @@ describe("CommandPalette", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(screen.getByRole("button", { name: "Outside" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes when focus leaves it, so it never stays open over the desk", async () => {
+    const { onClose, input } = await mount("studio");
+    expect(input).toHaveFocus();
+    await userEvent.setup().tab();
+    expect(input).not.toHaveFocus();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("stays open when focus moves from the search into a command's form", async () => {
+    const { onClose, input } = await mount("studio");
+    const user = userEvent.setup();
+    await user.type(input, "beat jump b{Enter}");
+    await waitFor(() => expect(within(screen.getByRole("form", { name: "Beat jump · Deck B" })).getByRole("spinbutton", { name: /Beats/ })).toHaveFocus());
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("gives focus back to the control that opened it when it closes", async () => {

@@ -24,6 +24,14 @@ export const POINT_NOUN: Readonly<Record<ExtensionPoint, string>> = {
   analyzer: "analysis", "stem-model": "a stem model", "export-target": "an export target",
 };
 
+/**
+ * Extension points the app does not consume yet, with what to do instead: a plugin that only provides these is shown as unusable here
+ * rather than promising its feature once enabled. Themes: the host hands no theme file to the window yet (plugin-host contract).
+ */
+export const NOT_CONSUMED: Readonly<Partial<Record<ExtensionPoint, string>>> = {
+  theme: "Studio does not use theme plugins yet, enabled or not. To use this theme, import its theme file (.json) in the Theme sheet.",
+};
+
 /** What each source capability lets the app do, in words (docs/plugin-api.md, Capabilities). */
 export const CAPABILITY: Readonly<Record<SourceCapability, { readonly label: string; readonly detail: string }>> = {
   browse: { label: "Browse", detail: "Lists its folders and playlists in the library's source tree" },

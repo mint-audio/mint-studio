@@ -36,7 +36,7 @@ impl OutputBackend for Cpal {
         let name = device.name().unwrap_or_else(|_| "output".into());
         let default = device.default_output_config().map_err(|e| BackendError::new(ErrorCode::DeviceNotFound, e.to_string()))?;
         let config = StreamConfig { channels: 2, sample_rate: SampleRate(request.sample_rate), buffer_size: BufferSize::Fixed(request.buffer_frames) };
-        let render = render(request.sample_rate, true)?;
+        let render = render(request.sample_rate, super::Pace::Device)?;
         let lost = Arc::new(AtomicBool::new(false));
         let stream = match default.sample_format() {
             SampleFormat::I16 => build::<i16>(&device, &config, render, lost.clone()),

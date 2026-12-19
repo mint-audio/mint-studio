@@ -48,8 +48,17 @@ pub async fn library_tracks_lookup(state: State<'_, AppState>, input: LookupTrac
     on_service(&state, move |s| s.tracks_lookup(&input)).await
 }
 
+/// A Local files track comes with its file (docs/library.md, Locations), so its location carries the path; the
+/// webview names only the source track.
 #[tauri::command]
 pub async fn library_tracks_ensure(state: State<'_, AppState>, input: EnsureTrack) -> Result<Track> {
+    let input = match input.file {
+        Some(_) => input,
+        None => {
+            let file = crate::library_service::folder_track_file(state.plugins.registry(), &input.plugin_id, &input.track.id).await;
+            EnsureTrack { file, ..input }
+        }
+    };
     on_service(&state, move |s| s.tracks_ensure(&input)).await
 }
 
@@ -187,7 +196,7 @@ pub async fn library_grid_clear(state: State<'_, AppState>, input: Value) -> Res
 
 #[tauri::command]
 pub async fn library_grid_save_deck(state: State<'_, AppState>, input: GridSaveDeck) -> Result<Option<Grid>> {
-    on_library(&state, move |l| l.grid_save_deck(&input)).await
+    on_service(&state, move |s| s.grid_save_deck(&input)).await
 }
 
 // Edit lists

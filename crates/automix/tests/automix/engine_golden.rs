@@ -7,7 +7,6 @@ use mint_studio_engine::{Engine, EngineConfig};
 use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::time::Duration;
-mod support;
 
 const RATE: u32 = 44_100;
 const HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -109,7 +108,7 @@ fn follows_the_clock(in_frames: bool) {
 
 #[test]
 fn an_exported_arrangement_is_accepted_by_the_engine_in_frame_order() {
-    let mut request = support::request(2, 5);
+    let mut request = crate::support::request(2, 5);
     for track in &mut request.tracks {
         track.duration_seconds = 48.0;
         track.beats.retain(|b| *b < 48.0);

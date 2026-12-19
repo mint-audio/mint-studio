@@ -152,7 +152,7 @@ impl Engine {
             | Kind::RowStop
             | Kind::ColumnLaunch
             | Kind::GridStop => return None,
-            kind => self.settings.get(&(kind, entry.deck, entry.a, entry.b)).cloned().unwrap_or_else(|| controls::default(kind)),
+            kind => self.settings.get(&(kind, entry.deck, entry.a, entry.b)).cloned().unwrap_or_else(|| controls::default(kind, entry.deck)),
         })
     }
 

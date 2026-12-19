@@ -16,3 +16,7 @@ export function audibleDecks(state: StudioState): readonly DeckId[] {
 }
 
 export const anyAudible = (state: StudioState): boolean => ALL_DECKS.some((deck) => deckAudible(state, deck));
+
+/** Whether anything moves to the clock: a deck playing, or a pad playing or waiting to start or stop. */
+export const anythingPlaying = (state: StudioState): boolean =>
+  ALL_DECKS.some((deck) => state.decks[deck].transport.playing) || Object.values(state.pads).some((pad) => pad.state === "playing" || pad.state === "queued" || pad.state === "stopping");

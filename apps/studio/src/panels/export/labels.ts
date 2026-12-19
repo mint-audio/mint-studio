@@ -23,7 +23,6 @@ export const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
   source_unavailable: "Source offline or signed out",
   file_too_large_fat32: "Over 4 GB on a FAT32 drive",
   format_unsupported_cdj: "Format CDJs cannot play (skipped)",
-  stems_missing: "Edit needs split stems first",
   render_failed: "Edit could not be rendered",
   io_failed: "Could not be written",
   cancelled: "Not copied: export cancelled",

@@ -125,15 +125,19 @@ impl Engine {
         };
         let (frames, now, inline, rate) = (stems.frames, self.frame(), self.offline(), self.rate as f64);
         let old = &self.slots[index];
-        // Quantize and slip belong to the deck, not the track.
-        let (quantize, slip) = (old.quantize, old.slip);
-        let mut slot = Slot { generation, epoch: old.epoch + 1, rate, quantize, slip, mix_only: matches!(spec.source, Source::Mix(_)), ..Slot::new(now) };
+        if old.mix_only && old.worker.is_some() && matches!(&spec.source, Source::Stems(_)) && old.track_hash.as_ref() == Some(spec.source.track_hash()) {
+            return self.attach_stems(index, stems, spec, seq, requested);
+        }
+        // Quantize, slip and sync belong to the deck, not the track.
+        let (quantize, slip, sync, sync_to, sync_clock) = (old.quantize, old.slip, old.sync, old.sync_to, old.sync_clock);
+        let mut slot = Slot { generation, epoch: old.epoch + 1, rate, quantize, slip, sync, sync_to, sync_clock, mix_only: matches!(spec.source, Source::Mix(_)), ..Slot::new(now) };
         let grid = spec.grid.as_ref().map(grid::GridSpec::of);
         slot.set_grid(grid.clone());
         if grid.is_some() && slot.grid.is_none() {
             return self.error(Some(seq), Some(client), ErrorCode::InvalidValue, "the beat grid needs two ascending beats", Some(deck));
         }
         slot.loaded_spec = grid;
+        slot.track_hash = Some(spec.source.track_hash().clone());
         slot.transport.plan.clear();
         let at = |slot: &Slot, position: Option<Position>| position.and_then(|position| slot.position_frames(position)).map(|frame| frame.clamp(0.0, frames as f64));
         let start = at(&slot, spec.start).unwrap_or(0.0);
@@ -165,6 +169,8 @@ impl Engine {
         self.slots[index] = slot;
         if gridless {
             self.unsync(index);
+        } else {
+            self.resync(index, now);
         }
         let trim = TrimDb::try_from(spec.gain_db).expect("the load's trim was validated");
         self.settings.insert((Kind::Trim, index, 0, 0), ControlValue::Number(spec.gain_db));
@@ -192,6 +198,39 @@ impl Engine {
         if spec.prepare && inline {
             self.emit(EventBody::DeckReady { seq, deck, epoch, start_frame: start as u64, ahead_frames: 0, prime_ms: non_negative(0.0) });
         }
+    }
+
+    /// `deck.load` of the stems of the track a mix-only deck holds: the deck plays them in place of the mix from the next
+    /// block its worker renders, crossfaded, and keeps everything else (playhead, transport, epoch, grid, cues, loops,
+    /// edit list, tempo, sync, trim); the load's other fields are not applied. `deck.loaded` reports the stems.
+    fn attach_stems(&mut self, index: usize, stems: Stems, spec: LoadSpec, seq: u64, requested: Instant) {
+        let deck = deck_of(index);
+        let frames = stems.frames;
+        let slot = &mut self.slots[index];
+        slot.mix_only = false;
+        if let Some(worker) = &mut slot.worker {
+            worker.attach(Arc::new(stems));
+        }
+        let Source::Stems(cache) = &spec.source else { unreachable!("only stems attach") };
+        let slot = &self.slots[index];
+        let gridless = slot.grid.is_none();
+        let gain_db = match self.settings.get(&(Kind::Trim, index, 0, 0)) {
+            Some(ControlValue::Number(db)) => *db,
+            _ => 0.0,
+        };
+        self.emit(EventBody::DeckLoaded {
+            seq,
+            deck,
+            track_hash: cache.track_hash.clone(),
+            model_id: Some(cache.model_id.clone()),
+            duration_frames: Positive::try_from(frames as u64).expect("a loaded deck has frames"),
+            sample_rate: self.rate,
+            bpm: (!gridless).then(|| Bpm::try_from(slot.bpm).expect("a beat grid's tempo is in range")),
+            beats_per_bar: (!gridless).then(|| BeatsPerBar::try_from(slot.beats_per_bar).expect("a beat grid's bar is in range")),
+            epoch: slot.epoch,
+            load_ms: non_negative(requested.elapsed().as_secs_f64() * 1000.0),
+            gain_db: Some(TrimDb::try_from(gain_db).expect("the trim was validated")),
+        });
     }
 
     /// Where `at` falls on the engine's clock. A beat of a playing deck is resolved now, at the deck's current ratio: a
@@ -383,6 +422,22 @@ impl Engine {
         (beat, horizon + ((at - there) / slot.ratio().max(0.01)).max(0.0).round() as u64)
     }
 
+    /// The callback pauses a deck that reaches the end of its timeline (its start, playing backwards); its transport
+    /// follows, so that a stopped deck is not taken for a rolling one: a quantized seek there would wait for a beat that
+    /// never comes and fire on the next play. Runs before every command and every poll.
+    pub(super) fn settle_ends(&mut self) {
+        let now = self.frame();
+        for index in 0..DECKS {
+            let slot = &self.slots[index];
+            let Some(worker) = slot.published() else { continue };
+            let line = worker.shared.line();
+            let at_edge = if slot.backwards() { line <= 0.0 } else { line >= slot.end() };
+            if at_edge && slot.transport.playing_at(now) && !self.telemetry.playing[index].load(Relaxed) {
+                self.slots[index].transport.set(now, false);
+            }
+        }
+    }
+
     /// Whether the deck moves forward at `frame`, so that a jump can wait for a beat.
     fn rolling_forward(&self, index: usize) -> bool {
         let slot = &self.slots[index];
@@ -429,7 +484,7 @@ impl Engine {
         let to_beat = |from: f64| if relative { from + (there - here).round() } else { there.round() };
         if self.rolling_forward(index) {
             let (beat, frame) = self.next_beat(index);
-            self.deck_event(index, frame, DeckEvent::BeatJump { from: beat, to: to_beat(beat) });
+            self.deck_event(index, frame, DeckEvent::BeatJump { from: beat, to: to_beat(beat), relative });
             return self.ack_at(command, frame);
         }
         let landing = self.slots[index].at_line_beat(to_beat(here)).expect("checked above");
@@ -592,6 +647,34 @@ impl Engine {
         }
     }
 
+    /// A deck that keeps its sync mode across `deck.load` takes the tempo of the deck or clock it follows; when that
+    /// needs a ratio outside 0.5 to 2, or the deck it followed has no grid now, its sync turns off. Its phase is aligned
+    /// when it plays, so the load's start position stays where it was asked to be.
+    fn resync(&mut self, index: usize, now: u64) {
+        let slot = &self.slots[index];
+        if slot.sync == SyncMode::Off {
+            return;
+        }
+        let leading = if slot.sync_clock {
+            let snapshot = self.snapshot();
+            // The clock follows this deck: there is nothing to follow.
+            if snapshot.master == Some(index) {
+                return;
+            }
+            Some(snapshot.bpm)
+        } else {
+            slot.sync_to.map(|master| &self.slots[master]).filter(|master| master.worker.is_some() && master.grid.is_some()).map(|master| master.tempo * master.bpm)
+        };
+        let ratio = leading.map(|bpm| bpm / self.slots[index].bpm).filter(|ratio| (0.5..=2.0).contains(ratio));
+        match ratio {
+            Some(ratio) => self.apply_tempo(index, now, ratio, None),
+            None => {
+                let slot = &mut self.slots[index];
+                (slot.sync, slot.sync_to, slot.sync_clock) = (SyncMode::Off, None, false);
+            }
+        }
+    }
+
     pub(super) fn sync_locked(&self, index: usize) -> bool {
         let slot = &self.slots[index];
         if slot.sync_clock {
@@ -737,17 +820,24 @@ impl Engine {
         self.ack(command);
     }
 
-    /// `deck.loop.set`: without `start` the loop starts where the deck is, on the nearest beat with `deck.quantize`.
+    /// `deck.loop.set`: without `start` the loop starts where the deck is, on the nearest beat with `deck.quantize`, and
+    /// at beat 0 when that is before the grid's first beat, so the loop keeps its length.
     pub(super) fn loop_set(&mut self, command: &Command, deck: Deck, at: Option<u64>, beats: f64, start: Option<Position>, enable: bool) {
         let Some(index) = self.gridded(command, deck) else { return };
         let slot = &self.slots[index];
+        let grid = slot.grid.as_ref().expect("checked above");
         let start = match start {
             Some(position) => slot.position_frames(position),
-            None if slot.quantize => {
-                let grid = slot.grid.as_ref().expect("checked above");
-                Some(grid.at(grid.beat(self.predicted(index, at.unwrap_or(self.frame()))).round()).max(0.0))
+            None => {
+                let beat = grid.beat(self.predicted(index, at.unwrap_or(self.frame())));
+                if slot.quantize {
+                    Some(grid.at(beat.round().max(0.0)))
+                } else if beat < 0.0 {
+                    Some(grid.at(0.0))
+                } else {
+                    None
+                }
             }
-            None => None,
         };
         self.loop_command(command, deck, at, DeckEvent::LoopSet { beats, start, enable });
     }
@@ -791,7 +881,7 @@ impl Engine {
             DeckEvent::LoopMove(beats) => current.map(|(start, end)| (grid.at(grid.beat(start) + beats), grid.at(grid.beat(end) + beats))),
             DeckEvent::LoopRoll { beats, on: true } => {
                 let anchor = grid.beat(self.predicted(index, frame));
-                Some(after(grid.at((anchor / beats).floor() * beats), beats))
+                Some(after(grid.at(((anchor / beats).floor() * beats).max(0.0)), beats))
             }
             _ => current,
         }

@@ -61,7 +61,7 @@ function libraryTrack(entry: CatalogEntry, now: number, tags: ReadonlyMap<string
     overrides: [],
     analysis: entry.analysed
       ? {
-          bpm: entry.bpm, key: entry.key, energy: entry.energy, loudness_lufs: entry.lufs, grid_trust: entry.bpm === null ? null : entry.gridTrust,
+          bpm: entry.bpm, key: entry.key, key_confidence: entry.key ? entry.keyConfidence : null, energy: entry.energy, loudness_lufs: entry.lufs, grid_trust: entry.bpm === null ? null : entry.gridTrust,
           beats_per_bar: entry.bpm === null ? null : 4, downbeat_index: entry.bpm === null ? null : 0, analyzed_at: new Date(Date.parse(added) + HOUR).toISOString(), analysis_version: 1,
         }
       : null,
@@ -234,6 +234,22 @@ function sessionsFor(entries: readonly CatalogEntry[], now: number, rand: () => 
 const rule = (group: RuleGroup) => group;
 
 /** Builds the whole demo library at `now`. */
+/**
+ * A first run's music folder: the catalog's Local files songs as a scan of a newly chosen folder finds them, added now, with nothing
+ * analysed, split, rated, tagged or played yet.
+ */
+export function freshLocalTracks(now: number): LibraryTrack[] {
+  const at = new Date(now).toISOString();
+  return demoCatalog().filter((entry) => entry.plugin_id === LOCAL_SOURCE && !entry.missing).map((entry) => {
+    const track = libraryTrack(entry, now, new Map());
+    return {
+      ...track, identity: "provisional", content_hash: null, meta: { ...track.meta, bpm: null, key: null }, analysis: null,
+      user: { rating: 0, colour: null, comment: "", tags: [] }, stats: { play_count: 0, last_played_at: null },
+      flags: { has_stems: false, has_cues: false, has_edits: false, grid_locked: false, missing: false }, added_at: at, updated_at: at,
+    };
+  });
+}
+
 export function demoLibraryData(now: number): DemoLibraryData {
   const catalog = demoCatalog();
   const rand = seeded(7_331);

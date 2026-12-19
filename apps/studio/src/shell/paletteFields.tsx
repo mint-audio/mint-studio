@@ -1,15 +1,8 @@
 import { useState } from "react";
-import type { Uid } from "../bridge/library";
 import { Icon } from "../components/Icon";
 import { setControllerFor } from "../panels/set/setStore";
-import { useServices, useStore, type Services } from "../services";
+import { useServices, useStore } from "../services";
 import type { ParamField } from "./paletteModel";
-
-/** The set open in the Set panel, once it is a library set (saved or opened); null before. */
-export function openSetOf(services: Services): { readonly uid: Uid; readonly name: string } | null {
-  const { saved, name } = setControllerFor(services).state.get();
-  return saved ? { uid: saved.uid, name: name || "Untitled set" } : null;
-}
 
 /** A set argument: always the open set, named, or what to do to have one. */
 export function SetField({ label }: { label: string }) {

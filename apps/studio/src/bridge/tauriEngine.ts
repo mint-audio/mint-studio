@@ -73,10 +73,11 @@ export class TauriEngine implements EngineBridge {
 
   private onBatch(events: readonly EngineEvent[]): void {
     for (const event of events) {
-      if (event.event === "ack") {
+      // Answers are matched by client as well as seq: the hardware and automix clients count their own seqs.
+      if (event.event === "ack" && event.client === "ui") {
         this.pending.get(event.seq)?.resolve(event.applied_frame);
         this.pending.delete(event.seq);
-      } else if (event.event === "error" && event.seq !== null) {
+      } else if (event.event === "error" && event.seq !== null && event.client === "ui") {
         this.pending.get(event.seq)?.reject(new EngineCommandError(event.code as EngineErrorCode, event.message, event.deck));
         this.pending.delete(event.seq);
       } else if (event.event === "schedule.cancelled" && event.client === "ui") {

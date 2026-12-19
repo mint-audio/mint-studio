@@ -1,9 +1,9 @@
+import { Popover } from "@mint-studio/ui";
 import { useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type WheelEvent } from "react";
 import { TRACK_COLOURS, type FacetField, type FacetValue, type TagCatalog, type TrackColour, type Uid } from "../../bridge/library";
 import { COLOUR_NAME, Swatch } from "./cells";
 import { keyText, type KeyNotation } from "./keys";
 import { NEXT_TAG_MODE, type TagMode } from "./model";
-import { Popover } from "./Popover";
 import { parseKey } from "./search";
 
 const MODE_WORDS: Readonly<Record<TagMode, string>> = { any: "any", all: "all", none: "none" };
@@ -193,7 +193,7 @@ export function TagBar({ catalog, tags, onTags, against, keyKnown, bpmKnown, key
         </button>
       </span>
       {open ? (
-        <Popover anchor={open.anchor} label={`${FACET_LABEL[open.kind]} filter`} onClose={() => setOpen(null)} className="lib-facet-popover">
+        <Popover open anchor={open.anchor} role="group" label={`${FACET_LABEL[open.kind]} filter`} onClose={() => setOpen(null)} className="lib-popover lib-layer lib-facet-popover" large={large ?? false}>
           <FacetList kind={open.kind} facets={facets} chosen={chosen} onChosen={onChosen} notation={notation} large={large} />
         </Popover>
       ) : null}

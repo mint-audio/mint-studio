@@ -5,6 +5,7 @@ use crate::types::{Arrangement, Code, Diagnostic, Severity, Song, Stem, Track, T
 use crate::validate::{allocate, validate};
 use libm::ceil;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// A step of a gain ramp, in mix beats.
 const GAIN_STEP: f64 = 0.25;
@@ -58,6 +59,9 @@ pub struct CompileOptions {
     /// The decks compile may allocate; `None` is decks `1..=max_decks` at fader 1 without pfl.
     pub decks: Option<Vec<DeckSlot>>,
     pub route: Route,
+    /// The decoded file of each track a song plays as its full mix (a song without `model_id`), by track hash: the
+    /// `path` of its mix-only `deck.load`.
+    pub mix_files: BTreeMap<String, String>,
 }
 
 impl CompileOptions {
@@ -65,7 +69,7 @@ impl CompileOptions {
     pub const DEFAULT_MARGIN_MS: f64 = 1000.0;
 
     pub fn new(sample_rate: u32, mode: Playback) -> Self {
-        Self { sample_rate, mode, load_lead_ms: Self::DEFAULT_LOAD_LEAD_MS, margin_ms: Self::DEFAULT_MARGIN_MS, decks: None, route: Route::Master }
+        Self { sample_rate, mode, load_lead_ms: Self::DEFAULT_LOAD_LEAD_MS, margin_ms: Self::DEFAULT_MARGIN_MS, decks: None, route: Route::Master, mix_files: BTreeMap::new() }
     }
 
     /// `Error::Options` when the deck list is empty, repeats a deck, names one outside 1–4, a fader outside 0–1 or a
@@ -135,6 +139,13 @@ pub struct CacheRef {
     pub model_id: String,
 }
 
+/// `deck.load` `mix`: the unsplit track, decoded from its file.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MixRef {
+    pub path: String,
+    pub track_hash: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BeatGrid {
     pub beats: Vec<f64>,
@@ -153,7 +164,18 @@ pub struct Ramp {
 #[serde(tag = "cmd")]
 pub enum Command {
     #[serde(rename = "deck.load")]
-    Load { deck: u8, track: TrackRef, stems: CacheRef, beat_grid: BeatGrid, start: Position, prepare: bool },
+    Load {
+        deck: u8,
+        track: TrackRef,
+        /// Exactly one of `stems` and `mix`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stems: Option<CacheRef>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mix: Option<MixRef>,
+        beat_grid: BeatGrid,
+        start: Position,
+        prepare: bool,
+    },
     #[serde(rename = "deck.keylock")]
     Keylock { deck: u8, on: bool },
     #[serde(rename = "deck.pitch")]
@@ -173,6 +195,9 @@ pub enum Command {
     Eject { deck: u8 },
     #[serde(rename = "deck.stem.gain")]
     StemGain { deck: u8, stem: Stem, gain: f64 },
+    /// The level of a deck that plays a full mix, where `deck.stem.gain` is refused.
+    #[serde(rename = "mixer.deck.gain")]
+    DeckGain { deck: u8, gain: f64 },
     #[serde(rename = "mixer.deck.fader")]
     Fader { deck: u8, value: f64 },
     #[serde(rename = "mixer.cue.route")]
@@ -225,6 +250,7 @@ impl ScheduledCommand {
 // gains come back last, after its final gain step, pause and eject.
 const PAUSE: u8 = 0;
 const EJECT: u8 = 1;
+const UNITY: u8 = 2;
 const LOAD: u8 = 3;
 const SETUP: u8 = 4;
 const GAIN: u8 = 11;
@@ -347,13 +373,26 @@ pub fn compile(a: &Arrangement, tracks: &[Track], options: &CompileOptions) -> R
         let Some(track) = tracks.iter().find(|t| t.track == song.track) else { continue };
         let load = if Some(i) == first { 0.0 } else { clock.beat((clock.seconds(song.at_beat) - lead).max(0.0)) };
         let (tempo, rest) = start_tempo(&clock, song, options.sample_rate);
+        let (stems, mix) = match &song.model_id {
+            Some(model_id) => (Some(CacheRef { track_hash: song.track_hash.clone(), model_id: model_id.clone() }), None),
+            None => {
+                let Some(path) = options.mix_files.get(&song.track_hash) else {
+                    return Err(Error::Unplayable(vec![Diagnostic::new(Code::StemsMissing, Severity::Error, format!("song {} plays its full mix, but no file was given for it", song.id))
+                        .about(&song.id)
+                        .of_track(&song.track)]));
+                };
+                (None, Some(MixRef { path: path.clone(), track_hash: song.track_hash.clone() }))
+            }
+        };
+        let full_mix = mix.is_some();
         push(
             load,
             LOAD,
             Command::Load {
                 deck,
                 track: song.track.clone(),
-                stems: CacheRef { track_hash: song.track_hash.clone(), model_id: song.model_id.clone() },
+                stems,
+                mix,
                 beat_grid: BeatGrid { beats: track.beats.clone(), bpm: track.bpm, downbeat_index: track.downbeat_index, beats_per_bar: track.beats_per_bar },
                 start: Position { beat: song.start_beat },
                 prepare: true,
@@ -362,8 +401,14 @@ pub fn compile(a: &Arrangement, tracks: &[Track], options: &CompileOptions) -> R
         push(load, SETUP, Command::Keylock { deck, on: true });
         push(load, SETUP + 1, Command::Pitch { deck, semitones: f64::from(song.shift_semitones) });
         push(load, SETUP + 2, Command::Tempo { deck, bpm: tempo, ramp: None });
-        for (k, stem) in Stem::ALL.iter().enumerate() {
-            push(load, SETUP + 3 + k as u8, Command::StemGain { deck, stem: *stem, gain: 0.0 });
+        if full_mix {
+            push(load, SETUP + 3, Command::DeckGain { deck, gain: 0.0 });
+            // The mixer keeps the channel's gain across eject and load: the deck goes back to unity for what comes next.
+            push(song.end_beat(), UNITY, Command::DeckGain { deck, gain: 1.0 });
+        } else {
+            for (k, stem) in Stem::ALL.iter().enumerate() {
+                push(load, SETUP + 3 + k as u8, Command::StemGain { deck, stem: *stem, gain: 0.0 });
+            }
         }
         if let Some((bpm, beats)) = rest {
             push(song.at_beat, TEMPO, Command::Tempo { deck, bpm, ramp: Some(Ramp { beats }) });
@@ -378,7 +423,8 @@ pub fn compile(a: &Arrangement, tracks: &[Track], options: &CompileOptions) -> R
         for lane in a.lanes.iter().filter(|l| l.song == song.id) {
             for part in a.parts.iter().filter(|p| p.lane == lane.id && !p.muted) {
                 for (beat, gain) in gain_steps(part) {
-                    push(beat, GAIN, Command::StemGain { deck, stem: lane.stem, gain: unit(gain) });
+                    let gain = unit(gain);
+                    push(beat, GAIN, if full_mix { Command::DeckGain { deck, gain } } else { Command::StemGain { deck, stem: lane.stem, gain } });
                 }
             }
         }

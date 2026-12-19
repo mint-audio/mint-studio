@@ -24,8 +24,8 @@ export function Tiles({ tiles, label }: { tiles: readonly Tile[]; label: string 
         <div key={name} className="export-tile" data-tone={tone} data-action={action ? true : undefined} data-expanded={action?.expanded || undefined}>
           <dt>
             {action ? (
-              <button type="button" className="export-tile-button" aria-expanded={action.expanded} aria-controls={action.controls} onClick={action.onToggle}>
-                {name}<span className="visually-hidden">: {value}. {action.hint}</span>
+              <button type="button" className="export-tile-button" aria-expanded={action.expanded} aria-controls={action.controls} aria-label={`${name}: ${value}. ${action.hint}`} onClick={action.onToggle}>
+                {name}
               </button>
             ) : name}
           </dt>
@@ -127,7 +127,10 @@ export function RekordboxReportView({ report, onReveal, revealLabel }: { report:
   for (const warning of report.warnings) byCode.set(warning.code, [...(byCode.get(warning.code) ?? []), warning]);
   const importing = report.direction === "import";
   const missing = useMemo(() => report.warnings.flatMap((warning) => (warning.code === "file_missing" && warning.track ? [warning.track] : [])), [report]);
-  const missingCount = Math.max(counts.tracks_file_missing, missing.length);
+  // Still missing among the listed tracks, once the relink list has read them; the report's other missing files stay counted.
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const reported = Math.max(counts.tracks_file_missing, missing.length);
+  const missingCount = remaining === null ? reported : reported - missing.length + remaining;
   const [relinking, setRelinking] = useState(false);
   const relinkId = useId();
   const relink: TileAction | undefined = importing && missing.length > 0
@@ -148,7 +151,7 @@ export function RekordboxReportView({ report, onReveal, revealLabel }: { report:
       ] : [
         ["Tracks", counts.tracks], ["Playlists", counts.playlists], ["Folders", counts.folders], ["Hot cues", counts.hot_cues], ["Loops", counts.loops], ["Grids", counts.grids],
       ]} />
-      {relink && relinking ? <RelinkMissing id={relinkId} tracks={missing} /> : null}
+      {relink && relinking ? <RelinkMissing id={relinkId} tracks={missing} onRemaining={setRemaining} /> : null}
       <p className="export-note">
         {counts.memory_cues} memory cues{importing ? `, ${counts.memory_cues_deduplicated} repeats of hot cues dropped` : ""}, {counts.loops} loops, {counts.playlist_entries} playlist entries in {counts.folders} {counts.folders === 1 ? "folder" : "folders"}.
       </p>

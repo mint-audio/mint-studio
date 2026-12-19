@@ -3,7 +3,7 @@
 //! then runs on its own, pads are loaded, launched, re-stretched to a new tempo, switched and stopped, and a slot is
 //! released to ring out, while the deck plays through the joins of an edit list that is set, cleared and set again. A
 //! second test measures what one callback costs under a full load, with every deck playing an edit list.
-use mint_studio_engine::backend::{BackendError, Device, OutputBackend, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
+use mint_studio_engine::backend::{BackendError, Device, OutputBackend, Pace, Render, RenderFactory, Stream, StreamInfo, StreamRequest};
 use mint_studio_engine::protocol::{EventBody, Host, OutputMode, PadState};
 use mint_studio_engine::{Engine, EngineConfig};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -71,7 +71,7 @@ impl Stream for HandStream {
 
 impl OutputBackend for ByHand {
     fn open(&self, request: &StreamRequest, _device: Option<&str>, render: RenderFactory) -> Result<Box<dyn Stream>, BackendError> {
-        *self.0.lock().unwrap() = Some(render(RATE, true)?);
+        *self.0.lock().unwrap() = Some(render(RATE, Pace::Device)?);
         Ok(Box::new(HandStream(StreamInfo {
             host: Some(Host::Alsa),
             mode: OutputMode::Shared,

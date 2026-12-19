@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import type { JobCounts, Uid } from "../../bridge/library";
-import { useServices } from "../../services";
+import type { JobCounts, LibraryJobEvent, Uid } from "../../bridge/library";
+import { useServices, useStore } from "../../services";
+import { setupFlowFor } from "../setup/flow";
 
 /** A source's library scan as `library.job` reports it (docs/library.md, Scan), or why starting one was refused. */
 export type ScanState =
@@ -17,26 +18,30 @@ export interface SourceScan {
   cancel(): void;
 }
 
-/** Follows every scan of one source (started here, at app start, or by a script) and starts or cancels one. */
+/** What one `library.job` scan event says, arrived at `at`. */
+export function scanFromEvent(event: LibraryJobEvent, at: number): ScanState {
+  switch (event.state) {
+    case "running": return { state: "running", job: event.job, done: event.done, total: event.total, counts: event.counts ?? null };
+    case "done": return { state: "done", counts: event.counts ?? null, at };
+    case "cancelled": return { state: "cancelled" };
+    case "failed": return { state: "failed", code: event.error?.code ?? "io_failed", message: event.error?.message ?? "The scan stopped." };
+  }
+}
+
+/**
+ * Follows every scan of one source and starts or cancels one. Scans that ran before the sheet opened (the start-up scan, Setup, Settings,
+ * a script) come from the window's Setup flow, which hears every scan since the app started.
+ */
 export function useSourceScan(pluginId: string): SourceScan {
-  const { library, commands } = useServices();
-  const [scan, setScan] = useState<ScanState>({ state: "idle" });
+  const services = useServices();
+  const { library, commands } = services;
+  const recorded = useStore(setupFlowFor(services).state, (state) => state.scans[pluginId] ?? null);
+  const [own, setScan] = useState<ScanState>({ state: "idle" });
+  const scan = own.state === "idle" && recorded ? scanFromEvent(recorded.event, recorded.at) : own;
 
   useEffect(() => library.subscribe((event) => {
     if (event.type !== "library.job" || event.kind !== "scan" || event.source !== pluginId) return;
-    switch (event.state) {
-      case "running":
-        setScan({ state: "running", job: event.job, done: event.done, total: event.total, counts: event.counts ?? null });
-        return;
-      case "done":
-        setScan({ state: "done", counts: event.counts ?? null, at: Date.now() });
-        return;
-      case "cancelled":
-        setScan({ state: "cancelled" });
-        return;
-      case "failed":
-        setScan({ state: "failed", code: event.error?.code ?? "io_failed", message: event.error?.message ?? "The scan stopped." });
-    }
+    setScan(scanFromEvent(event, Date.now()));
   }), [library, pluginId]);
 
   const start = useCallback((full: boolean) => {

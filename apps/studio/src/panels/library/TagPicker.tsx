@@ -9,6 +9,12 @@ export interface TagPickerProps {
   readonly onCreate: (category: Uid, name: string) => void;
 }
 
+/**
+ * A tag category's name as the picker says it: "Genre tags", so a tag category named like a column (the files' Genre) reads as the DJ's
+ * own tags and not the file field.
+ */
+export const tagCategoryName = (name: string): string => (/\btags?$/i.test(name) ? name : `${name} tags`);
+
 /** The tag checklist of the tags cell (Studio): one checkbox per tag, by category; a change tags every track it was opened for. */
 export function TagPicker({ tracks, catalog, onChange, onCreate }: TagPickerProps) {
   const [category, setCategory] = useState<Uid>(catalog.categories[0]?.uid ?? "");
@@ -23,7 +29,7 @@ export function TagPicker({ tracks, catalog, onChange, onCreate }: TagPickerProp
     <div className="lib-tagpicker">
       {catalog.categories.filter((one) => one.tags.length > 0).map((one) => (
         <fieldset key={one.uid} className="lib-tagpicker-group">
-          <legend className="section-label">{one.name}</legend>
+          <legend className="section-label">{tagCategoryName(one.name)}</legend>
           {one.tags.map((tag) => {
             const having = tracks.filter((track) => track.user.tags.includes(tag.uid)).length;
             const checked = having === tracks.length && tracks.length > 0;
@@ -45,7 +51,7 @@ export function TagPicker({ tracks, catalog, onChange, onCreate }: TagPickerProp
       {catalog.categories.length > 0 ? (
         <form className="lib-tagpicker-new" onSubmit={(event) => { event.preventDefault(); create(); }}>
           <select className="studio-input" aria-label="Category of the new tag" value={category} onChange={(event) => setCategory(event.target.value)}>
-            {catalog.categories.map((one) => <option key={one.uid} value={one.uid}>{one.name}</option>)}
+            {catalog.categories.map((one) => <option key={one.uid} value={one.uid}>{tagCategoryName(one.name)}</option>)}
           </select>
           <input className="studio-input" aria-label="New tag name" placeholder="New tag" maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
           <button type="submit" className="studio-button" disabled={!name.trim()}>Add</button>

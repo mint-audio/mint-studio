@@ -70,9 +70,14 @@ fn entry_of(cache: &Path, voice: Vec<f32>) {
     std::fs::write(dir.join("done"), "").unwrap();
 }
 
+/// An engine whose deck 1 is through, not on a crossfader side: these tests compare the deck's own audio, and a side
+/// would scale it by the constant-power curve's −3 dB at the centred crossfader.
 fn engine(cache: &Path) -> Engine {
     let request = StreamRequest { buffer_frames: 256, sample_rate: RATE, ..StreamRequest::default() };
-    Engine::open(EngineConfig { cache: cache.to_path_buf(), request }, Offline).unwrap()
+    let mut engine = Engine::open(EngineConfig { cache: cache.to_path_buf(), request }, Offline).unwrap();
+    engine.handle_text(&command(0, r#""cmd":"mixer.deck.xfade","deck":1,"side":"center""#));
+    engine.poll();
+    engine
 }
 
 fn command(seq: u64, rest: &str) -> String {

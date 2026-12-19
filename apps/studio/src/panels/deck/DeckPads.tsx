@@ -7,7 +7,8 @@ import { DECK_LETTER, STEM_LABEL, formatSigned, formatTime } from "../../compone
 import { useServices, useStudio } from "../../services";
 import { FX_SLOTS } from "../../state/fx";
 import type { DeckSlot } from "../../state/studio";
-import { JUMP_PADS, KEY_SHIFTS, ROLL_SIZES, beatsLabel, cueColourPaint } from "./deckModel";
+import { useStemSetup } from "../set/stemSetup";
+import { JUMP_PADS, KEY_SHIFTS, ROLL_SIZES, beatsLabel, cueColourPaint, stemsState } from "./deckModel";
 import { PAD_MODES, PAD_MODE_LABEL, PAD_MODE_SHORT, useDeckView, type PadMode } from "./deckView";
 import { useDeckRun, useKeyMatch, usePress, type DeckAnalysis } from "./useDeckData";
 
@@ -28,13 +29,15 @@ interface PadProps {
   readonly colour?: string | null | undefined;
   readonly reason?: string | null | undefined;
   readonly command?: string;
+  /** The command's params as this pad runs it, so the hint bar names only its own key. */
+  readonly params?: Readonly<Record<string, unknown>>;
   readonly hold?: { readonly press: (event: { readonly shiftKey: boolean }) => void; readonly release: () => void };
   readonly onClick?: () => void;
   readonly onSecondary?: () => void;
 }
 
 /** One performance pad: name, state in words (never colour alone), and a reason when it cannot act. */
-function Pad({ label, main, sub, top, corner, lit, empty, tone, colour, reason, command, hold, onClick, onSecondary }: PadProps) {
+function Pad({ label, main, sub, top, corner, lit, empty, tone, colour, reason, command, params, hold, onClick, onSecondary }: PadProps) {
   const off = Boolean(reason);
   const pressHandlers = usePress((event) => hold?.press(event), () => hold?.release(), off || !hold);
   return (
@@ -52,6 +55,7 @@ function Pad({ label, main, sub, top, corner, lit, empty, tone, colour, reason, 
       data-hint={label}
       data-hint-disabled={reason ?? undefined}
       data-command={command}
+      data-command-params={command && params ? JSON.stringify(params) : undefined}
       {...(hold ? pressHandlers : {})}
       onClick={() => { if (!off) onClick?.(); }}
       onContextMenu={onSecondary ? (event) => { event.preventDefault(); if (!off) onSecondary(); } : undefined}
@@ -97,6 +101,7 @@ function HotCuePads({ deck, slot, stored, page, studio }: { deck: DeckId; slot: 
             tone={((index - 1) % 8) + 1}
             colour={cueColourPaint(saved?.colour)}
             command="deck.hotcue"
+            params={{ deck, index }}
             hold={{
               press: (event) => {
                 if (event.shiftKey && studio) { if (lit) clear(); return; }
@@ -139,6 +144,7 @@ function SavedLoopPads({ deck, slot, stored, gridless }: { deck: DeckId; slot: D
             colour={cueColourPaint(saved?.colour)}
             reason={reason}
             command={loop ? "deck.loop.recall" : "deck.loop.save"}
+            params={{ deck, index }}
             onClick={() => void run(loop ? "deck.loop.recall" : "deck.loop.save", { deck, index })}
           />
         );
@@ -161,6 +167,7 @@ function JumpPads({ deck, gridless }: { deck: DeckId; gridless: string | null })
           lit={false}
           reason={gridless}
           command="deck.beat_jump"
+          params={{ deck, beats }}
           onClick={() => void run("deck.beat_jump", { deck, beats })}
         />
       ))}
@@ -192,6 +199,7 @@ function RollPads({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; grid
             lit={on}
             reason={gridless}
             command="deck.loop.roll"
+            params={{ deck, beats }}
             hold={{
               press: () => void run("deck.loop.roll", { deck, beats, action: "press" }),
               release: () => void run("deck.loop.roll", { deck, beats, action: "release" }),
@@ -207,6 +215,7 @@ function RollPads({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; grid
         tone={4}
         reason={reverseReason}
         command="deck.reverse"
+        params={{ deck }}
         onClick={() => void run("deck.reverse", { deck, on: !reverse })}
       />
       <Pad
@@ -217,6 +226,7 @@ function RollPads({ deck, slot, gridless }: { deck: DeckId; slot: DeckSlot; grid
         tone={4}
         reason={reverseReason}
         command="deck.censor"
+        params={{ deck }}
         hold={{
           press: () => { setCensorOn(true); void run("deck.censor", { deck, on: true }); },
           release: () => { setCensorOn(false); void run("deck.censor", { deck, on: false }); },
@@ -242,6 +252,7 @@ function KeyPads({ deck, slot, analysis }: { deck: DeckId; slot: DeckSlot; analy
           sub={semitones === 0 ? "Reset" : "Semitones"}
           lit={pitch === semitones}
           command="deck.pitch"
+          params={{ deck, semitones }}
           onClick={() => void run("deck.pitch", { deck, semitones })}
         />
       ))}
@@ -263,7 +274,8 @@ function StemPads({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
   const run = useDeckRun(deck);
   const controls = useStudio((state) => state.controls);
   const letter = DECK_LETTER[deck];
-  const reason = slot.transport.stems ? null : "This deck plays the mix only: split stems first";
+  // Why the pads cannot act shows on each pad's second line too (splitting and its percent, mix only), not only in the hint.
+  const { reason, short } = stemsState(slot, useStemSetup().missing);
   const pad = (stem: StemName, field: "kill" | "solo") => {
     const on = controls[`deck.${deck}.stem.${stem}.${field}`] === true;
     return (
@@ -271,11 +283,12 @@ function StemPads({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
         key={`${field}-${stem}`}
         label={`${field === "kill" ? "Kill" : "Solo"} ${STEM_LABEL[stem]}, deck ${letter}: ${on ? "on" : "off"}`}
         main={STEM_LABEL[stem]}
-        sub={field === "kill" ? (on ? "Killed" : "Kill") : on ? "Solo on" : "Solo"}
+        sub={short ?? (field === "kill" ? (on ? "Killed" : "Kill") : on ? "Solo on" : "Solo")}
         lit={on}
         colour={`var(--studio-stem-${stem})`}
         reason={reason}
         command={`deck.stem.${field}`}
+        params={{ deck, stem }}
         onClick={() => void run(`deck.stem.${field}`, { deck, stem, on: !on })}
       />
     );
@@ -314,6 +327,7 @@ function FxPads({ deck }: { deck: DeckId }) {
             tone={slot}
             reason={feature ?? (unit ? null : "Choose an effect for this slot in the Effects panel")}
             command="fx.deck.on"
+            params={{ deck, slot }}
             hold={{
               press: () => void run("fx.deck.on", { deck, slot, on: true }),
               release: () => void run("fx.deck.on", { deck, slot, on: false }),
@@ -334,6 +348,7 @@ function FxPads({ deck }: { deck: DeckId }) {
             tone={slot + 4}
             reason={feature ?? (!unit ? "Choose an effect for this slot in the Effects panel" : releases ? null : `${unit.name} has no echo out`)}
             command="fx.deck.release"
+            params={{ deck, slot }}
             onClick={() => void run("fx.deck.release", { deck, slot })}
           />
         );

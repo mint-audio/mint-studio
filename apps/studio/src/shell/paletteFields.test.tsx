@@ -31,11 +31,11 @@ async function mount() {
 }
 
 describe("palette arguments from context", () => {
-  it("opens the Export sheet for Export for club instead of asking for a scope", async () => {
+  it("opens the Export sheet for Prepare for rekordbox (club export) instead of asking for a scope", async () => {
     const { run, onClose, hints, input } = await mount();
     const user = userEvent.setup();
-    await user.type(input, "export for club");
-    await user.click(screen.getByRole("option", { name: /^Export for club/ }));
+    await user.type(input, "prepare for rekordbox");
+    await user.click(screen.getByRole("option", { name: /^Prepare for rekordbox/ }));
     expect(onClose).toHaveBeenCalled();
     expect(run).toHaveBeenCalledWith("view.panel.open", { panel: "export" });
     expect(hints.spoken.get()).toBeNull();

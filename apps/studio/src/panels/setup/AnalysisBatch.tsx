@@ -71,10 +71,11 @@ export function AnalysisBatch({ allowForce, intro }: { readonly allowForce: bool
   const flow = setupFlowFor(services);
   const batch = useStore(flow.state, (state) => state.analysis);
   const remembered = useStore(flow.state, (state) => state.progress.secondsPerSong);
+  const left = useStore(flow.state, (state) => state.facts.unanalysed);
   const percent = batch.total > 0 ? (batch.done / batch.total) * 100 : 0;
   const startButtons = (
     <>
-      <button type="button" className="studio-button studio-button-primary" onClick={() => void flow.analyse(false)}>Analyse new songs</button>
+      <button type="button" className="studio-button studio-button-primary" onClick={() => void flow.analyse(false)}>{left !== null && left > 0 ? `Analyse ${songs(left)}` : "Analyse new songs"}</button>
       {allowForce ? <button type="button" className="studio-button" onClick={() => void flow.analyse(true)}>Re-analyse every song</button> : null}
     </>
   );

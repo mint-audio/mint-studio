@@ -141,9 +141,11 @@ pub(crate) fn add_captured(lib: &Library, input: &ClipsAddCaptured) -> Result<Cl
     let gain_db = event.clip.gain_db.unwrap_or(0.0);
     check_musical(event.clip.bpm, event.clip.beats, gain_db)?;
     let start_ms = event.clip.start_ms.unwrap_or(0.0);
-    if event.source_regions.is_empty() || event.stems.is_empty() {
-        return invalid("a capture names its stems and source regions");
+    if event.source_regions.is_empty() {
+        return invalid("a capture names its source regions");
     }
+    // A capture from a mix-only deck names no stems: the clip comes from the whole mix.
+    let stems = if event.stems.is_empty() { ClipStems::Mix(MixStems::Mix) } else { ClipStems::Stems(event.stems.clone()) };
     if let Some(name) = &input.name {
         if name.is_empty() || name.chars().count() > 64 {
             return invalid("clip names are 1-64 characters");
@@ -193,7 +195,7 @@ pub(crate) fn add_captured(lib: &Library, input: &ClipsAddCaptured) -> Result<Cl
                 key.map(|k| mode_str(k.mode)),
                 track,
                 hash,
-                serde_json::to_string(&ClipStems::Stems(event.stems.clone()))?,
+                serde_json::to_string(&stems)?,
                 serde_json::to_string(&event.source_regions)?,
                 gain_db,
                 now_ms()

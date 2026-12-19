@@ -2,6 +2,7 @@
 //! Suggestions and Transition preview; `docs/control.md` `library.suggest`, `set.preview`, `set.play`, `set.stop`).
 //! Facts come from the library and the analysis cache; deck state from the shell's live mirror; the compiled commands go
 //! out through the automix sender.
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -158,6 +159,22 @@ impl Suggester {
         Ok(out)
     }
 
+    /// The decoded file of each full-mix song (no `model_id`) by track hash, for `CompileOptions.mix_files` (docs/automix.md,
+    /// Full-mix songs).
+    pub fn mix_files(&self, arrangement: &Arrangement) -> Result<BTreeMap<String, String>, SuggestFailure> {
+        let library = self.library()?;
+        let mut out = BTreeMap::new();
+        for song in arrangement.songs.iter().filter(|s| s.model_id.is_none()) {
+            if out.contains_key(&song.track_hash) {
+                continue;
+            }
+            let held = library.tracks_lookup(&LookupTrack::Hash { content_hash: song.track_hash.clone() })?;
+            let file = self.library.audio_file(&held).map_err(|message| SuggestFailure::new("source_unavailable", message))?;
+            out.insert(song.track_hash.clone(), file.to_string_lossy().into_owned());
+        }
+        Ok(out)
+    }
+
     /// The library track loaded on a deck now.
     fn deck_track(&self, deck: u8) -> Result<LibraryTrack, SuggestFailure> {
         let hash = self.live.state().deck(deck).track_hash().map(str::to_owned).ok_or_else(|| SuggestFailure::new("deck_empty", format!("deck {deck} has no track")))?;
@@ -271,6 +288,7 @@ impl Suggester {
         };
         let arrangement = plan(&request)?;
         let mut options = self.options(Playback::Live);
+        options.mix_files = self.mix_files(&arrangement)?;
         options.decks = Some(decks);
         options.route = Route::CueOnly;
         let tracks = [from, to];
@@ -319,7 +337,7 @@ impl Suggester {
         }
         let arrangement = from_song_on(arrangement, from_song)?;
         let tracks = self.arrangement_tracks(&arrangement)?;
-        let options = self.options(Playback::Live);
+        let options = CompileOptions { mix_files: self.mix_files(&arrangement)?, ..self.options(Playback::Live) };
         if let Some(error) = validate(&arrangement, &tracks, &options).into_iter().find(|d| d.severity == Severity::Error) {
             return Err(SuggestFailure { code: code_name(&error.code), message: error.message });
         }
@@ -475,7 +493,7 @@ mod tests {
             id: id.into(),
             track: TrackRef { plugin_id: "p".into(), track_id: id.into() },
             track_hash: "a".repeat(64),
-            model_id: "htdemucs".into(),
+            model_id: Some("htdemucs".into()),
             at_beat: at,
             start_beat: 16.0,
             beats: 128.0,

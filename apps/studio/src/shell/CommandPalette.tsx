@@ -8,7 +8,8 @@ import { useServices, useStore } from "../services";
 import { anyAudible } from "./audible";
 import { useVisibleDecks } from "../workspace/useProfile";
 import { useHint } from "./hints";
-import { openSetOf, PathField, SetField } from "./paletteFields";
+import { PathField, SetField } from "./paletteFields";
+import { setControllerFor } from "../panels/set/setStore";
 import { commandForm, commandGroup, entryShortcut, paletteEntries, paramLabel, SCOPE_TITLES, searchCommands, type PaletteEntry, type ParamField, type PaletteRecents } from "./paletteModel";
 import { PANEL_COMMANDS } from "./panelCommands";
 import "./palette.css";
@@ -133,13 +134,15 @@ export function CommandPalette({ workspace, recents, bindings = KEY_BINDINGS, on
   const listId = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [form, setForm] = useState<{ entry: PaletteEntry; values: Values; why: string | null } | null>(null);
+  const [form, setForm] = useState<{ entry: PaletteEntry; values: Values } | null>(null);
   // The control that had focus when the palette opened, read on the first render (before the input takes focus), gets it back on close.
   const [trigger] = useState(() => document.activeElement as HTMLElement | null);
   const connected = useStore(studio.state, (state) => state.connection === "connected");
   const audible = useStore(studio.state, anyAudible);
   const selection = useStore(view, (state) => state.selection);
   const focusDeck = useStore(view, (state) => state.focusDeck);
+  // The Set panel's open set, so a form waiting for one becomes ready the moment it is saved or opened.
+  const openSet = useStore(setControllerFor(services).state, (state) => state.saved?.uid ?? null);
   const mac = isMac();
   const decks = useVisibleDecks();
 
@@ -154,9 +157,30 @@ export function CommandPalette({ workspace, recents, bindings = KEY_BINDINGS, on
 
   useEffect(() => {
     input.current?.focus();
-    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) onClose(); };
+    const element = root.current;
+    const onPointer = (event: PointerEvent) => { if (!element?.contains(event.target as Node)) onClose(); };
+    // Focus leaving it (Tab past its last control, F6, a script) closes it too, so it never stays open over the desk with focus elsewhere.
+    // Focus dropped to the page (the focused row or field went away) is checked once it settles: the form takes it on the next frame.
+    let settle: ReturnType<typeof setTimeout> | null = null;
+    const onFocusOut = (event: FocusEvent) => {
+      const to = event.relatedTarget;
+      if (to instanceof Node) {
+        if (!element?.contains(to)) onClose();
+        return;
+      }
+      if (settle) clearTimeout(settle);
+      settle = setTimeout(() => {
+        const now = document.activeElement;
+        if (document.hasFocus() && element?.isConnected && (!now || now === document.body)) onClose();
+      }, 50);
+    };
     window.addEventListener("pointerdown", onPointer);
-    return () => window.removeEventListener("pointerdown", onPointer);
+    element?.addEventListener("focusout", onFocusOut);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      element?.removeEventListener("focusout", onFocusOut);
+      if (settle) clearTimeout(settle);
+    };
   }, [onClose]);
 
   // On close (Escape, a click outside, a command run), focus goes back to the trigger unless something else took it meanwhile.
@@ -200,19 +224,25 @@ export function CommandPalette({ workspace, recents, bindings = KEY_BINDINGS, on
       if (field.kind === "deck" && field.required) values[field.name] = focusDeck ?? 1;
       if (field.kind === "choice" && field.required) values[field.name] = field.options[0]?.value;
     }
-    setForm({ entry, values, why: null });
+    setForm({ entry, values });
   };
+
+  /** The params a form sends, or the first reason it cannot run yet. */
+  const formParams = (open: NonNullable<typeof form>): { ok: true; params: Values } | { ok: false; why: string } => {
+    const params: Record<string, unknown> = {};
+    for (const field of fieldsOf(open.entry)) {
+      const result = check(field, open.values[field.name], { tracks: selection.tracks, crate: selection.crate, set: () => openSet });
+      if (!result.ok) return result;
+      if (result.value !== undefined) params[field.name] = result.value;
+    }
+    return { ok: true, params };
+  };
+  const ready = form ? formParams(form) : null;
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (!form) return;
-    const params: Record<string, unknown> = {};
-    for (const field of fieldsOf(form.entry)) {
-      const result = check(field, form.values[field.name], { tracks: selection.tracks, crate: selection.crate, set: () => openSetOf(services)?.uid ?? null });
-      if (!result.ok) return setForm({ ...form, why: result.why });
-      if (result.value !== undefined) params[field.name] = result.value;
-    }
-    execute(form.entry, params);
+    // A form that cannot run yet already says why in its status line.
+    if (form && ready?.ok) execute(form.entry, ready.params);
   };
 
   const listHold = useHold({
@@ -222,6 +252,7 @@ export function CommandPalette({ workspace, recents, bindings = KEY_BINDINGS, on
   });
   const formHold = useHold({
     required: form !== null && needsHold(form.entry.spec),
+    disabled: ready !== null && !ready.ok,
     onConfirm: () => submit(),
     onCancel: () => { if (form) say(`Hold to run ${form.entry.label}: a deck is playing.`); },
   });
@@ -277,17 +308,21 @@ export function CommandPalette({ workspace, recents, bindings = KEY_BINDINGS, on
             {fieldsOf(form.entry).map((field) => (
               <FieldInput
                 key={field.name} field={field} value={form.values[field.name]} selection={{ tracks: selection.tracks.length, crate: selection.crate !== null }}
-                onChange={(value) => setForm({ ...form, why: null, values: { ...form.values, [field.name]: value } })}
+                onChange={(value) => setForm({ ...form, values: { ...form.values, [field.name]: value } })}
               />
             ))}
           </div>
           <footer className="palette-form-foot">
-            <span className="palette-why" role="status">{form.why ?? ""}</span>
+            {/* What is still missing shows before Run is pressed; Run stays focusable (its reason is read) but does nothing until then. */}
+            <span className="palette-why" role="status">{ready && !ready.ok ? ready.why : ""}</span>
             {needsHold(form.entry.spec) ? (
-              <button type="button" className="studio-button studio-button-primary studio-hold" data-holding={formHold.holding || undefined} aria-description="Hold to confirm" {...formHold.props}>
+              <button
+                type="button" className="studio-button studio-button-primary studio-hold" data-holding={formHold.holding || undefined} aria-description="Hold to confirm"
+                aria-disabled={(ready !== null && !ready.ok) || undefined} {...formHold.props}
+              >
                 Hold to run<HoldRing />
               </button>
-            ) : <button type="submit" className="studio-button studio-button-primary">Run</button>}
+            ) : <button type="submit" className="studio-button studio-button-primary" aria-disabled={(ready !== null && !ready.ok) || undefined}>Run</button>}
           </footer>
         </form>
       ) : (

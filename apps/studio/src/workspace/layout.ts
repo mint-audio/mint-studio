@@ -30,19 +30,36 @@ const MIXER = {
   studio: { 2: { least: 296, most: 360 }, 4: { least: 304, most: 440 } },
   booth: { 2: { least: 392, most: 440 }, 4: { least: 424, most: 560 } },
 } as const;
-/** Waveform lanes per deck: the least a lane is drawn at, and what the default gives one when there is room. */
-const LANE = { studio: { least: 72, most: 104 }, booth: { least: 52, most: 96 } } as const;
-/** Four Studio lanes keep their 22 px overview and 40 px of scrolling detail each. */
-const LANE_FOUR = { studio: { least: 64, most: 80 }, booth: { least: 52, most: 96 } } as const;
 /**
- * Panel bodies: the slim library (Studio: its tab bar, search, chips, column heads, five 32 px rows and the status line; Booth: search
- * and rows), the Booth effects rack (every slot) and the pad grid (all 64 pads).
+ * Waveform lanes per deck: the least a lane is drawn at, and what the default gives one when there is room. Booth's lanes are the
+ * performance view's main element: after the decks row and the library's least they take the spare height, up to `most`, before the
+ * library grows.
  */
-const BODY = { library: { studio: 336, booth: 226, comfortable: 360 }, effects: 338, pads: 580 } as const;
+const LANE = { studio: { least: 72, most: 104 }, booth: { least: 52, most: 160 } } as const;
+/** Four Studio lanes keep their 22 px overview and 40 px of scrolling detail each. */
+const LANE_FOUR = { studio: { least: 64, most: 80 }, booth: { least: 52, most: 120 } } as const;
+/**
+ * What a Booth default gives each lane before the library, effects or pad grid get more than their least (DESIGN.md, Layouts: lanes of
+ * about 100 px with two decks, 80 with four, so the kicks are big enough to beat-match by eye). Where even that does not fit over the
+ * library's least, the library is a tab beside the waveforms, waveforms in front.
+ */
+const BOOTH_LANE_WANT: Readonly<Record<DeckCount, number>> = { 2: 100, 4: 80 };
+/**
+ * Panel bodies: the library (Studio: its tab bar, search, chips, column heads, three 32 px rows and the status line, so Studio fits the
+ * 1280 × 720 minimum window; a default gives it `comfortable` when there is room), the slim Booth library (search and three 48 px rows
+ * beside the rail: 44 + 3 × 48 + the rail's header and gaps), the Booth effects rack (every slot) and the pad grid (all 64 pads).
+ */
+const BODY = { library: { studio: 272, booth: 240, comfortable: 360 }, effects: 338, pads: 580 } as const;
+const libraryBody = (workspace: Workspace): number => (workspace === "studio" ? BODY.library.studio : BODY.library.booth);
 /** The window around the dock: the 48 px top bar, the 28 px hint bar and the dock's 4 px edges. */
 const WINDOW_FRAME = { width: 8, height: 48 + 28 + 4 } as const;
 /** The dock in the reference window, 1920 × 1080. */
 const REFERENCE = { width: 1920 - WINDOW_FRAME.width, height: 1080 - WINDOW_FRAME.height } as const;
+/**
+ * The smallest window Mint Studio opens at (DESIGN.md, Layouts; the Tauri window's `minWidth` and `minHeight`): every Studio default keeps
+ * its controls in it. Booth needs more (below).
+ */
+export const MINIMUM_WINDOW: Size = { width: 1280, height: 720 };
 /** The smallest window Booth's default layouts keep every target in (DESIGN.md, Layouts); below it the dock scrolls. */
 export const BOOTH_WINDOW: Readonly<Record<DeckCount, Size>> = { 2: { width: 1440, height: 810 }, 4: { width: 1440, height: 870 } };
 
@@ -74,7 +91,7 @@ export function panelMinimum(id: string, workspace: Workspace, decks: DeckCount)
   switch (id) {
     case "mixer": return { width: MIXER[workspace][decks].least, height: 220 };
     case "waveforms": return { width: 400, height: decks * (decks === 4 ? LANE_FOUR : LANE)[workspace].least + FRAME };
-    case "library": return { width: 360, height: BODY.library[workspace] + FRAME };
+    case "library": return { width: 360, height: libraryBody(workspace) + FRAME };
     case "pads": return booth ? { width: COLUMN - 8, height: BODY.pads + FRAME } : { width: 360, height: 200 };
     case "effects": return booth ? { width: COLUMN - 8, height: BODY.effects + FRAME } : { width: 320, height: 200 };
     default: return { width: 320, height: 200 };
@@ -90,13 +107,16 @@ interface Group {
 }
 
 /**
- * Where a default layout puts things. `top` (waveforms, or Booth's waveforms with the library as a tab where the library cannot fit
- * below the decks), the decks row, and `bottom` groups left to right; Booth's right column when the window is wide and tall enough.
+ * Where a default layout puts things. `top` (waveforms, or the waveforms with the library as a tab where neither fits beside the other),
+ * `beside` it (Studio's library tab group where the waveforms and library fit side by side but not one over the other), the decks row,
+ * and `bottom` groups left to right, `bottomHeight` high; Booth's right column when the window is wide and tall enough.
  */
 interface Plan {
   readonly top: Group;
+  readonly beside: (Group & { readonly width: number }) | null;
   readonly row: Row;
   readonly bottom: readonly Group[];
+  readonly bottomHeight: number;
   readonly column: { readonly width: number; readonly groups: readonly Group[] } | null;
 }
 
@@ -132,10 +152,11 @@ function waveforms(workspace: Workspace, decks: DeckCount, room: number): number
 
 /**
  * The default layout for a dock of `width` × `height` (DESIGN.md, Layouts). Decks and mixer come first: the decks row spans the dock and
- * gets the height its deck layout needs. Studio: waveforms over it, and below it one tab group with the library first. Booth: with room
- * for a right column of pad grid over effects beside two (or four) decks, that column; otherwise waveforms over the row and the library
- * beside the effects (and the pad grid, when it fits) below it, or, when not even the library fits below, the library as a tab of the
- * waveforms group.
+ * gets the height its deck layout needs. Studio: waveforms over it, and below it one tab group with the library first; where the
+ * waveforms and three library rows do not fit one over the other, the library's group beside the waveforms over the row, and only where
+ * not even that fits, the library as a tab of the waveforms group. Booth: with room for a right column of pad grid over effects beside
+ * two (or four) decks, that column; otherwise waveforms over the row and the library beside the effects (and the pad grid, when it fits)
+ * below it, or, when not even the library fits below, the library as a tab of the waveforms group.
  */
 function plan(workspace: Workspace, decks: DeckCount, width: number, height: number): Plan {
   const library = inRegion(workspace, decks, "main");
@@ -146,14 +167,23 @@ function plan(workspace: Workspace, decks: DeckCount, width: number, height: num
     const row = fitRow(width, workspace, decks) ?? fitRow(width, workspace, decks, 2)
       ?? { height: STUDIO_DECKS[1].height + FRAME + TABS.studio, mixer: MIXER.studio[decks].least, tabbed: decks === 4 };
     const rest = height - row.height;
-    // Too short for the waveforms and five library rows under the decks: the library and tools are tabs beside the waveforms.
-    if (rest < waveforms(workspace, decks, 0) + BODY.library.studio + FRAME) {
-      // Studio prepares crates, so the library is in front (and the switch to Studio focuses its search).
-      return { top: { panels: [...waves, ...library, ...tools], size: Math.max(rest, waveforms(workspace, decks, 0)), front: "library" }, row, bottom: [], column: null };
+    const libraryLeast = BODY.library.studio + FRAME;
+    if (rest < waveforms(workspace, decks, 0) + libraryLeast) {
+      // Too short for the waveforms over three library rows: side by side over the decks where both get their least, so every lane
+      // stays on screen (four decks at 1440 × 900, the 1280 × 720 minimum window).
+      const wavesWidth = Math.round(width / 2);
+      const least = { waves: panelMinimum("waveforms", workspace, decks), library: panelMinimum("library", workspace, decks) };
+      if (rest >= Math.max(least.waves.height, least.library.height) && wavesWidth >= least.waves.width && width - wavesWidth >= least.library.width) {
+        return { top: { panels: waves, size: rest }, beside: { panels: [...library, ...tools], width: width - wavesWidth }, row, bottom: [], bottomHeight: 0, column: null };
+      }
+      // Not even that: the library and tools are tabs beside the waveforms. Studio prepares crates, so the library is in front (and the
+      // switch to Studio focuses its search).
+      return { top: { panels: [...waves, ...library, ...tools], size: Math.max(rest, waveforms(workspace, decks, 0)), front: "library" }, beside: null, row, bottom: [], bottomHeight: 0, column: null };
     }
     // Studio prepares crates: the library keeps a comfortable height before the waveforms grow past their least.
     const bottom = BODY.library.comfortable + FRAME + TABS.studio;
-    return { top: { panels: waves, size: waveforms(workspace, decks, rest - bottom) }, row, bottom: [{ panels: [...library, ...tools] }], column: null };
+    const top = waveforms(workspace, decks, rest - bottom);
+    return { top: { panels: waves, size: top }, beside: null, row, bottom: [{ panels: [...library, ...tools] }], bottomHeight: rest - top, column: null };
   }
   const pads = tools;
   const effects = inRegion(workspace, decks, "side-bottom");
@@ -161,29 +191,39 @@ function plan(workspace: Workspace, decks: DeckCount, width: number, height: num
   const padsHeight = BODY.pads + FRAME;
   const effectsHeight = BODY.effects + FRAME;
   const lanes = (room: number) => waveforms(workspace, decks, room);
+  const wanted = lanes(decks * BOOTH_LANE_WANT[decks] + FRAME);
 
+  // The right column only where the decks beside it keep a wide layout (`l` or `m`): squeezing them to `s` (504 tall) to make room for
+  // the pad grid would leave the waveforms the smallest thing on screen, so then the pad grid opens from the Panels menu instead.
   const left = fitRow(width - COLUMN, workspace, decks);
-  if (left && height >= padsHeight + effectsHeight && height >= lanes(0) + left.height + libraryHeight) {
+  const wideDecks = left !== null && left.height <= BOOTH_DECKS[1].height + FRAME;
+  if (left && wideDecks && height >= padsHeight + effectsHeight && height >= wanted + left.height + libraryHeight) {
+    const top = lanes(height - left.height - libraryHeight);
     return {
-      top: { panels: waves, size: lanes(height - left.height - libraryHeight) },
+      top: { panels: waves, size: top },
+      beside: null,
       row: left,
       bottom: [{ panels: library }],
+      bottomHeight: height - left.height - top,
       column: { width: COLUMN, groups: [{ panels: pads, size: padsHeight }, { panels: effects }] },
     };
   }
   const row = fitRow(width, workspace, decks) ?? { height: BOOTH_DECKS[2].height + FRAME, mixer: MIXER.booth[decks].least, tabbed: false };
   const rest = height - row.height;
-  if (rest < lanes(0) + libraryHeight) {
-    return { top: { panels: [...waves, ...library], size: rest }, row, bottom: [], column: null };
+  if (rest < wanted + libraryHeight) {
+    return { top: { panels: [...waves, ...library], size: rest }, beside: null, row, bottom: [], bottomHeight: 0, column: null };
   }
-  const below = rest - lanes(0);
+  const below = rest - wanted;
   const withEffects = below >= effectsHeight && width >= 360 + COLUMN;
   const withPads = below >= padsHeight && width >= 360 + COLUMN * (withEffects ? 2 : 1);
   const bottomHeight = Math.max(libraryHeight, withEffects ? effectsHeight : 0, withPads ? padsHeight : 0);
+  const top = lanes(rest - bottomHeight);
   return {
-    top: { panels: waves, size: lanes(rest - bottomHeight) },
+    top: { panels: waves, size: top },
+    beside: null,
     row,
     bottom: [{ panels: library }, ...(withPads ? [{ panels: pads, size: COLUMN }] : []), ...(withEffects ? [{ panels: effects, size: COLUMN }] : [])],
+    bottomHeight: rest - top,
     column: null,
   };
 }
@@ -228,6 +268,7 @@ export function applyDefaultLayout(api: DockviewApi, workspace: Workspace, decks
     add(api, workspace, decks, panel, { referencePanel: front, direction: "within" });
     api.getPanel(front)?.api.setActive();
   }
+  const beside = top && layout.beside ? addGroup(api, workspace, decks, layout.beside.panels, { referencePanel: top, direction: "right" }) : null;
   const bottom: { id: string; size?: number }[] = [];
   for (const group of layout.bottom) {
     const reference = bottom[bottom.length - 1];
@@ -247,6 +288,7 @@ export function applyDefaultLayout(api: DockviewApi, workspace: Workspace, decks
   if (layout.column && column[0]) group(column[0].id)?.setSize({ width: layout.column.width });
   for (const one of column) if (one.size) group(one.id)?.setSize({ height: one.size });
   if (top && layout.top.size) group(top)?.setSize({ height: layout.top.size });
+  if (beside && layout.beside) group(beside)?.setSize({ width: layout.beside.width });
   if (row[0]) group(row[0].id)?.setSize({ height: layout.row.height });
   for (const one of bottom) if (one.size) group(one.id)?.setSize({ width: one.size });
   const mixer = row.find((panel) => panel.id === "mixer");
@@ -297,9 +339,109 @@ function savedPanelsFit(saved: object, workspace: Workspace, decks: DeckCount): 
   });
 }
 
+type Position = NonNullable<AddPanelOptions["position"]>;
+
+/** A group to size once the panel is in: the group holding panel `id` (`null`: the reopened panel's own), to the default's size. */
+interface Resize {
+  readonly id: string | null;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+/** Where a reopened panel goes, and the groups to give their default sizes there, in order. */
+interface Placement {
+  readonly position?: Position;
+  readonly sizes: readonly Resize[];
+}
+
+/** The first of `ids` open in the dock. */
+const firstOpen = (api: DockviewApi, ids: readonly string[]): string | undefined => ids.find((id) => api.getPanel(id) !== undefined);
+const ids = (group: Group): readonly string[] => group.panels.map((panel) => panel.id);
+
 /**
- * Brings a dock panel back if it was closed, then focuses it. Answers false when it cannot open here; sheets are never dock panels
- * (the workspace shows them in its side sheet).
+ * Where panel `id` goes back to when it was closed: its slot in this workspace's default layout at the dock's present size (DESIGN.md,
+ * Layouts), placed against what is open now, so the rest of the DJ's layout stays as it is.
+ * - A panel whose default group still has a panel open joins it as a tab.
+ * - Otherwise it goes beside its open neighbours in its slot: a deck or the mixer in the row, a bottom group beside the others, a Booth
+ *   column group over or under the other; the waveforms over the decks row (or left of Studio's library beside them). It and its
+ *   neighbours take the default's sizes, and the decks row its layout's height (decks come first).
+ * - A panel the default leaves out at this size (Booth's pad grid where the decks and lanes need the room), and one whose slot the dock
+ *   cannot reach, joins a tool group as a tab (effects first, then the library), never a new full-height column that squeezes the lanes
+ *   and library under their minimums.
+ */
+function reopenPlacement(api: DockviewApi, id: string, workspace: Workspace, decks: DeckCount): Placement {
+  const { width, height } = planned(api, workspace, decks);
+  const layout = plan(workspace, decks, width, height);
+  // A Booth right column makes the dock's root a row: "above" and "below" the whole dock would then run across the column too.
+  const vertical = api.panels.length === 0 || (api.toJSON().grid.orientation as string) === "VERTICAL";
+  const rowPanels = inRegion(workspace, decks, "decks").map((panel) => panel.id);
+  const deck = firstOpen(api, rowPanels);
+  const rowHeight: readonly Resize[] = deck ? [{ id: deck, height: layout.row.height }] : [];
+  const within = (reference: string): Placement => ({ position: { referencePanel: reference, direction: "within" }, sizes: [] });
+  // A tool group's tab: the right-most open tool first (Booth's effects), then the library, then the waveforms' group.
+  const asTab = (): Placement => {
+    const tools = [...[...(layout.column?.groups ?? [])].reverse(), ...[...layout.bottom].reverse(), ...(layout.beside ? [layout.beside] : []), layout.top];
+    const reference = firstOpen(api, tools.flatMap(ids).filter((one) => one !== id)) ?? api.panels[0]?.id;
+    return reference ? { ...within(reference), sizes: rowHeight } : { sizes: [] };
+  };
+  /** The default's sizes for the open groups of a slot's sequence, along it. */
+  const sizesOf = (groups: readonly Group[], along: "width" | "height"): readonly Resize[] => groups.flatMap((group) => {
+    const open = group.panels.some((panel) => panel.id === id) ? id : firstOpen(api, ids(group));
+    return open && group.size ? [{ id: open === id ? null : open, [along]: group.size }] : [];
+  });
+
+  const slots: { readonly slot: "top" | "beside" | "row" | "bottom" | "column"; readonly groups: readonly (readonly string[])[] }[] = [
+    { slot: "top", groups: [ids(layout.top)] },
+    { slot: "beside", groups: layout.beside ? [ids(layout.beside)] : [] },
+    // Tabbed decks: C shares A's group and D B's.
+    { slot: "row", groups: layout.row.tabbed ? rowPanels.filter((one) => one !== "deck-3" && one !== "deck-4").map((one) => (one === "deck-1" ? [one, "deck-3"] : one === "deck-2" ? [one, "deck-4"] : [one])) : rowPanels.map((one) => [one]) },
+    { slot: "bottom", groups: layout.bottom.map(ids) },
+    { slot: "column", groups: (layout.column?.groups ?? []).map(ids) },
+  ];
+  const home = slots.flatMap(({ slot, groups }) => groups.map((group, index) => ({ slot, groups, group, index }))).find(({ group }) => group.includes(id));
+  if (!home) return asTab();
+  const partner = firstOpen(api, home.group.filter((one) => one !== id));
+  if (partner) return within(partner);
+
+  const { slot, groups, index } = home;
+  // The nearest open group before it in its slot, else after it.
+  const before = groups.slice(0, index).reverse().map((group) => firstOpen(api, group)).find((one) => one !== undefined);
+  const after = groups.slice(index + 1).map((group) => firstOpen(api, group)).find((one) => one !== undefined);
+  switch (slot) {
+    case "row":
+      if (before) return { position: { referencePanel: before, direction: "right" }, sizes: [] };
+      if (after) return { position: { referencePanel: after, direction: "left" }, sizes: [] };
+      return asTab();
+    case "bottom": {
+      const sizes = [...sizesOf(layout.bottom, "width"), ...rowHeight];
+      if (before) return { position: { referencePanel: before, direction: "right" }, sizes };
+      if (after) return { position: { referencePanel: after, direction: "left" }, sizes };
+      // Under everything, unless a Booth column stands beside the decks and would be squeezed: then a tab.
+      return vertical ? { position: { direction: "below" }, sizes: [{ id: null, height: layout.bottomHeight }, ...sizes] } : asTab();
+    }
+    case "column": {
+      const sizes = sizesOf(layout.column?.groups ?? [], "height");
+      if (before) return { position: { referencePanel: before, direction: "below" }, sizes };
+      if (after) return { position: { referencePanel: after, direction: "above" }, sizes };
+      return { position: { direction: "right" }, sizes: [{ id: null, width: layout.column?.width ?? COLUMN }, ...sizes] };
+    }
+    case "top":
+    case "beside": {
+      const top: readonly Resize[] = [{ id: slot === "top" ? null : firstOpen(api, ids(layout.top)) ?? null, height: layout.top.size ?? 0 }, ...rowHeight];
+      const beside: readonly Resize[] = layout.beside ? [{ id: slot === "beside" ? null : firstOpen(api, ids(layout.beside)) ?? null, width: layout.beside.width }] : [];
+      const other = firstOpen(api, slot === "top" ? (layout.beside ? ids(layout.beside) : []) : ids(layout.top));
+      if (other) return { position: { referencePanel: other, direction: slot === "top" ? "left" : "right" }, sizes: [...beside, ...top] };
+      if (vertical) return { position: { direction: "above" }, sizes: top };
+      // A Booth column beside the decks: over the library, still across the decks' width, rather than over the column too.
+      const library = firstOpen(api, layout.bottom.flatMap(ids));
+      return library ? { position: { referencePanel: library, direction: "above" }, sizes: top } : asTab();
+    }
+  }
+}
+
+/**
+ * Brings a dock panel back if it was closed, then focuses it: in its default slot (`reopenPlacement`). Answers false when it cannot open
+ * here; sheets are never dock panels (the workspace shows them in its side sheet).
  */
 export function openPanel(api: DockviewApi, id: string, workspace: Workspace, decks: DeckCount): boolean {
   const panel = panelById(id);
@@ -309,6 +451,12 @@ export function openPanel(api: DockviewApi, id: string, workspace: Workspace, de
     existing.api.setActive();
     return true;
   }
-  api.addPanel({ ...panelOptions(id, panel.title, workspace, decks), ...(api.panels.length > 0 ? { position: { direction: "right" as const } } : {}) });
+  const { position, sizes } = reopenPlacement(api, id, workspace, decks);
+  const added = api.addPanel({ ...panelOptions(id, panel.title, workspace, decks), ...(position ? { position } : {}) });
+  for (const { id: of, width, height } of sizes) {
+    const group = of === null ? added.group : api.getPanel(of)?.group;
+    group?.api.setSize({ ...(width ? { width } : {}), ...(height ? { height } : {}) });
+  }
+  added.api.setActive();
   return true;
 }

@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+//! Shared helpers: the repository root, schema validators and a fictional library.
 use jsonschema::{Resource, Validator};
 use mint_studio_automix::*;
 use serde_json::Value;

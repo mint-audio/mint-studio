@@ -448,6 +448,8 @@ pub enum Feature {
     OutputNone,
     Gridless,
     MixLoad,
+    /// `output.calibrate` and `calibration.result`; no 1.2 engine serves it.
+    Calibrate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,6 +515,25 @@ pub enum Side {
     Left,
     Center,
     Right,
+}
+
+impl Side {
+    /// A deck's crossfader side before anything sets it (`deck` 0-based): decks 1 and 3 left, 2 and 4 right.
+    pub fn start(deck: usize) -> Side {
+        if deck % 2 == 0 {
+            Side::Left
+        } else {
+            Side::Right
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Center => "center",
+            Side::Right => "right",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

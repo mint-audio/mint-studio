@@ -138,11 +138,10 @@
           "rendered_from": {
             "type": "object",
             "required": [
-              "model_id",
               "sample_rate"
             ],
             "additionalProperties": false,
-            "description": "rendered only: the edit was rendered from this track's stems (the sum of the four stems, not the original file), at the stems' sample rate.",
+            "description": "rendered only: the edit was rendered from this track's stems (model_id; the sum of the four stems, not the original file) or, without model_id, from its full mix, at the written WAV's sample rate.",
             "properties": {
               "model_id": {
                 "$ref": "https://mint-studio.dev/schemas/engine-cache-ref.schema.json#/$defs/modelId"
@@ -277,7 +276,6 @@
         "source_unavailable",
         "file_too_large_fat32",
         "format_unsupported_cdj",
-        "stems_missing",
         "render_failed",
         "io_failed",
         "cancelled"

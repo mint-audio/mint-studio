@@ -26,7 +26,7 @@ fn a_new_library_has_its_layout_journal_and_default_tag_categories() {
     let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "wal");
     let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let catalog = t.lib.tags_catalog().unwrap();
     let names: Vec<&str> = catalog.categories.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Genre", "Components", "Situation"]);
@@ -69,12 +69,12 @@ fn a_version_1_library_is_backed_up_and_migrated_keeping_its_tracks() {
     {
         // The file as schema 1 left it.
         let conn = rusqlite::Connection::open(&t.db).unwrap();
-        conn.execute_batch("ALTER TABLE tracks DROP COLUMN artwork_embedded; PRAGMA user_version = 1;").unwrap();
+        conn.execute_batch("ALTER TABLE tracks DROP COLUMN artwork_embedded; ALTER TABLE tracks DROP COLUMN key_confidence; PRAGMA user_version = 1;").unwrap();
     }
     let lib = reopen(&t.db, false).unwrap();
     assert!(backups(&t.dir).iter().any(|n| n.starts_with("library-pre-migration-v1-")), "{:?}", backups(&t.dir));
     let version: u32 = rusqlite::Connection::open(&t.db).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let kept = lib.tracks_get(&Uids { uids: vec![a.uid.clone()] }).unwrap().tracks.remove(0);
     assert_eq!((kept.meta.title.as_str(), kept.meta.artwork_embedded), ("Alpha", false));
     let mut s = source("a.flac", "Alpha", "Fictional Artist");

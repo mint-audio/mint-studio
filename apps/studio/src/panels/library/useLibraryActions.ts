@@ -37,6 +37,11 @@ export function freeDeck(state: StudioState, visible: readonly DeckId[]): DeckId
   return byLetter.find((deck) => state.decks[deck].stage === "empty") ?? byLetter.find((deck) => !state.decks[deck].transport.playing) ?? null;
 }
 
+/** The first shown deck with nothing loaded, or null: a suggestion loads here before it would replace a loaded track. */
+export function emptyDeck(state: StudioState, visible: readonly DeckId[]): DeckId | null {
+  return [...visible].sort((a, b) => a - b).find((deck) => state.decks[deck].stage === "empty") ?? null;
+}
+
 /** `Shift+←/→`: the left and right deck of the shown pair (C and D when the focus is on one of them). */
 export function deckPair(visible: readonly DeckId[], focus: DeckId | null): readonly [DeckId, DeckId] {
   return visible.length === 4 && (focus === 3 || focus === 4) ? [3, 4] : [1, 2];
@@ -60,9 +65,10 @@ export function useLibraryActions() {
       return response;
     };
 
+    // Said as the load starts: `deck.load` answers only once the deck is prepared, after Studio has already said it loaded.
     const load = async (deck: DeckId, track: LibraryTrack): Promise<void> => {
-      const response = await run(`Deck ${DECK_LETTER[deck]}`, "deck.load", { deck, track: track.uid });
-      if (response.ok) studio.announce(`Loading ${track.meta.title} on deck ${DECK_LETTER[deck]}.`);
+      studio.announce(`Loading ${track.meta.title} on deck ${DECK_LETTER[deck]}.`);
+      await run(`Deck ${DECK_LETTER[deck]}`, "deck.load", { deck, track: track.uid });
     };
 
     return {
@@ -70,7 +76,10 @@ export function useLibraryActions() {
       load,
       audible: (deck: DeckId) => deckAudible(studio.state.get(), deck),
       freeDeck: () => freeDeck(studio.state.get(), visible),
+      emptyDeck: () => emptyDeck(studio.state.get(), visible),
       pair: () => deckPair(visible, view.get().focusDeck),
+      /** Says which deck a held key is loading onto (null when the hold ends), for the deck's own hold ring. */
+      holdOnto: (deck: DeckId | null) => view.update((state) => (state.loadHold === deck ? state : { ...state, loadHold: deck })),
       say,
       addToCrate: async (crate: Uid, name: string, tracks: readonly Uid[]) => {
         const response = await run("Library", "crate.add", { crate, tracks });

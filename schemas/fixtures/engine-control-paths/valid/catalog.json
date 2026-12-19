@@ -478,11 +478,10 @@
         "center",
         "right"
       ],
-      "default": "center",
       "commands": [
         "mixer.deck.xfade"
       ],
-      "description": "Crossfader assignment."
+      "description": "Crossfader assignment. Before anything sets it, decks 1 and 3 are left and decks 2 and 4 right."
     },
     {
       "path": "deck.{deck}.pfl",

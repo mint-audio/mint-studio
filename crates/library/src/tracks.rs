@@ -12,6 +12,10 @@ use std::collections::HashMap;
 /// The reserved location of files outside every source.
 pub const FILE_PLUGIN: &str = "app.mint.studio.file";
 
+/// What exports write for an empty artist (sources send "" and never a placeholder, docs/plugin-api.md, Track metadata):
+/// the club export's folder and file names and the rekordbox XML `Artist`. A rekordbox import reads it back as empty.
+pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
+
 /// A plugin-api `Track` (source-plugin-rpc `$defs/track`), as a source reports it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -262,7 +266,7 @@ impl SourceFields {
 const TRACK_COLUMNS: &str = "uid, identity, content_hash, eff_title, eff_artist, eff_album, eff_genre, eff_year, eff_label, source_comment,
     duration_ms, eff_bpm, eff_key, artwork, bpm_hint, key_hint, extra, overrides, bpm, key_tonic, key_mode, energy, loudness_lufs,
     grid_trust, beats_per_bar, analyzed_at, analysis_version, rating, colour, comment, total_plays, last_played_at, has_stems,
-    has_cues, has_edits, grid_locked, missing, added_at, updated_at, downbeat_index, artwork_embedded";
+    has_cues, has_edits, grid_locked, missing, added_at, updated_at, downbeat_index, artwork_embedded, key_confidence";
 
 fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
     let identity: String = r.get(1)?;
@@ -305,6 +309,7 @@ fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
                     (Some(tonic), Some(mode)) => Some(Key { tonic, mode: mode_parse(&mode) }),
                     _ => None,
                 },
+                key_confidence: r.get(41)?,
                 energy: r.get(21)?,
                 loudness_lufs: r.get(22)?,
                 grid_trust: r.get(23)?,
@@ -439,8 +444,8 @@ fn merge(tx: &Tx, survivor: &str, loser: &str) -> Result<()> {
     c.execute("UPDATE tracks SET last_played_at = NULL WHERE uid = ?1 AND last_played_at = 0", [survivor])?;
     // Analysis summary: the survivor's, else the loser's (it describes the same audio).
     c.execute(
-        "UPDATE tracks SET (bpm, key_tonic, key_mode, energy, loudness_lufs, grid_trust, beats_per_bar, downbeat_index, analyzed_at, analysis_version) =
-            (SELECT bpm, key_tonic, key_mode, energy, loudness_lufs, grid_trust, beats_per_bar, downbeat_index, analyzed_at, analysis_version FROM tracks WHERE uid = ?2)
+        "UPDATE tracks SET (bpm, key_tonic, key_mode, key_confidence, energy, loudness_lufs, grid_trust, beats_per_bar, downbeat_index, analyzed_at, analysis_version) =
+            (SELECT bpm, key_tonic, key_mode, key_confidence, energy, loudness_lufs, grid_trust, beats_per_bar, downbeat_index, analyzed_at, analysis_version FROM tracks WHERE uid = ?2)
          WHERE uid = ?1 AND analyzed_at IS NULL",
         params![survivor, loser],
     )?;
@@ -511,7 +516,7 @@ pub(crate) fn set_content_hash(tx: &Tx, input: &SetContentHash) -> Result<(SetCo
     if current.is_some() {
         // The audio was replaced: the old analysis describes other audio. Cues stay.
         tx.conn().execute(
-            "UPDATE tracks SET content_hash = NULL, bpm = NULL, key_tonic = NULL, key_mode = NULL, energy = NULL, loudness_lufs = NULL,
+            "UPDATE tracks SET content_hash = NULL, bpm = NULL, key_tonic = NULL, key_mode = NULL, key_confidence = NULL, energy = NULL, loudness_lufs = NULL,
                     grid_trust = NULL, beats_per_bar = NULL, downbeat_index = NULL, analyzed_at = NULL, analysis_version = NULL, has_stems = 0 WHERE uid = ?1",
             [&uid],
         )?;
@@ -784,6 +789,8 @@ impl Tx<'_> {
             || !in_range(s.energy, 0.0, 1.0)
             || !in_range(s.loudness_lufs, -70.0, 6.0)
             || !in_range(s.grid_trust, 0.0, 1.0)
+            || !in_range(s.key_confidence, 0.0, 1.0)
+            || s.key.is_some() != s.key_confidence.is_some()
             || s.beats_per_bar.is_some_and(|b| !(2..=12).contains(&b))
             || s.beats_per_bar.is_some() != s.downbeat_index.is_some()
             || s.analysis_version < 1
@@ -798,7 +805,7 @@ impl Tx<'_> {
         let Some(uid) = uid else { return not_found(format!("no track with hash {}", input.content_hash)) };
         self.conn().execute(
             "UPDATE tracks SET bpm = ?2, key_tonic = ?3, key_mode = ?4, energy = ?5, loudness_lufs = ?6, grid_trust = ?7, beats_per_bar = ?8,
-                    downbeat_index = ?11, analyzed_at = ?9, analysis_version = ?10 WHERE uid = ?1",
+                    downbeat_index = ?11, analyzed_at = ?9, analysis_version = ?10, key_confidence = ?12 WHERE uid = ?1",
             params![
                 uid,
                 s.bpm,
@@ -810,7 +817,8 @@ impl Tx<'_> {
                 s.beats_per_bar,
                 analyzed_at,
                 s.analysis_version,
-                s.downbeat_index
+                s.downbeat_index,
+                s.key_confidence
             ],
         )?;
         self.touch_track(&uid)?;

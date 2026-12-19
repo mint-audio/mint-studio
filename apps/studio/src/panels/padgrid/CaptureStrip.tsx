@@ -5,6 +5,7 @@ import { DECK_LETTER, STEM_LABEL } from "../../components/format";
 import { useServices, useStore, useStudio } from "../../services";
 import type { DeckSlot } from "../../state/studio";
 import { useVisibleDecks, useWorkspaceMode } from "../../workspace/useProfile";
+import { useStemSetup } from "../set/stemSetup";
 import { usePadActions } from "./clipDrag";
 import { PadIcon } from "./PadIcon";
 import { CAPTURE_BARS } from "./padModel";
@@ -16,6 +17,25 @@ export function captureRefusal(slot: DeckSlot): string | null {
   if (slot.stage !== "ready") return "is still loading";
   if (!slot.grid) return "has no beat grid";
   return null;
+}
+
+/**
+ * Why a capture from a ready deck takes its full mix and not stems, or null when the deck plays stems: `short` for the strip's prompt
+ * line, `long` for the hint and the stems group's name. The split under way, finished (the switch refused) or failed is said, never a
+ * silently disabled stem choice; with no stem model installed (`modelMissing`) no split can run, so that is said instead of a failure.
+ */
+export function mixOnlyReason(slot: DeckSlot, modelMissing = false): { readonly short: string; readonly long: string } | null {
+  if (slot.stage !== "ready" || slot.transport.stems !== null) return null;
+  if (modelMissing && !slot.stemsReady) {
+    return { short: "Mix only: no stem model installed", long: "No stem model is installed, so this deck has no stems: the capture takes the mix. Set up stems installs one." };
+  }
+  if (slot.splitFailure) return { short: "Mix only: the stem split failed", long: `The stem split failed (${slot.splitFailure.message}): the capture takes the mix` };
+  if (slot.stemsReady) return { short: "Mix only: the switch to stems was refused", long: "Stems are split but the engine refused the switch to them: switch from the stems rack; until then the capture takes the mix" };
+  if (slot.jobId !== null) {
+    const percent = `${Math.round(slot.splitFraction * 100)}%`;
+    return { short: `Mix only: stems splitting, ${percent}`, long: `Stems are splitting, ${percent}: until they are ready the capture takes the mix` };
+  }
+  return { short: "Mix only: this deck has no stems", long: "This deck has no stems: the capture takes the mix" };
 }
 
 /** The beats of the loop holding a deck's playhead: a capture then takes one pass of it and ignores the bars. */
@@ -43,7 +63,8 @@ export function CaptureStrip() {
   const deck = actions.captureDeck(choice);
   const slot = deck === null ? null : slots[deck];
   const pass = slot ? loopPass(slot) : null;
-  const mixOnly = slot !== null && slot.transport.stems === null;
+  const stemSetup = useStemSetup();
+  const mixOnly = slot === null ? null : mixOnlyReason(slot, stemSetup.missing);
   useEffect(() => deckChoice.current?.querySelector<HTMLElement>("[tabindex=\"0\"]")?.focus(), []);
 
   const toggleStem = (stem: StemName) => {
@@ -73,7 +94,7 @@ export function CaptureStrip() {
             return { value: one, label: DECK_LETTER[one], ariaLabel: `Deck ${DECK_LETTER[one]}${why ? `, ${why}` : ""}`, hint: why ? `Deck ${DECK_LETTER[one]} ${why}` : `Capture from deck ${DECK_LETTER[one]}` };
           })}
         />
-        <div className="pad-seg pad-stems-choice" role="group" aria-label={mixOnly ? "Stems: this deck has the mix only" : "Stems"}>
+        <div className="pad-seg pad-stems-choice" role="group" aria-label={mixOnly ? `Stems: ${mixOnly.long}` : "Stems"}>
           {STEM_NAMES.map((stem) => (
             <button
               key={stem}
@@ -81,8 +102,8 @@ export function CaptureStrip() {
               className="pad-seg-item pad-stem-choice"
               data-stem={stem}
               aria-pressed={!mixOnly && choice.stems.includes(stem)}
-              disabled={mixOnly}
-              data-hint={mixOnly ? "This deck has no stems: the capture takes the mix" : `${STEM_LABEL[stem]} in the capture (at least one)`}
+              disabled={mixOnly !== null}
+              data-hint={mixOnly ? mixOnly.long : `${STEM_LABEL[stem]} in the capture (at least one)`}
               onClick={() => toggleStem(stem)}
             >
               <span className="pad-stem-dot" aria-hidden="true" />
@@ -113,8 +134,13 @@ export function CaptureStrip() {
             <span className="pad-capture-why">{issue.message} Press a pad to try again.</span>
           </span>
         ) : (
-          <span className="pad-capture-prompt" data-blocked={blocked !== null || undefined}>{blocked ?? "Press a pad · Esc cancels"}</span>
+          <span className="pad-capture-prompt" data-blocked={blocked !== null || undefined} data-hint={blocked ?? mixOnly?.long}>
+            {blocked ?? (mixOnly ? `${mixOnly.short} · Press a pad` : "Press a pad · Esc cancels")}
+          </span>
         )}
+        {blocked === null && mixOnly && stemSetup.missing ? (
+          <button type="button" className="pad-tool" onClick={stemSetup.open} data-hint="Open Setup on its Stems step to install a stem model">Set up stems</button>
+        ) : null}
         <button type="button" className="pad-tool pad-capture-cancel" aria-label="Cancel capture" data-hint="Cancel capture · Esc" onClick={() => actions.armCapture(false)}>
           <PadIcon name="close" size={16} />
         </button>

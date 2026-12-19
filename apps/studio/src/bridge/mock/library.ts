@@ -4,7 +4,7 @@ import {
   type JobCounts, type LibraryArea, type LibraryBridge, type LibraryClip, type LibraryEvent, type LibraryGrid, type LibraryJobKind, type LibrarySet, type LibraryTrack,
   type OverrideField, type PadPreset, type RekordboxReport, type SortKey, type StoredCue, type TagCatalog, type TrackCues, type TrackMeta, type Uid,
 } from "../library";
-import { demoLibraryData } from "./demoLibrary";
+import { demoLibraryData, freshLocalTracks } from "./demoLibrary";
 import { uidSource } from "./ids";
 import { matches, pageQuery, runQuery, sortQuery, validateRules, type RuleContext, type SortedQuery } from "./query";
 
@@ -14,14 +14,25 @@ export interface MockLibraryOptions {
   readonly now?: () => number;
   /** Loads the prepared demo collection (catalog tracks, crates, tags, cues, clips, sets, history). */
   readonly demo?: boolean;
+  /**
+   * With `demo`, a first run instead: the collection starts empty, and the first scan of Local files adds the demo's local songs as new,
+   * not yet analysed or split. Kept apart from the demo's saved changes.
+   */
+  readonly firstRun?: boolean;
   /** Keeps cues, loops, grids and edit lists across reloads (the browser's localStorage). */
   readonly storage?: Pick<Storage, "getItem" | "setItem">;
 }
 
 const CLIP_STORE = "mock-library/clips";
 const STORAGE_KEY = "mint-studio.mock-library.v1";
+const FIRST_RUN_STORAGE_KEY = "mint-studio.mock-library.first-run.v1";
 const SESSION_GAP_MS = 2 * 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
+/** The app's own plugin id for a file no source lists (docs/library.md). */
+const FILE_PLUGIN = "app.mint.studio.file";
+const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/])/;
+/** A location naming a file on this computer, as the rekordbox export takes it: a file location, or a source's with its file. */
+const isFileLocation = (location: LibraryTrack["locations"][number]) => location.plugin_id === FILE_PLUGIN || location.file !== undefined;
 const sleep = (ms: number) => (ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve());
 const DEFAULT_SORT: readonly SortKey[] = [{ field: "date_added", dir: "desc" }];
 /** How many sorted queries the mock keeps (the views on screen and the last few searches). */
@@ -94,6 +105,9 @@ export class MockLibrary implements LibraryBridge {
   private readonly now: () => number;
   private readonly uid: () => string;
   private readonly storage: Pick<Storage, "getItem" | "setItem"> | undefined;
+  private readonly storageKey: string;
+  /** A first run's songs that the music folder holds and no scan has found yet. */
+  private readonly unscanned = new Map<Uid, LibraryTrack>();
   /** The prepared state (demo or empty) a save is measured against. */
   private readonly prepared = new Map<Area, Map<Uid, unknown>>();
   private saveQueued = false;
@@ -103,10 +117,14 @@ export class MockLibrary implements LibraryBridge {
     this.now = options.now ?? (() => Date.now());
     this.uid = uidSource(this.now);
     this.storage = options.storage;
+    const firstRun = options.demo === true && options.firstRun === true;
+    this.storageKey = firstRun ? FIRST_RUN_STORAGE_KEY : STORAGE_KEY;
     this.tags = { categories: ["Genre", "Components", "Situation"].map((name, position) => ({ uid: this.uid(), name, position, tags: [] })) };
-    if (options.demo) this.loadDemo();
+    if (firstRun) for (const track of freshLocalTracks(this.now())) this.unscanned.set(track.uid, track);
+    else if (options.demo) this.loadDemo();
     for (const area of AREAS) this.prepared.set(area, new Map(this.area(area)));
     this.restore();
+    for (const uid of this.tracks.keys()) this.unscanned.delete(uid);
   }
 
   private area(area: Area): Map<Uid, unknown> {
@@ -130,7 +148,7 @@ export class MockLibrary implements LibraryBridge {
 
   /** Applies what an earlier page load saved over the prepared state. */
   private restore(): void {
-    const text = this.storage?.getItem(STORAGE_KEY);
+    const text = this.storage?.getItem(this.storageKey);
     if (!text) return;
     let saved: Stored;
     try {
@@ -155,7 +173,7 @@ export class MockLibrary implements LibraryBridge {
       this.saveQueued = false;
       const saved: Record<string, unknown> = { tags: this.tags, sessions: this.sessions };
       for (const area of AREAS) saved[area] = delta(this.area(area), this.prepared.get(area)!);
-      this.storage!.setItem(STORAGE_KEY, JSON.stringify(saved));
+      this.storage!.setItem(this.storageKey, JSON.stringify(saved));
     });
   }
 
@@ -403,9 +421,18 @@ export class MockLibrary implements LibraryBridge {
     return { uid: change.uid, merged_from: twins.map((twin) => twin.uid) };
   });
 
+  /**
+   * As the app shell's: a `track_id` that is an absolute path is the file the user chose and the location keeps its facts; a file
+   * location needs one.
+   */
   tracksRelocate: LibraryBridge["tracksRelocate"] = (change) => this.answer(() => {
     const track = this.track(change.uid);
-    const location = { plugin_id: change.plugin_id, track_id: change.track_id, status: "ok" as const, primary: true, seen_at: iso(this.now()), ...(change.file ? { file: change.file } : {}) };
+    const chosen = ABSOLUTE_PATH.test(change.track_id);
+    if (!chosen && change.plugin_id === FILE_PLUGIN) throw new LibraryError("invalid_argument", `${change.track_id} is not a file you chose`);
+    const file = chosen ? { path: change.track_id, size_bytes: change.file?.size_bytes ?? Math.round((track.meta.duration_ms ?? 0) * 40) } : change.file;
+    const location = {
+      plugin_id: change.plugin_id, track_id: change.track_id, status: "ok" as const, primary: true, seen_at: iso(this.now()), ...(file ? { file } : {}),
+    };
     const rest = track.locations.filter((one) => !(one.plugin_id === change.plugin_id && one.track_id === change.track_id)).map((one) => ({ ...one, primary: false }));
     return this.put({ ...track, locations: [location, ...rest], flags: { ...track.flags, missing: false } });
   });
@@ -957,15 +984,25 @@ export class MockLibrary implements LibraryBridge {
   scanStart: LibraryBridge["scanStart"] = (input) => this.answer(() => {
     const located = [...this.tracks.values()].filter((track) => track.locations.some((location) => location.plugin_id === input.plugin_id));
     if (!input.plugin_id.endsWith("local-files")) throw new LibraryError("invalid_argument", "This source has no index: its tracks enter the library as you use them.");
+    // A first run's folder: songs no scan has found yet are added; the rest are the scan of a library that already holds them.
+    const found = [...this.unscanned.values()].filter((track) => track.locations.some((location) => location.plugin_id === input.plugin_id));
     const missing = located.filter((track) => track.flags.missing).length;
-    const total = located.length;
-    const updated = input.full ? total - missing : Math.min(12, total);
-    const counts = (seen: number): JobCounts => ({ seen, added: 0, updated: Math.round((updated * seen) / Math.max(1, total)), unchanged: Math.max(0, seen - Math.round((updated * seen) / Math.max(1, total))), missing: 0, failed: 0 });
+    const total = located.length + found.length;
+    const updated = input.full ? located.length - missing : Math.min(12, located.length);
+    const share = (count: number, seen: number) => Math.round((count * seen) / Math.max(1, total));
+    const counts = (seen: number): JobCounts => ({
+      seen, added: share(found.length, seen), updated: share(updated, seen), unchanged: Math.max(0, seen - share(found.length, seen) - share(updated, seen)), missing: 0, failed: 0,
+    });
     return this.startJob("scan", `scan/${input.plugin_id}`, {
       source: input.plugin_id, total, steps: 12, totalKnownAt: 2, counts,
       finish: () => {
-        this.changed([], { updated: located.slice(0, updated).map((track) => track.uid) });
-        return { counts: { seen: total, added: 0, updated, unchanged: total - updated - missing, missing, relinked: 0, failed: 0 } };
+        const at = iso(this.now());
+        for (const track of found) {
+          this.tracks.set(track.uid, { ...track, added_at: at, updated_at: at });
+          this.unscanned.delete(track.uid);
+        }
+        this.changed([], { added: found.map((track) => track.uid), updated: located.slice(0, updated).map((track) => track.uid) });
+        return { counts: { seen: total, added: found.length, updated, unchanged: located.length - updated - missing, missing, relinked: 0, failed: 0 } };
       },
     });
   });
@@ -980,10 +1017,26 @@ export class MockLibrary implements LibraryBridge {
     return `mock-library/reports/${direction}-${iso(this.now()).replace(/[:.]/g, "-")}.json`;
   }
 
-  /** The tracks of an export scope: all, the members of crate-tree nodes, or listed tracks. */
+  /**
+   * A saved set's songs as library track uids in song order (a song played twice is listed twice): by source location, else content
+   * hash. A song whose track is not in the library refuses the export, as the library does.
+   */
+  private setSongs(uid: Uid): Uid[] {
+    const set = this.sets.get(uid);
+    if (!set) throw new LibraryError("not_found", `No set ${uid}.`);
+    const tracks = set.arrangement.songs.map((song) => [...this.tracks.values()].find((track) =>
+      track.locations.some((location) => location.plugin_id === song.track.plugin_id && location.track_id === song.track.track_id))
+      ?? [...this.tracks.values()].find((track) => track.content_hash === song.track_hash));
+    const missing = tracks.filter((track) => !track).length;
+    if (missing > 0) throw new LibraryError("not_found", `${missing} song(s) of the set "${set.name}" are not in the library; add them first.`);
+    return tracks.map((track) => track!.uid);
+  }
+
+  /** The tracks of an export scope: all, the members of crate-tree nodes, listed tracks, or a saved set's songs (once each). */
   private scopeTracks(scope: ExportScope): LibraryTrack[] {
     if (scope === "all") return [...this.tracks.values()];
     if ("tracks" in scope) return scope.tracks.map((uid) => this.track(uid));
+    if ("set" in scope) return [...new Set(this.setSongs(scope.set))].map((uid) => this.track(uid));
     const uids = new Set<Uid>();
     for (const node of scope.nodes) {
       const members = this.members(node);
@@ -1006,14 +1059,32 @@ export class MockLibrary implements LibraryBridge {
         const created: LibraryTrack[] = Array.from({ length: 8 }, (_, n) => ({
           uid: this.uid(), identity: "provisional", content_hash: null,
           locations: [{ plugin_id: "app.mint.studio.file", track_id: `D:/Old Laptop/Music/Promo ${n + 1}.mp3`, status: "missing", primary: true, seen_at: at }],
-          meta: { title: `Promo ${n + 1}`, artist: "Unknown Artist", bpm: null, key: null, bpm_hint: 122 + n, duration_ms: 360_000 + n * 7_000 },
+          meta: { title: `Promo ${n + 1}`, artist: "", bpm: null, key: null, bpm_hint: 122 + n, duration_ms: 360_000 + n * 7_000 },
           overrides: [], analysis: null, user: { rating: 0, colour: null, comment: "Imported from rekordbox", tags: [] }, stats: { play_count: 0, last_played_at: null },
           flags: { has_stems: false, has_cues: true, has_edits: false, grid_locked: false, missing: true }, added_at: at, updated_at: at,
         }));
         for (const track of created) this.tracks.set(track.uid, track);
+        // The mock XML marks the promos only (the matched songs come with playlists, no marks): three hot cues, a memory cue and a grid
+        // each, from the XML's tempo. The report counts what was stored.
+        for (const track of created) {
+          const beatMs = 60_000 / track.meta.bpm_hint!;
+          const cue = (kind: "hot" | "memory", beat: number, index?: number): StoredCue => ({
+            uid: this.uid(), kind, ...(index !== undefined ? { index } : {}), name: "", colour: null, position_ms: Math.round(beat * beatMs), position_beats: beat, loop: null, active_loop: false,
+          });
+          this.cues.set(track.uid, [cue("hot", 16, 1), cue("hot", 64, 2), cue("hot", 128, 3), cue("memory", 32)]);
+          if (input.grids !== "keep_analysis") {
+            const beats = Array.from({ length: Math.floor(track.meta.duration_ms! / beatMs) }, (_, at) => Math.round(at * beatMs) / 1000);
+            this.grids.set(track.uid, { track: track.uid, beats_per_bar: 4, locked: false, origin: "rekordbox", updated_at: at, beats, bpm: track.meta.bpm_hint!, downbeat_index: 0 });
+          }
+        }
+        const importedCues = created.flatMap((track) => this.cues.get(track.uid) ?? []);
         const folderName = (() => {
-          let name = "rekordbox import";
-          for (let n = 2; this.siblings(input.into_folder ?? null).some((node) => node.name.toLowerCase() === name.toLowerCase()); n += 1) name = `rekordbox import (${n})`;
+          // As the library names it: "rekordbox YYYY-MM-DD HH:MM" in local time.
+          const when = new Date(this.now());
+          const two = (n: number) => String(n).padStart(2, "0");
+          const stamp = `rekordbox ${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`;
+          let name = stamp;
+          for (let n = 2; this.siblings(input.into_folder ?? null).some((node) => node.name.toLowerCase() === name.toLowerCase()); n += 1) name = `${stamp} (${n})`;
           return name;
         })();
         const folder: CrateNode = { uid: this.uid(), parent: input.into_folder ?? null, kind: "folder", name: folderName, position: 0, count: 0 };
@@ -1025,24 +1096,25 @@ export class MockLibrary implements LibraryBridge {
           this.nodes.set(crate.uid, crate);
           this.entries.set(crate.uid, offset === 2 ? created.map((track) => track.uid) : matched.filter((_, at2) => at2 % 3 === offset).slice(0, 60).map((track) => track.uid));
         }
+        const playlistEntries = lists.reduce((sum, [, offset]) => sum + (offset === 2 ? created.length : Math.min(60, matched.filter((_, at2) => at2 % 3 === offset).length)), 0);
         const report: RekordboxReport = {
           schema_version: 1, direction: "import", file: input.path, product: "rekordbox 7.0.4", started_at: started, finished_at: iso(this.now()),
           counts: {
             tracks: matched.length + created.length, tracks_created: created.length, tracks_matched: matched.length, tracks_file_missing: created.length, folders: 1, playlists: 3,
-            playlist_entries: 128, hot_cues: matched.length * 4, memory_cues: matched.length * 2, loops: 41, memory_cues_deduplicated: 63, grids: input.grids === "keep_analysis" ? 0 : matched.length,
+            playlist_entries: playlistEntries, hot_cues: importedCues.filter((cue) => cue.kind === "hot").length, memory_cues: importedCues.filter((cue) => cue.kind === "memory").length,
+            loops: importedCues.filter((cue) => cue.kind === "loop").length, memory_cues_deduplicated: 0, grids: created.filter((track) => this.grids.has(track.uid)).length,
           },
           lost: [{ what: "fade_marks", count: 12 }, { what: "load_marks", count: 7 }, { what: "non_4_4_meter", count: 1 }],
           warnings: [
             ...created.map((track, n) => ({ code: "file_missing" as const, message: `${primaryLocation(track).track_id} was not found; the track is kept as missing.`, xml_track_id: String(9000 + n), track: track.uid })),
             { code: "key_unparsable", message: "Tonality \"Fm/Ab\" is not a key; the track keeps its analysed key.", xml_track_id: "4127" },
-            { code: "cue_out_of_range", message: "A memory cue at 7:41 lies past the end of a 6:58 track and was dropped.", xml_track_id: "3310" },
-            { code: "colour_nonstandard", message: "3 tracks use a custom colour; the nearest of the eight track colours was used." },
-            { code: "grid_locked", message: "2 tracks have a locked grid in the library; their rekordbox grid was not imported." },
+            { code: "cue_out_of_range", message: `A memory cue at 7:41 lies past the end of the 6:00 "${created[0]!.meta.title}" and was dropped.`, xml_track_id: "9000", track: created[0]!.uid },
           ],
           into_folder: folder.uid,
         };
         const path = this.reportPath("rekordbox-import");
         this.reports.set(path, report);
+        for (const track of created) this.reflag(track.uid);
         this.changed(["crates", "cues", "grids"], { added: created.map((track) => track.uid), updated: matched.map((track) => track.uid) });
         return { counts: { seen: report.counts.tracks, added: created.length, updated: matched.length, missing: created.length }, report: path };
       },
@@ -1057,8 +1129,9 @@ export class MockLibrary implements LibraryBridge {
       total: tracks.length, steps: 8,
       finish: () => {
         const cues = tracks.flatMap((track) => this.cues.get(track.uid) ?? []);
-        const remote = tracks.filter((track) => !track.locations.some((location) => location.file)).length;
-        const nodes = input.scope === "all" ? [...this.nodes.values()] : input.scope.nodes.map((uid) => this.nodes.get(uid)).filter((node): node is CrateNode => !!node);
+        const remote = tracks.filter((track) => !track.locations.some(isFileLocation)).length;
+        const scope = input.scope;
+        const nodes = scope === "all" ? [...this.nodes.values()] : "nodes" in scope ? scope.nodes.map((uid) => this.nodes.get(uid)).filter((node): node is CrateNode => !!node) : [];
         const lost = [
           { what: "tags" as const, count: input.tags_to_comment ? 0 : tracks.filter((track) => track.user.tags.length > 0).length },
           { what: "smart_crate_rules" as const, count: nodes.filter((node) => node.kind === "smart").length },
@@ -1123,9 +1196,11 @@ export class MockLibrary implements LibraryBridge {
           }
           if (input.render_edits) {
             for (const edit of [...this.edits.values()].filter((one) => one.track === track.uid)) {
-              items.push(track.flags.has_stems
-                ? { ...base, edit_list: edit.uid, title: `${track.meta.title} (${edit.name})`, action: "rendered", target_path: `MintStudio/Edits/${name} (${edit.name}).wav`, warnings: [], rendered_from: { model_id: "htdemucs", sample_rate: 44100 } }
-                : { ...base, edit_list: edit.uid, title: `${track.meta.title} (${edit.name})`, action: "skipped", reason: "stems_missing", warnings: [] });
+              // From the stems when the track is split, else from its full mix (docs/library.md, Export for club).
+              items.push({
+                ...base, edit_list: edit.uid, title: `${track.meta.title} (${edit.name})`, action: "rendered", target_path: `MintStudio/Edits/${name} (${edit.name}).wav`, warnings: [],
+                rendered_from: track.flags.has_stems ? { model_id: "htdemucs", sample_rate: 44100 } : { sample_rate: 44100 },
+              });
             }
           }
         }

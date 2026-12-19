@@ -292,3 +292,26 @@ pub fn oracle_models(net: Arc<OracleNet>, opened: Arc<std::sync::atomic::AtomicU
         })),
     }
 }
+
+/// A generated house loop: a kick on every beat from 0 s, a 7 kHz hi-hat on every offbeat, a sine chord a bar (each a
+/// MIDI note list, the root in the bass) and a melody note retriggered every eighth note (`scale` in turn).
+pub fn song(bpm: f64, chords: &[&[i32]], scale: &[i32], seconds: f64, rate: u32) -> Stereo {
+    let mut sound = silence(seconds, rate);
+    let (beat, rate_f) = (60.0 / bpm, f64::from(rate));
+    let bar = 4.0 * beat;
+    for i in 0..sound[0].len() {
+        let t = i as f64 / rate_f;
+        let tb = t % beat;
+        let kick = if tb < 0.15 { 0.7 * (-tb * 25.0).exp() * (TAU * (50.0 + 100.0 * (-tb * 40.0).exp()) * tb).sin() } else { 0.0 };
+        let th = (t + beat / 2.0) % beat;
+        let hat = if th < 0.03 { 0.15 * (-th * 150.0).exp() * (TAU * 7000.0 * t).sin() } else { 0.0 };
+        let chord = chords[(t / bar) as usize % chords.len()];
+        let tone = chord.iter().map(|&n| (TAU * midi_hz(n) * t).sin()).sum::<f64>() / chord.len() as f64 * 0.22;
+        let melody = scale[(t / (beat / 2.0)) as usize % scale.len()];
+        let melody = 0.15 * (-(t % (beat / 2.0)) * 6.0).exp() * (TAU * midi_hz(melody) * t).sin();
+        let value = (kick + hat + tone + melody).clamp(-1.0, 1.0) as f32;
+        sound[0][i] = value;
+        sound[1][i] = value;
+    }
+    sound
+}

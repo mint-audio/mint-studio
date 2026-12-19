@@ -26,7 +26,7 @@ export const COLOUR_SHORT: Readonly<Record<ColourMode, string>> = { stems: "Stem
 
 export type LaneLayout = "stacked" | "parallel";
 
-/** The height of a lane shown as a strip (Studio's 32 px target): an empty deck's drop row, or an unfocused lane while Studio focuses one. */
+/** The height of a lane shown as a strip (Studio's 32 px target): an unfocused lane while Studio's Focus lane is on. */
 export const STRIP_PX = 32;
 
 /** How a lane is sized: a strip, or a share (`weight`, in `fr`) of the height the strips and overviews leave. */

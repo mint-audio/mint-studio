@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { BOOTH_SIZES, BUILTIN_THEMES, MINT_THEME, contrast, contrastWarnings, loadTheme, sanitizeThemeCss, stemColors, themeToCssVars } from "./index";
+import { BOOTH_SIZES, BUILTIN_THEMES, MINT_THEME, boothContrastWarnings, contrast, contrastWarnings, loadTheme, sanitizeThemeCss, stemColors, themeToCssVars } from "./index";
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../schemas/fixtures/theme-tokens");
 const fixture = (kind: "valid" | "invalid", name: string): unknown => JSON.parse(readFileSync(path.join(FIXTURES, kind, `${name}.json`), "utf8"));
@@ -64,8 +64,10 @@ describe("loadTheme against the schema fixtures", () => {
   });
 
   it("lowercases colors", () => {
-    const result = loadTheme(fixture("valid", "hifi-light"), trusted);
-    expect(result.ok && result.theme.colors.accent).toBe("#9a3b12");
+    const document = fixture("valid", "hifi-light") as { colors: { accent: string } };
+    expect(document.colors.accent).not.toBe(document.colors.accent.toLowerCase());
+    const result = loadTheme(document, trusted);
+    expect(result.ok && result.theme.colors.accent).toBe(document.colors.accent.toLowerCase());
   });
 });
 
@@ -124,7 +126,7 @@ describe("themeToCssVars", () => {
   it("scales type, spacing and radii, and goes square at roundness 0", () => {
     const terminal = BUILTIN_THEMES.find((theme) => theme.name === "Terminal")!;
     const scaled = themeToCssVars(terminal, { reducedMotion: false });
-    expect(scaled["--studio-text-md"]).toBe("1.2rem");
+    expect(scaled["--studio-text-md"]).toBe("1.1rem");
     expect(scaled["--studio-radius-pill"]).toBe("0");
     expect(scaled["--studio-radius-control"]).toBe("0rem");
   });
@@ -173,6 +175,20 @@ describe("contrastWarnings", () => {
     expect(contrastWarnings(MINT_THEME)).toEqual([]);
     const bad = { ...MINT_THEME, colors: { ...MINT_THEME.colors, ink: "#3fe0a1" } };
     expect(contrastWarnings(bad).map(({ foreground, background }) => `${foreground}/${background}`)).toEqual(["ink/accent"]);
+  });
+
+  it.each(BUILTIN_THEMES.map((theme) => [theme.name, theme] as const))("passes every text, Booth and stem check in the built-in %s theme", (_, theme) => {
+    const named = (warnings: readonly { foreground: string; background: string; ratio: number }[]) =>
+      warnings.map(({ foreground, background, ratio }) => `${foreground} on ${background} ${ratio.toFixed(2)}:1`);
+    expect(named(contrastWarnings(theme))).toEqual([]);
+    expect(named(boothContrastWarnings(theme))).toEqual([]);
+    const stems = stemColors(theme);
+    for (const stem of Object.keys(theme.stems) as (keyof typeof stems)[]) expect(contrast(stems[stem], theme.colors.surface)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("names the Booth pairs under 7:1", () => {
+    const dim = { ...MINT_THEME, colors: { ...MINT_THEME.colors, danger: "#c05040" } };
+    expect(boothContrastWarnings(dim).map(({ foreground, background }) => `${foreground}/${background}`)).toEqual(["ink/danger", "danger/bg"]);
   });
 
   it("matches the WCAG reference ratio for black on white", () => {

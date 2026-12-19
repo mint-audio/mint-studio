@@ -2,6 +2,7 @@ import { StateBlock } from "@mint-studio/ui";
 import { useCallback, useEffect, useState } from "react";
 import type { HardwareDevice, HardwareNotice, HardwareSnapshot } from "../../bridge/host";
 import { useServices } from "../../services";
+import { setupFlowFor } from "../setup/flow";
 import { ControlPicker } from "./ControlPicker";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -96,7 +97,8 @@ function Learn({ device, mapping, snapshot, refresh }: { readonly device: Hardwa
  * control picker. States: looking (pending), none plugged in (empty), MIDI unavailable (unavailable), host error (failed).
  */
 export function Controllers({ learn }: { readonly learn: boolean }) {
-  const { host } = useServices();
+  const services = useServices();
+  const { host } = services;
   const { snapshot, notices, refresh } = useHardware();
   const [refusal, setRefusal] = useState<string | null>(null);
   if (snapshot.kind === "pending") return <StateBlock kind="pending" title="Looking for controllers" />;
@@ -112,7 +114,8 @@ export function Controllers({ learn }: { readonly learn: boolean }) {
   const pin = async (port: string, mapping: string | null) => {
     setRefusal(null);
     try { await host.hardware.pin(port, mapping); } catch (error) { setRefusal(`${port}: ${messageOf(error)}`); }
-    await refresh();
+    // A pin sends no hardware notice: Setup's controller step reads the snapshot again too.
+    await Promise.all([refresh(), setupFlowFor(services).refreshController()]);
   };
   const mappingName = (id: string) => state.mappings.find((one) => one.id === id)?.name ?? id;
   return (

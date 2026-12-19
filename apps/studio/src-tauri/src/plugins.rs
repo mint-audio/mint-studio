@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mint_studio_plugin_host::audio::DEFAULT_MAX_AUDIO_BYTES;
-use mint_studio_plugin_host::auth::{AccountState, LoginOptions, SignIn};
+use mint_studio_plugin_host::auth::{AccountState, LoginOptions};
 use mint_studio_plugin_host::keychain::{KeychainStore, OsKeychain};
 use mint_studio_plugin_host::manifest::{ExtensionPoint, FolderGrant, Manifest, SettingType, SourceAuth};
 use mint_studio_plugin_host::rpc::CallError;
@@ -81,6 +81,9 @@ fn call_error(manifest: Option<&Manifest>, id: &str, error: CallError) -> Plugin
     PluginError { code, plugin_id: id.into(), plugin_name: manifest.map_or(id, |m| m.name.as_str()).into(), message: error.to_string() }
 }
 
+/// Built-in plugins that are enabled the first time they are found: Local files needs no account, only a folder.
+const ON_AT_FIRST_RUN: &[&str] = &["org.mint.source.local-files"];
+
 impl PluginService {
     pub fn new(paths: PluginPaths, node: NodeRuntime) -> Result<PluginService, HostError> {
         Self::with_keychain(paths, node, Arc::new(OsKeychain))
@@ -109,9 +112,16 @@ impl PluginService {
         self.registry.manifest(id)
     }
 
-    /// Installs every `<dir>/*/manifest.json` and restores what the user chose: settings, folders, enabled plugins.
+    /// Installs every `<dir>/*/manifest.json` and restores what the user chose: settings, folders, enabled plugins. A
+    /// built-in plugin the user has never turned on or off starts enabled (docs/plugin-api.md, Lifecycle).
     pub async fn load_dirs(&self, dirs: &[PathBuf]) -> Vec<LoadFailure> {
-        self.registry.load_dirs(dirs).await
+        let mut failures = self.registry.load_dirs(dirs).await;
+        for id in ON_AT_FIRST_RUN.iter().filter(|id| self.registry.status(id).is_some() && !self.registry.has_saved(id)) {
+            if let Err(e) = self.registry.enable(id).await {
+                failures.push(LoadFailure { path: self.registry.plugin_dir(id).unwrap_or_default(), plugin_id: Some((*id).to_owned()), message: e.to_string() });
+            }
+        }
+        failures
     }
 
     fn view(&self, id: &str) -> Option<Value> {
@@ -179,12 +189,19 @@ impl PluginService {
         self.registry.revoke_folder(id, folder).await.map_err(|e| host_error(self.manifest(id).as_ref(), id, e))
     }
 
+    /// Whether the user has the plugin on (it runs, or is starting or failing), as the state file records it.
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.registry.saved(id).enabled
+    }
+
+    /// The folders a plugin is granted now.
+    pub fn granted_folders(&self, id: &str) -> Result<Vec<String>, PluginError> {
+        self.registry.granted_folders(id).map_err(|e| host_error(self.manifest(id).as_ref(), id, e))
+    }
+
+    /// The account of a plugin that signs in; a folder or no-auth plugin has none, which is `unsupported`, not "signed out".
     pub async fn auth_state(&self, id: &str) -> Result<AccountState, PluginError> {
-        match self.registry.account_state(id).await {
-            Ok(state) => Ok(state),
-            Err(HostError::NoSignIn) => Ok(AccountState { state: SignIn::SignedOut, account: None }),
-            Err(e) => Err(host_error(self.manifest(id).as_ref(), id, e)),
-        }
+        self.registry.account_state(id).await.map_err(|e| host_error(self.manifest(id).as_ref(), id, e))
     }
 
     /// The host-brokered OIDC flow; `open_browser` shows the URL in the system browser.
@@ -265,11 +282,11 @@ mod tests {
         let failures = service.load_dirs(&[repo_plugins()]).await;
         assert!(failures.is_empty(), "{failures:?}");
         let listed = service.list();
-        assert!(listed.iter().any(|p| p["id"] == "org.mint.source.local-files" && p["lifecycle"] == "installed"));
-
         let id = "org.mint.source.local-files";
+        assert!(service.is_enabled(id), "Local files is on at first run");
+        assert!(listed.iter().any(|p| p["id"] == id && p["lifecycle"] != "installed" && p["lifecycle"] != "disabled"), "{listed:?}");
+
         service.grant_folder(id, &music).await.unwrap();
-        service.set_enabled(id, true).await.unwrap();
         ready(&service, id).await;
         let library = service.list_library(id, None, None).await.unwrap();
         assert!(!library["nodes"].as_array().unwrap().is_empty(), "{library}");
@@ -286,10 +303,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_built_in_source_the_user_turned_off_stays_off() {
+        let root = scratch("plugins-stays-off");
+        let service = open_service(&root, "data");
+        service.load_dirs(&[repo_plugins()]).await;
+        service.set_enabled("org.mint.source.local-files", false).await.unwrap();
+        let again = open_service(&root, "data");
+        again.load_dirs(&[repo_plugins()]).await;
+        assert!(!again.is_enabled("org.mint.source.local-files"));
+        assert_eq!(again.list().iter().find(|p| p["id"] == "org.mint.source.local-files").unwrap()["lifecycle"], "installed", "restored, not started");
+    }
+
+    #[tokio::test]
     async fn a_disabled_source_answers_unavailable_and_names_the_plugin() {
         let root = scratch("plugins-disabled");
         let service = open_service(&root, "data");
         service.load_dirs(&[repo_plugins()]).await;
+        service.set_enabled("org.mint.source.local-files", false).await.unwrap();
         let error = service.search("org.mint.source.local-files", "x").await.unwrap_err();
         assert_eq!((error.code.as_str(), error.plugin_name.as_str()), ("unavailable", "Local files"));
     }

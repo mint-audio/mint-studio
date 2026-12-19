@@ -77,8 +77,19 @@ impl std::error::Error for BackendError {}
 /// What a stream calls to fill its buffers with interleaved stereo.
 pub type Render = Box<dyn FnMut(&mut [f32]) + Send>;
 
-/// Builds the render function once the stream's sample rate is known, and whether the stream is real-time.
-pub type RenderFactory = Box<dyn FnOnce(u32, bool) -> Result<Render, BackendError> + Send>;
+/// How a stream calls its render function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// A device's callback: a late wake-up is a dropout the audience hears.
+    Device,
+    /// The null backend's thread, in real time with nothing to hear: a late wake-up is no dropout.
+    Clock,
+    /// Offline rendering, as fast as it can and waiting for audio that is still loading.
+    Offline,
+}
+
+/// Builds the render function once the stream's sample rate is known, and how the stream paces it.
+pub type RenderFactory = Box<dyn FnOnce(u32, Pace) -> Result<Render, BackendError> + Send>;
 
 /// An output device as the backend lists it.
 #[derive(Clone, Debug)]

@@ -126,8 +126,7 @@ describe("stem rack", () => {
     expect(alert).toHaveTextContent(/Stem splitter: Ran out of GPU memory .* on NVIDIA/);
     expect(alert).toHaveTextContent(/keeps playing its full mix/);
     fireEvent.click(within(alert).getByRole("button", { name: "Retry split" }));
-    fireEvent.click(await within(deckA()).findByRole("button", { name: "Switch to stems" }, { timeout: 3000 }));
-    await waitFor(() => expect(services.studio.state.get().decks[1].transport.stems).not.toBeNull());
+    await waitFor(() => expect(services.studio.state.get().decks[1].transport.stems).not.toBeNull(), { timeout: 3000 });
   });
 
   it("is unavailable without an installed stem model, and points to Setup", async () => {
@@ -140,7 +139,7 @@ describe("stem rack", () => {
     expect(screen.getByRole("button", { name: "Open Setup" })).toBeInTheDocument();
   });
 
-  it("plays a mix-only deck as the full mix, splits it, and swaps to stem rows once the deck reloads", async () => {
+  it("plays a mix-only deck as the full mix, splits it, and shows stem rows once the stems attach by themselves", async () => {
     const services = await setup({ splitMs: 120 });
     const track = await loadA(services);
     // The engine loads deck A from the mix file (protocol 1.2 `mix`): it plays without stems.
@@ -152,8 +151,7 @@ describe("stem rack", () => {
     expect(within(deckA()).getByRole("button", { name: "Kill Vocals, deck A" })).toBeDisabled();
     fireEvent.click(within(deckA()).getByRole("button", { name: "Split stems" }));
     expect(await within(deckA()).findByText("Playing the full mix while its stems split")).toBeInTheDocument();
-    const swap = await within(deckA()).findByRole("button", { name: "Switch to stems" }, { timeout: 3000 });
-    fireEvent.click(swap);
+    // The finished split attaches itself: no Switch to stems to press.
     await waitFor(() => expect(within(deckA()).getByRole("button", { name: "Kill Vocals, deck A" })).toBeEnabled(), { timeout: 3000 });
     expect(within(deckA()).queryByText("Playing the full mix")).not.toBeInTheDocument();
   });

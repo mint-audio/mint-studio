@@ -390,6 +390,14 @@ mod tests {
     }
 
     #[test]
+    fn a_track_without_an_artist_passes_through_with_an_empty_artist() {
+        let exchange = json!({ "method": "track.get", "params": { "id": "1" }, "result": { "id": "1", "title": "Tone", "artist": "" } });
+        assert_eq!(crate::rpc::ExchangeValidator::shared().check(&exchange), Ok(()));
+        let track: Track = serde_json::from_value(exchange["result"].clone()).unwrap();
+        assert_eq!(track.artist, "");
+    }
+
+    #[test]
     fn a_scan_page_may_not_hold_more_than_500_tracks() {
         let page = |n: usize| {
             let tracks: Vec<Value> = (0..n).map(|i| json!({ "id": format!("t{i}"), "title": "Tone", "artist": "Generator", "contentChangeToken": "1" })).collect();

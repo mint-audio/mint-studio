@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthState, HostBridge, PluginInfo } from "../../bridge/host";
-import { LibraryError, type CrateTree, type HistorySessionSummary, type LibraryArea, type LibraryBridge, type LibraryClip, type TagCatalog } from "../../bridge/library";
+import { LibraryError, type CrateTree, type HistorySessionSummary, type LibraryArea, type LibraryBridge, type LibraryClip, type TagCatalog, type Uid } from "../../bridge/library";
 
 export type Loaded<T> =
   | { readonly kind: "pending" }
@@ -44,14 +44,31 @@ export function useHistorySessions(library: LibraryBridge): Loaded<readonly Hist
   return useLibraryRead(library, async () => (await library.historySessions({ limit: 12 })).sessions, ["history"], false, 0);
 }
 
+/** The tracks of the open history session (the DJ's session now), counted plays or not; empty when no session is open. */
+export function useSessionPlayed(library: LibraryBridge): ReadonlySet<Uid> {
+  const read = useLibraryRead(library, async () => {
+    const [latest] = (await library.historySessions({ limit: 1 })).sessions;
+    if (!latest || latest.ended_at !== null) return [];
+    return (await library.historyGet(latest.uid)).plays.map((play) => play.track);
+  }, ["history"], false, 0);
+  const key = read.kind === "ready" ? read.value.join(",") : "";
+  return useMemo(() => new Set(key ? key.split(",") : []), [key]);
+}
+
 export function useClips(library: LibraryBridge, attempt = 0): Loaded<readonly LibraryClip[]> {
   return useLibraryRead(library, async () => (await library.clipsList()).clips, ["clips"], false, attempt);
 }
 
-/** Sign-in state of each running source (a source without accounts answers signed in), kept current with plugin changes. */
+/**
+ * Whether a source signs in to an account (auth `oidc-pkce` or `token`). A folder or no-auth source has no account, so its sign-in state
+ * means nothing: the host answers "signed-out" for Local files. A plugin that does not say its auth kind is asked, as it may have one.
+ */
+export const hasAccount = (plugin: PluginInfo): boolean => plugin.auth?.kind !== "folder" && plugin.auth?.kind !== "none";
+
+/** Sign-in state of each running source that has an account, kept current with plugin changes. */
 export function useSourceAuth(host: HostBridge, sources: readonly PluginInfo[], attempt: number): Readonly<Record<string, AuthState>> {
   const [auth, setAuth] = useState<Readonly<Record<string, AuthState>>>({});
-  const key = sources.filter((plugin) => plugin.lifecycle === "ready" || plugin.lifecycle === "degraded").map((plugin) => `${plugin.id}:${plugin.lifecycle}`).join(",");
+  const key = sources.filter((plugin) => hasAccount(plugin) && (plugin.lifecycle === "ready" || plugin.lifecycle === "degraded")).map((plugin) => `${plugin.id}:${plugin.lifecycle}`).join(",");
   useEffect(() => {
     let live = true;
     const ids = key ? key.split(",").map((entry) => entry.slice(0, entry.lastIndexOf(":"))) : [];

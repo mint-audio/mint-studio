@@ -6,7 +6,7 @@
   box-shadow: var(--studio-elevation-1); overflow: hidden;
 }
 .palette-search { display: flex; align-items: center; gap: var(--studio-space-3); padding: var(--studio-space-3) var(--studio-space-4); border-bottom: 1px solid var(--studio-line); color: var(--studio-muted); }
-.palette-input { flex: 1; min-width: 0; min-height: 2.25rem; font: 500 var(--studio-text-md)/1 var(--studio-font); color: var(--studio-text); background: none; border: 0; }
+.palette-input { flex: 1; min-width: 0; min-height: 2.25rem; font: 400 var(--studio-text-md)/1 var(--studio-font); color: var(--studio-text); background: none; border: 0; }
 .palette-input:focus-visible { outline: none; }
 .palette-search:focus-within { box-shadow: inset 0 -2px 0 var(--studio-accent); }
 .palette-input::placeholder { color: var(--studio-muted); }
@@ -25,7 +25,7 @@
 .palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--studio-text-sm)/1.3 var(--studio-font); }
 .palette-meta { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-xs); color: var(--studio-muted); }
 .palette-recent { flex: none; padding: 0 var(--studio-space-2); font-size: var(--studio-text-xs); color: var(--studio-accent); border: 1px solid color-mix(in srgb, var(--studio-accent) 45%, transparent); border-radius: var(--studio-radius-pill); }
-.palette-hold-tag { display: inline-flex; align-items: center; gap: var(--studio-space-1); flex: none; padding: 0 var(--studio-space-2); font: 700 var(--studio-text-xs)/1.5 var(--studio-font); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
+.palette-hold-tag { display: inline-flex; align-items: center; gap: var(--studio-space-1); flex: none; padding: 0 var(--studio-space-2); font: 600 var(--studio-text-xs)/1.5 var(--studio-font); color: var(--studio-ink); background: var(--studio-danger); border-radius: var(--studio-radius-pill); }
 .palette-empty { padding: var(--studio-space-6) var(--studio-space-4); color: var(--studio-muted); text-align: center; }
 .palette-foot { display: flex; align-items: center; gap: var(--studio-space-1); margin: 0; padding: var(--studio-space-2) var(--studio-space-4); font-size: var(--studio-text-xs); color: var(--studio-muted); border-top: 1px solid var(--studio-line); }
 .palette-foot kbd { padding: 0 var(--studio-space-1); font: inherit; border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.5); }

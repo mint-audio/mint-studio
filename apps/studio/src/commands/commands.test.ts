@@ -3,12 +3,12 @@ import addFormats from "ajv-formats";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../bridge/control";
+import type { ControlBridge, LocalRunner, Workspace } from "../bridge/control";
 import type { LibraryTrack } from "../bridge/library";
 import { testServices } from "../testServices";
-import { HANDLERS, runsInExecutor } from "./executor";
-import { bindingLabel, bindKeymap, KEY_BINDINGS } from "./keymap";
-import { REGISTRY } from "./registry";
+import { Commands, HANDLERS, runsInExecutor } from "./executor";
+import { BEND_EVERY_MS, bindingLabel, bindKeymap, KEY_BINDINGS } from "./keymap";
+import { commandSpec, REGISTRY } from "./registry";
 import { effectiveBindings } from "../panels/settings/keys";
 
 let disposers: (() => void)[] = [];
@@ -43,6 +43,21 @@ describe("command registry", () => {
     expect(Object.keys(HANDLERS).filter((id) => !ids.has(id))).toEqual([]);
   });
 
+  it("steps the waveform zoom per deck from Ctrl + and Ctrl −, and says when it is at the end", async () => {
+    const services = await connected();
+    services.view.update((view) => ({ ...view, zoomBeats: { 1: 16, 2: 1, 3: 16, 4: 16 } }));
+    expect((await services.commands.run("view.waveform.zoom", { step: "in" })).ok).toBe(true);
+    expect(services.view.get().zoomBeats).toEqual({ 1: 11.31, 2: 1, 3: 11.31, 4: 11.31 });
+    const stuck = await services.commands.run("view.waveform.zoom", { deck: 2, step: "in" });
+    expect(stuck.ok && stuck.result).toEqual({ hint: "Deck B is zoomed in as far as it goes" });
+    const booth = await connected("booth");
+    booth.view.update((view) => ({ ...view, zoomBeats: { 1: 16, 2: 256, 3: 16, 4: 16 } }));
+    await booth.commands.run("view.waveform.zoom", { deck: 1, step: "out" });
+    expect(booth.view.get().zoomBeats[1]).toBe(32);
+    const end = await booth.commands.run("view.waveform.zoom", { deck: 2, step: "out" });
+    expect(end.ok && end.result).toEqual({ hint: "Deck B is zoomed out as far as it goes" });
+  });
+
   it("binds each physical key once per workspace", () => {
     for (const workspace of ["studio", "booth"] as const) {
       const keys = KEY_BINDINGS.filter(({ spec }) => spec.workspaces.includes(workspace))
@@ -55,6 +70,7 @@ describe("command registry", () => {
     const labels = KEY_BINDINGS.filter(({ spec }) => spec.id === "deck.bend" || spec.id === "clock.nudge").map(bindingLabel);
     expect(labels).toEqual([
       "Pitch bend (nudge) · Deck A · slower", "Pitch bend (nudge) · Deck A · faster", "Pitch bend (nudge) · Deck B · slower", "Pitch bend (nudge) · Deck B · faster",
+      "Pitch bend (nudge) · Deck C · slower", "Pitch bend (nudge) · Deck C · faster", "Pitch bend (nudge) · Deck D · slower", "Pitch bend (nudge) · Deck D · faster",
       "Nudge clock · −0.05 beats", "Nudge clock · +0.05 beats",
     ]);
   });
@@ -93,6 +109,26 @@ describe("command executor", () => {
     expect(services.studio.state.get().decks[1].transport.playing).toBe(true);
   });
 
+  it("leaves the keys of decks C and D idle while two decks are shown", async () => {
+    const services = await connected();
+    let count: 2 | 4 = 2;
+    disposers.push(bindKeymap({ commands: services.commands, studio: services.studio, workspace: () => "studio", decks: () => count }));
+    const { code, mods } = KEY_BINDINGS.find(({ spec, shortcut }) => spec.id === "deck.play_pause" && shortcut.params?.deck === 3)!.shortcut;
+    const shiftKey = mods?.includes("shift") ?? false;
+    const { tracks } = await services.host.search("org.mint.source.local-files", "");
+    await services.studio.loadTrack(3, "org.mint.source.local-files", tracks[0]!);
+    await wait(20);
+    const press = new KeyboardEvent("keydown", { code, shiftKey, cancelable: true });
+    window.dispatchEvent(press);
+    await wait(30);
+    expect(press.defaultPrevented).toBe(false);
+    expect(services.studio.state.get().decks[3].transport.playing).toBe(false);
+    count = 4;
+    window.dispatchEvent(new KeyboardEvent("keydown", { code, shiftKey }));
+    await wait(30);
+    expect(services.studio.state.get().decks[3].transport.playing).toBe(true);
+  });
+
   it("fires the keys in use: a profile's changed key plays deck A and the registry's old one no longer does", async () => {
     const services = await connected();
     expect(KEY_BINDINGS.find(({ spec }) => spec.id === "deck.play_pause")?.shortcut).toMatchObject({ code: "KeyX", params: { deck: 1 } });
@@ -109,14 +145,55 @@ describe("command executor", () => {
     expect(services.studio.state.get().decks[1].transport.playing).toBe(true);
   });
 
-  it("keeps bending while a bend key is held, and plays once however long a play key is held", async () => {
+  it("says in the hint bar what Ctrl+Z undid and Ctrl+Shift+Z redid", async () => {
+    const services = await connected();
+    const said: string[] = [];
+    disposers.push(bindKeymap({ commands: services.commands, studio: services.studio, workspace: () => "studio", say: (text) => said.push(text) }));
+    const { tracks } = await services.host.search("org.mint.source.local-files", "");
+    await services.studio.loadTrack(1, "org.mint.source.local-files", tracks[0]!);
+    await wait(20);
+    expect((await services.commands.run("deck.beatgrid.shift", { deck: 1, ms: 10 })).ok).toBe(true);
+    const label = commandSpec("deck.beatgrid.shift")!.label;
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyZ", key: "z", ctrlKey: true }));
+    await wait(30);
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyZ", key: "Z", ctrlKey: true, shiftKey: true }));
+    await wait(30);
+    expect(said).toEqual([`Undone: ${label}. Ctrl+Shift+Z redoes it`, `Redone: ${label}`]);
+  });
+
+  it("plays once however long a play key is held", async () => {
     const services = await connected();
     disposers.push(bindKeymap({ commands: services.commands, studio: services.studio, workspace: () => "studio" }));
     const run = vi.spyOn(services.commands, "run");
-    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyF", key: "f", repeat: true }));
     window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyX", key: "x", repeat: true }));
     await wait(5);
-    expect(run.mock.calls).toEqual([["deck.bend", { deck: 1, delta: 1 }]]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("bends from keydown to keyup at the bend button's rate, ignoring the system's key repeat", async () => {
+    const services = await connected();
+    disposers.push(bindKeymap({ commands: services.commands, studio: services.studio, workspace: () => "studio" }));
+    const run = vi.spyOn(services.commands, "run");
+    const { tracks } = await services.host.search("org.mint.source.local-files", "");
+    await services.studio.loadTrack(1, "org.mint.source.local-files", tracks[0]!);
+    await wait(20);
+    const bends = () => run.mock.calls.filter(([id]) => id === "deck.bend");
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyF", key: "f" }));
+    // The first tick goes on keydown, with no repeat delay.
+    expect(bends()).toEqual([["deck.bend", { deck: 1, delta: 1 }]]);
+    const started = performance.now();
+    for (let at = 0; at < 2; at += 1) {
+      await wait(BEND_EVERY_MS * 5);
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyF", key: "f", repeat: true }));
+    }
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyF", key: "f" }));
+    const held = performance.now() - started;
+    const count = bends().length;
+    // One tick on keydown and one per BEND_EVERY_MS after, whatever the repeats (timers may run late, never early).
+    expect(count).toBeLessThanOrEqual(1 + Math.floor(held / BEND_EVERY_MS));
+    expect(count).toBeGreaterThanOrEqual(5);
+    await wait(BEND_EVERY_MS * 3);
+    expect(bends()).toHaveLength(count);
   });
 
   it("sets an empty hot cue on press and answers in control-response shape", async () => {
@@ -215,5 +292,49 @@ describe("command executor", () => {
     stop();
     expect(opened).toBe(1);
     expect(services.commands.available(REGISTRY.commands.find((spec) => spec.id === "view.palette")!)).toBe(false);
+    // The executor serves its own app calls: granting a source a folder needs nothing on screen.
+    expect(services.commands.available(REGISTRY.commands.find((spec) => spec.id === "library.source.grant")!)).toBe(true);
+  });
+});
+
+describe("app.quit", () => {
+  /** An executor serving remote requests through a fake channel: the test holds the runner the bridge would call. */
+  function served() {
+    const services = testServices();
+    disposers.push(services.dispose);
+    let runner: LocalRunner | null = null;
+    const control: ControlBridge = {
+      run: async (request) => ({ ok: false, command: request.command, error: { code: "no_app", message: "not used" } }),
+      serve: (one) => { runner = one; return () => { runner = null; }; },
+      setWorkspace: async () => undefined,
+      onClients: () => () => undefined,
+    };
+    const { studio, host, library, analysis, setup, suggest, view } = services;
+    const commands = new Commands({ studio, host, library, analysis, setup, suggest, view, control, workspace: () => "studio" });
+    commands.start();
+    disposers.push(() => commands.stop());
+    return { commands, run: (command: string) => runner!({ command, params: {} }) };
+  }
+
+  it("answers a remote client before the window quits", async () => {
+    const { commands, run } = served();
+    const quit = vi.fn();
+    commands.provide("quit", quit);
+    const { response, answered } = await run("app.quit");
+    expect(response).toMatchObject({ ok: true, command: "app.quit" });
+    expect(quit).not.toHaveBeenCalled();
+    answered!();
+    expect(quit).toHaveBeenCalledTimes(1);
+  });
+
+  it("is refused at once when nothing on screen can quit, and quits at once from the UI's own run", async () => {
+    const { commands, run } = served();
+    const refused = await run("app.quit");
+    expect(refused.response).toMatchObject({ ok: false, error: { code: "failed", domain: "app", domain_code: "not_shown" } });
+    expect(refused.answered).toBeUndefined();
+    const quit = vi.fn();
+    commands.provide("quit", quit);
+    expect(await commands.run("app.quit")).toMatchObject({ ok: true });
+    expect(quit).toHaveBeenCalledTimes(1);
   });
 });

@@ -109,6 +109,23 @@ fn a_sustained_root_position_triad_over_a_kick_is_keyed_at_the_lowest_confidence
 }
 
 #[test]
+fn kicks_from_the_first_sample_get_a_first_beat_at_the_start_and_every_beat_on_its_kick() {
+    for bpm in [120.0, 128.0, 100.0] {
+        let mut sound = silence(60.0, RATE);
+        let truth: Vec<f64> = (0..).map(|k| f64::from(k) * 60.0 / bpm).take_while(|at| *at < 59.7).collect();
+        for at in &truth {
+            kick(&mut sound, RATE, *at, 0.8);
+        }
+        let result = analyse(sound, RATE);
+        let grid = result.grid.as_ref().unwrap_or_else(|| panic!("{bpm} bpm: no grid"));
+        assert!(grid.beats[0] < 0.002, "{bpm} bpm: the first beat is at {} s, not on the kick at 0 s", grid.beats[0]);
+        let worst = truth.iter().zip(&grid.beats).map(|(t, b)| (t - b).abs()).fold(0.0, f64::max);
+        assert!(worst < 0.002, "{bpm} bpm: a beat is {:.2} ms from its kick", worst * 1000.0);
+        println!("{bpm} bpm kicks: beats[1] {:.5} s (true {:.5}), worst beat {:.2} ms", grid.beats[1], truth[1], worst * 1000.0);
+    }
+}
+
+#[test]
 fn a_minus_23_lufs_reference_sine_measures_minus_23() {
     // EBU Tech 3341 case 1: 1 kHz, -23 dBFS on both channels, at 48 kHz and 44.1 kHz.
     for rate in [48_000, 44_100] {
@@ -309,4 +326,34 @@ fn a_twenty_minute_file_is_analysed_within_its_memory_bound() {
     let pcm_kb = (SECONDS * f64::from(RATE) * 2.0 * 4.0 / 1024.0) as u64;
     assert!(line.contains("bpm=Some(12"), "{line}");
     assert!(peak_kb < PEAK_PER_PCM * pcm_kb, "peak {peak_kb} kB against {pcm_kb} kB of decoded PCM");
+}
+
+/// House loops: (name, bpm, chords, melody, tonic, mode).
+type Loop = (&'static str, f64, [&'static [i32]; 4], [i32; 8], u8, Mode);
+
+const LOOPS: [Loop; 6] = [
+    // Am F C G and Dm Bb F C share their notes with C and F major: the phrases start on the minor tonic.
+    ("A minor", 120.0, [&[45, 57, 60, 64], &[41, 57, 60, 65], &[48, 55, 60, 64], &[43, 55, 59, 62]], [69, 71, 72, 74, 76, 74, 72, 71], 9, Mode::Minor),
+    ("C major", 124.0, [&[48, 60, 64, 67], &[41, 60, 65, 69], &[43, 59, 62, 67], &[48, 60, 64, 67]], [72, 74, 76, 77, 79, 77, 76, 74], 0, Mode::Major),
+    ("G major", 128.0, [&[43, 59, 62, 67], &[48, 60, 64, 67], &[50, 57, 62, 66], &[43, 59, 62, 67]], [67, 69, 71, 72, 74, 72, 71, 69], 7, Mode::Major),
+    ("D minor", 100.0, [&[50, 62, 65, 69], &[46, 62, 65, 70], &[41, 60, 65, 69], &[48, 60, 64, 67]], [74, 76, 77, 79, 81, 79, 77, 76], 2, Mode::Minor),
+    // The same chords from the relative major's tonic: C G Am F and F C Dm Bb.
+    ("C major from A minor's chords", 122.0, [&[48, 55, 60, 64], &[43, 55, 59, 62], &[45, 57, 60, 64], &[41, 57, 60, 65]], [72, 71, 69, 71, 72, 74, 76, 74], 0, Mode::Major),
+    ("F major from D minor's chords", 126.0, [&[41, 60, 65, 69], &[48, 60, 64, 67], &[50, 62, 65, 69], &[46, 62, 65, 70]], [77, 76, 74, 76, 77, 79, 81, 79], 5, Mode::Major),
+];
+
+#[test]
+fn house_loops_with_off_beat_hats_get_their_tempo_a_grid_on_the_kicks_and_their_key() {
+    for (name, bpm, chords, melody, tonic, mode) in LOOPS {
+        let result = analyse(song(bpm, &chords, &melody, 45.0, RATE), RATE);
+        let grid = result.grid.as_ref().unwrap_or_else(|| panic!("{name}: no grid"));
+        let found = result.bpm.unwrap();
+        assert!((found - bpm).abs() < 0.02, "{name}: {found} bpm, not {bpm}");
+        // A kick starts every beat from 0 s; the hats are halfway between.
+        let worst = grid.beats.iter().map(|b| (b / (60.0 / bpm) - (b / (60.0 / bpm)).round()).abs() * 60.0 / bpm).fold(0.0, f64::max);
+        assert!(grid.beats[0] < 0.005 && worst < 0.005, "{name}: the first beat is at {} s, a beat {:.1} ms from its kick", grid.beats[0], worst * 1000.0);
+        let key = result.key.unwrap_or_else(|| panic!("{name}: no key"));
+        assert_eq!((key.tonic, key.mode), (tonic, mode), "{name}: {key:?}");
+        println!("{name}: {found:.3} bpm, first beat {:.4} s, worst beat {:.2} ms, key confidence {}", grid.beats[0], worst * 1000.0, key.confidence);
+    }
 }

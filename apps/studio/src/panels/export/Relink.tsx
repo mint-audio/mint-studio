@@ -8,7 +8,7 @@ import { useHint } from "../../shell/hints";
 import { commonFolder, mapFolder } from "./relinkPaths";
 
 type Load = { readonly state: "pending" } | { readonly state: "ready"; readonly tracks: readonly LibraryTrack[] } | { readonly state: "failed"; readonly message: string };
-type Outcome = { readonly state: "relinked" } | { readonly state: "outside" } | { readonly state: "failed"; readonly message: string };
+type Outcome = { readonly state: "relinked"; readonly path: string } | { readonly state: "outside" } | { readonly state: "failed"; readonly message: string };
 
 const AUDIO = [{ name: "Audio", extensions: ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "alac", "ogg", "opus"] }] as const;
 
@@ -17,8 +17,8 @@ const oldPath = (track: LibraryTrack): string => {
   return location.file?.path ?? location.track_id;
 };
 
-const failure = (response: ControlResponse): Outcome =>
-  (response.ok ? { state: "relinked" } : { state: "failed", message: `${response.error.domain_code ?? response.error.code}: ${response.error.message}` });
+const outcomeOf = (response: ControlResponse, path: string): Outcome =>
+  (response.ok ? { state: "relinked", path } : { state: "failed", message: `${response.error.domain_code ?? response.error.code}: ${response.error.message}` });
 
 const OUTCOME_TEXT = { relinked: "Relinked", outside: "Not in the old folder" } as const;
 
@@ -27,7 +27,7 @@ const OUTCOME_TEXT = { relinked: "Relinked", outside: "Not in the old folder" } 
  * or one by one with Find… (docs/library.md: `tracks_relocate`). The new folder is chosen with the picker: the desktop reads only
  * files the DJ chose or that sit inside a folder they chose.
  */
-export function RelinkMissing({ id, tracks: uids }: { id: string; tracks: readonly Uid[] }) {
+export function RelinkMissing({ id, tracks: uids, onRemaining }: { id: string; tracks: readonly Uid[]; onRemaining: (count: number) => void }) {
   const { commands, library, system } = useServices();
   const say = useHint();
   const [load, setLoad] = useState<Load>({ state: "pending" });
@@ -74,7 +74,7 @@ export function RelinkMissing({ id, tracks: uids }: { id: string; tracks: readon
         record(track.uid, { state: "outside" });
         continue;
       }
-      const outcome = failure(await commands.run("track.relocate", { uid: track.uid, path }));
+      const outcome = outcomeOf(await commands.run("track.relocate", { uid: track.uid, path }), path);
       if (outcome.state === "relinked") relinked += 1;
       record(track.uid, outcome);
     }
@@ -86,7 +86,7 @@ export function RelinkMissing({ id, tracks: uids }: { id: string; tracks: readon
     setPickProblem(null);
     try {
       const path = await system.pickFile({ title: `Find “${track.meta.title}”`, filters: AUDIO });
-      if (path) record(track.uid, failure(await commands.run("track.relocate", { uid: track.uid, path })));
+      if (path) record(track.uid, outcomeOf(await commands.run("track.relocate", { uid: track.uid, path }), path));
     } catch (error) {
       setPickProblem(error instanceof Error ? error.message : String(error));
     }
@@ -94,6 +94,9 @@ export function RelinkMissing({ id, tracks: uids }: { id: string; tracks: readon
 
   const counts = { relinked: 0, outside: 0, failed: 0 };
   for (const outcome of outcomes.values()) counts[outcome.state] += 1;
+  // The report's Files missing tile counts down as files are relinked here (and stays right when this list is opened again).
+  const remaining = load.state === "ready" ? open.length : null;
+  useEffect(() => { if (remaining !== null) onRemaining(remaining); }, [remaining, onRemaining]);
 
   return (
     <section id={id} className="export-relink" aria-labelledby={`${id}-title`}>
@@ -146,7 +149,9 @@ export function RelinkMissing({ id, tracks: uids }: { id: string; tracks: readon
                     <Icon name={outcome?.state === "relinked" ? "check" : "warning"} size={14} />
                     <span className="export-relink-text">
                       <span className="export-relink-name">{track.meta.artist ? `${track.meta.artist} – ` : ""}{track.meta.title}</span>
-                      <span className="export-relink-path" title={oldPath(track)}>{outcome?.state === "failed" ? outcome.message : oldPath(track)}</span>
+                      <span className="export-relink-path" title={outcome?.state === "relinked" ? `Was ${oldPath(track)}` : oldPath(track)}>
+                        {outcome?.state === "failed" ? outcome.message : outcome?.state === "relinked" ? outcome.path : oldPath(track)}
+                      </span>
                     </span>
                     {outcome && outcome.state !== "failed" ? <span className="export-relink-state">{OUTCOME_TEXT[outcome.state]}</span> : null}
                     {outcome?.state === "relinked" ? null : (

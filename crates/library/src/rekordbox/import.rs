@@ -408,7 +408,8 @@ fn apply_fields(tx: &Tx, ctx: &mut Ctx, uid: &str, a: &Attrs, mode: Mode, xml_id
     };
     let m = &track.meta;
     ov.title = decide(text("Name", 512), Some(&src.title), Some(&m.title), OverrideField::Title);
-    ov.artist = decide(text("Artist", 512), Some(&src.artist), Some(&m.artist), OverrideField::Artist);
+    // The placeholder an export writes for an empty artist is no artist.
+    ov.artist = decide(text("Artist", 512).filter(|artist| artist != crate::UNKNOWN_ARTIST), Some(&src.artist), Some(&m.artist), OverrideField::Artist);
     ov.album = decide(text("Album", 512), src.album.as_deref(), m.album.as_deref(), OverrideField::Album);
     ov.genre = decide(text("Genre", 128), src.genre.as_deref(), m.genre.as_deref(), OverrideField::Genre);
     ov.label = decide(text("Label", 256), src.label.as_deref(), m.label.as_deref(), OverrideField::Label);

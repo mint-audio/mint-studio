@@ -9,7 +9,7 @@ use std::time::Duration;
 use mint_studio_automix::{compile, Arrangement, Clock, CompileOptions, Playback};
 use mint_studio_engine::backend::{Offline, StreamRequest};
 use mint_studio_engine::{Engine, EngineConfig};
-use mint_studio_library::{BeatGrid, ErrorCode, LibraryError, Located, RenderEdit, StemsInfo};
+use mint_studio_library::{BeatGrid, ErrorCode, LibraryError, Located, RenderEdit, StemsInfo, Track as LibraryTrack};
 use serde_json::{json, Value};
 
 use super::facts::{self, location};
@@ -128,12 +128,19 @@ fn timeline_seconds(grid: &[f64], regions: &[mint_studio_library::Region]) -> Ba
     Ok(seconds)
 }
 
+/// What a render plays: the track's done stems, or its decoded full mix when it has none and none can be made.
+enum Material {
+    Stems(StemsInfo),
+    Mix(String),
+}
+
 /// The script that plays one track (with its edit list, if any) from frame 0.
-fn track_script(track_ref: Value, stems: &StemsInfo, hash: &str, grid: Option<&Value>, regions: Option<&[mint_studio_library::Region]>) -> BackendResult<Vec<Value>> {
-    let mut load = json!({
-        "v": 1, "seq": 0, "client": "ui", "at": {"frame": 0}, "cmd": "deck.load", "deck": 1, "track": track_ref,
-        "stems": {"track_hash": hash, "model_id": stems.model_id}, "prepare": true,
-    });
+fn track_script(track_ref: Value, material: &Material, hash: &str, grid: Option<&Value>, regions: Option<&[mint_studio_library::Region]>) -> BackendResult<Vec<Value>> {
+    let mut load = json!({"v": 1, "seq": 0, "client": "ui", "at": {"frame": 0}, "cmd": "deck.load", "deck": 1, "track": track_ref, "prepare": true});
+    match material {
+        Material::Stems(stems) => load["stems"] = json!({"track_hash": hash, "model_id": stems.model_id}),
+        Material::Mix(path) => load["mix"] = json!({"path": path, "track_hash": hash}),
+    }
     if let Some(grid) = grid {
         load["beat_grid"] = grid.clone();
     }
@@ -143,25 +150,42 @@ fn track_script(track_ref: Value, stems: &StemsInfo, hash: &str, grid: Option<&V
     Ok(vec![load, json!({"v": 1, "seq": 1, "client": "ui", "at": {"frame": 0}, "cmd": "deck.play", "deck": 1})])
 }
 
-/// `export.track`: the track's stems (split first when missing), its effective grid and the edit list, rendered.
+/// What `export.track` renders of `track`: its done stems; else, when stems can be made here, the stems of a split run
+/// now; else its decoded full mix. Answers the track as it is afterwards (a split records its hash) and the material.
+fn material(backend: &HeadlessBackend, ops: &dyn Ops, track: LibraryTrack, job: &JobHandle) -> BackendResult<(LibraryTrack, Material)> {
+    let done = |track: &LibraryTrack| track.content_hash.as_deref().and_then(|h| stems_info(&backend.paths().cache, h));
+    if let Some(stems) = done(&track) {
+        return Ok((track, Material::Stems(stems)));
+    }
+    if !stems::can_split(backend)? {
+        if track.content_hash.is_none() || facts::analysis_of(backend, ops, &track)?.is_none() {
+            return Err(BackendError::owner(Domain::Analysis, "invalid_input", format!("{} has no stems, none can be made here, and it has not been analysed; analyse it first to render its full mix", track.uid)));
+        }
+        let path = stems::local_file(&track).ok_or_else(|| BackendError::owner(Domain::Library, "source_unavailable", format!("{} has no local file to render; tracks of other sources render in the app", track.uid)))?;
+        return Ok((track, Material::Mix(path)));
+    }
+    stems::split(backend, std::slice::from_ref(&track.uid), None, false, job)?;
+    let track = facts::track(ops, &track.uid)?;
+    let stems = done(&track).ok_or_else(|| BackendError::owner(Domain::Stems, "cache_io_failed", format!("{} has no finished stems after the split", track.uid)))?;
+    Ok((track, Material::Stems(stems)))
+}
+
+/// `export.track`: the track's stems (split first when missing, or its full mix when no stems can be made), its
+/// effective grid and the edit list, rendered.
 pub(super) fn export_track(backend: &HeadlessBackend, ops: &dyn Ops, p: &Value, job: &JobHandle) -> BackendResult<Value> {
     let uid = p["track"].as_str().unwrap_or_default();
     let path = output_path(p["path"].as_str().unwrap_or_default())?;
-    let mut track = facts::track(ops, uid)?;
-    let mut ready = track.content_hash.as_deref().and_then(|h| stems_info(&backend.paths().cache, h));
-    if ready.is_none() {
-        stems::split(backend, &[track.uid.clone()], None, false, job)?;
-        track = facts::track(ops, uid)?;
-        ready = track.content_hash.as_deref().and_then(|h| stems_info(&backend.paths().cache, h));
-    }
-    let (Some(hash), Some(stems)) = (track.content_hash.clone(), ready) else {
-        return Err(BackendError::owner(Domain::Stems, "cache_io_failed", format!("{uid} has no finished stems after the split")));
-    };
+    let (track, material) = material(backend, ops, facts::track(ops, uid)?, job)?;
+    let hash = track.content_hash.clone().unwrap_or_default();
     let place = location(&track).ok_or_else(|| BackendError::owner(Domain::Library, "source_unavailable", format!("{uid} has no available location")))?;
     let track_ref = json!({"plugin_id": place.plugin_id, "track_id": place.track_id});
     let analysis = facts::analysis_of(backend, ops, &track)?;
     let grid = analysis.as_ref().and_then(mint_studio_analysis::beat_grid);
-    let sample_rate = p["sample_rate"].as_u64().map_or_else(|| default_rate(stems.sample_rate), |r| r as u32);
+    let own_rate = match &material {
+        Material::Stems(stems) => Some(stems.sample_rate),
+        Material::Mix(_) => analysis.as_ref().map(|a| a.decode_sample_rate),
+    };
+    let sample_rate = p["sample_rate"].as_u64().map_or_else(|| own_rate.map_or(48_000, default_rate), |r| r as u32);
     let bit_depth = p["bit_depth"].as_u64().unwrap_or(24) as u8;
     let (regions, seconds) = match p["edit"].as_str() {
         Some(edit) => {
@@ -178,10 +202,13 @@ pub(super) fn export_track(backend: &HeadlessBackend, ops: &dyn Ops, p: &Value, 
         }
     };
     let grid = grid.map(output).transpose()?;
-    let script = track_script(track_ref, &stems, &hash, grid.as_ref(), regions.as_deref())?;
+    let script = track_script(track_ref, &material, &hash, grid.as_ref(), regions.as_deref())?;
     let frames = (seconds * f64::from(sample_rate)).round() as u64;
     let written = run_export(&backend.paths().cache, Export { path: path.clone(), sample_rate, bit_depth, frames, script }, Some(job))?;
-    Ok(json!({"path": path.to_string_lossy(), "frames": written, "sample_rate": sample_rate, "bit_depth": bit_depth, "seconds": written as f64 / f64::from(sample_rate)}))
+    Ok(json!({
+        "path": path.to_string_lossy(), "frames": written, "sample_rate": sample_rate, "bit_depth": bit_depth, "seconds": written as f64 / f64::from(sample_rate),
+        "stems": matches!(material, Material::Stems(_)),
+    }))
 }
 
 /// `export.set`: the set's arrangement compiled for an export and rendered.
@@ -192,7 +219,8 @@ pub(super) fn export_set(backend: &HeadlessBackend, ops: &dyn Ops, p: &Value, jo
     let tracks = facts::arrangement_tracks(backend, ops, &arrangement)?;
     let sample_rate = p["sample_rate"].as_u64().unwrap_or(48_000) as u32;
     let bit_depth = p["bit_depth"].as_u64().unwrap_or(24) as u8;
-    let commands = compile(&arrangement, &tracks, &CompileOptions::new(sample_rate, Playback::Export))
+    let options = CompileOptions { mix_files: facts::mix_files(ops, &arrangement)?, ..CompileOptions::new(sample_rate, Playback::Export) };
+    let commands = compile(&arrangement, &tracks, &options)
         .map_err(|e| BackendError::owner(Domain::Automix, "unplayable", e.to_string()))?;
     let script = commands.iter().enumerate().map(|(i, c)| output(c.wire(i as u64))).collect::<BackendResult<Vec<_>>>()?;
     let frames = Clock::new(&arrangement.tempo, sample_rate).frame(arrangement.total_beats);
@@ -240,13 +268,20 @@ impl mint_studio_library::Host for Host {
 
     fn render_edit(&self, request: &RenderEdit) -> Result<(), LibraryError> {
         let failed = |e: BackendError| LibraryError::new(ErrorCode::IoFailed, e.to_error().message);
-        let stems = stems_info(&self.paths.cache, &request.content_hash).ok_or_else(|| LibraryError::new(ErrorCode::NotFound, "the track has no finished stems"))?;
+        let (material, sample_rate) = match &request.stems {
+            Some(stems) => (Material::Stems(stems.clone()), stems.sample_rate),
+            None => {
+                let analyzer = self.analyzer.get(&self.paths);
+                let cached = analyzer.cache().result(&request.content_hash, &analyzer.installed()).ok_or_else(|| LibraryError::new(ErrorCode::NotFound, "the track has no stems and has not been analysed, so its full mix has no known sample rate"))?;
+                (Material::Mix(request.source.to_string_lossy().into_owned()), cached.result.decode_sample_rate)
+            }
+        };
         let seconds = timeline_seconds(&request.beat_grid.beats, &request.edit_list.regions).map_err(failed)?;
         let grid = output(&request.beat_grid).map_err(failed)?;
         let track_ref = json!({"plugin_id": mint_studio_library::FILE_PLUGIN, "track_id": request.track});
-        let script = track_script(track_ref, &stems, &request.content_hash, Some(&grid), Some(&request.edit_list.regions)).map_err(failed)?;
-        let frames = (seconds * f64::from(request.sample_rate)).round() as u64;
-        run_export(&self.paths.cache, Export { path: request.output.clone(), sample_rate: request.sample_rate, bit_depth: 16, frames, script }, None).map(drop).map_err(failed)
+        let script = track_script(track_ref, &material, &request.content_hash, Some(&grid), Some(&request.edit_list.regions)).map_err(failed)?;
+        let frames = (seconds * f64::from(sample_rate)).round() as u64;
+        run_export(&self.paths.cache, Export { path: request.output.clone(), sample_rate, bit_depth: 16, frames, script }, None).map(drop).map_err(failed)
     }
 }
 

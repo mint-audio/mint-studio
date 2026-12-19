@@ -24,7 +24,11 @@ function offScale(css: string): string[] {
   return found;
 }
 
-const ROOTS = [join(__dirname, "../../../../../packages/ui/src"), join(__dirname, "..")];
+const PANELS = ["deck", "mixer", "waveforms", "effects", "stems", "library", "history", "export", "setup", "settings", "plugins", "theme", "padgrid", "editor", "set"];
+const ROOTS = [
+  join(__dirname, "../../../../../packages/ui/src"),
+  ...["components", "shell", "workspace", "dev", ...PANELS.map((panel) => `panels/${panel}`)].map((area) => join(__dirname, "../..", area)),
+];
 
 describe("type scale", () => {
   it("accepts the tokens and the two weights, and rejects anything else", () => {

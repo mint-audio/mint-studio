@@ -20,11 +20,11 @@
 .export-target { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 2.75rem; padding: var(--studio-space-1) var(--studio-space-1) var(--studio-space-1) var(--studio-space-3); background: var(--studio-bg); border: 1px solid var(--studio-line); border-radius: var(--studio-radius-control); }
 .export-target > .icon { flex: none; color: var(--studio-muted); }
 .export-target[data-problem] { border-color: var(--studio-danger); }
-.export-path { flex: 1; min-width: 0; overflow: hidden; font: 500 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font); white-space: nowrap; text-overflow: ellipsis; }
+.export-path { flex: 1; min-width: 0; overflow: hidden; font: 400 var(--studio-text-sm)/var(--studio-text-sm-line) var(--studio-font); white-space: nowrap; text-overflow: ellipsis; }
 .export-line { display: flex; align-items: baseline; gap: var(--studio-space-1); min-height: 1.25rem; margin: 0; font-size: var(--studio-text-sm); line-height: var(--studio-text-sm-line); color: var(--studio-muted); }
 .export-line > .icon { flex: none; align-self: center; }
 .export-line[data-tone="bad"] { color: var(--studio-danger); }
-.export-line code { padding: 0 var(--studio-space-1); font: 500 var(--studio-text-xs)/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace; color: var(--studio-text); background: var(--studio-elevated); border-radius: 0.3rem; overflow-wrap: break-word; }
+.export-line code { padding: 0 var(--studio-space-1); font: 400 var(--studio-text-xs)/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace; color: var(--studio-text); background: var(--studio-elevated); border-radius: 0.3rem; overflow-wrap: break-word; }
 .export-note { margin: 0; font-size: var(--studio-text-sm); line-height: var(--studio-text-sm-line); color: var(--studio-muted); }
 .export-note strong { font-weight: 600; color: var(--studio-text); }
 .export-never { display: flex; gap: var(--studio-space-2); padding: var(--studio-space-2) var(--studio-space-3); background: var(--studio-bg); border-radius: var(--studio-radius-control); }
@@ -69,7 +69,7 @@
 
 .export-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--studio-space-2); margin: 0; }
 .export-tile { display: grid; gap: 2px; padding: var(--studio-space-2) var(--studio-space-3); background: var(--studio-surface); border: 1px solid color-mix(in srgb, var(--studio-line) 60%, transparent); border-radius: var(--studio-radius-control); }
-.export-tile dt { font: 700 var(--studio-text-xs)/1.4 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
+.export-tile dt { font: 600 var(--studio-text-xs)/1.4 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
 .export-tile dd { margin: 0; font: 600 var(--studio-text-xl)/1.2 var(--studio-font-heading); font-variant-numeric: tabular-nums; }
 .export-tile[data-tone="bad"] { border-color: var(--studio-danger); }
 .export-tile[data-tone="bad"] dd { color: var(--studio-danger); }
@@ -101,7 +101,7 @@
 .export-relink-name, .export-relink-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .export-relink-name { font-size: var(--studio-text-sm); font-weight: 600; }
 .export-relink-path { font-size: var(--studio-text-xs); line-height: var(--studio-text-xs-line); color: var(--studio-muted); }
-.export-relink-state { flex: none; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
+.export-relink-state { flex: none; font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
 
 .export-groups { display: grid; gap: var(--studio-space-1); }
 .export-group { background: var(--studio-surface); border: 1px solid color-mix(in srgb, var(--studio-line) 60%, transparent); border-radius: var(--studio-radius-control); }
@@ -113,7 +113,7 @@
 .export-group summary > .icon { flex: none; color: var(--studio-muted); }
 .export-group[data-tone="skip"] summary > .icon { color: var(--studio-danger); }
 .export-group-title { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-.export-group-kind { font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
+.export-group-kind { font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
 .export-group[data-tone="skip"] .export-group-kind { color: var(--studio-danger); }
 .export-group-count { min-width: 2rem; padding: 0.15rem var(--studio-space-2); font: 600 var(--studio-text-xs)/1.2 var(--studio-font); text-align: center; color: var(--studio-text); background: var(--studio-elevated); border-radius: var(--studio-radius-pill); font-variant-numeric: tabular-nums; }
 .export-items { display: grid; gap: 2px; max-height: 12rem; margin: 0; padding: 0 var(--studio-space-3) var(--studio-space-2) calc(var(--studio-space-3) + 1.5rem); overflow: auto; font-size: var(--studio-text-sm); color: var(--studio-muted); list-style: none; }

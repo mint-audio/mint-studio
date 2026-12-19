@@ -1,8 +1,10 @@
-import { trackColourVar } from "@mint-studio/ui";
+import { HoldButton, trackColourVar } from "@mint-studio/ui";
 import { useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { DeckId, BeatGrid } from "../../bridge/engine";
 import type { StoredCue, TrackCues, Uid } from "../../bridge/library";
 import { newUid } from "../../bridge/uid";
+import { historyHint } from "../../commands/keymap";
+import { commandSpec } from "../../commands/registry";
 import { DECK_LETTER, formatClock } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useServices } from "../../services";
@@ -35,9 +37,22 @@ export function GridStrip({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot
   const { shift, other } = gridReasons(slot, locked, studio.has("beatgrid_edit"));
   const uid = slot.trackUid;
   const lockReason = !uid ? "This song is not in the library, so its grid cannot be locked" : !slot.grid && !locked ? "No beat grid to lock" : null;
+  // The hint promises Ctrl+Z only for a command the app can undo (the registry's `undoable`): a reset cannot be undone, so it says so.
   const edit = (command: string, params: Readonly<Record<string, unknown>>, what: string) => {
     void run(command, { deck, ...params }).then((response) => {
-      if (response.ok) say(`Grid ${what} on deck ${letter}${uid ? ", saved to the track" : ""}. Ctrl+Z undoes it`);
+      if (!response.ok) return;
+      const undo = commandSpec(command)?.undoable ? ". Ctrl+Z undoes it" : ". This cannot be undone";
+      say(`Grid ${what} on deck ${letter}${uid ? ", saved to the track" : ""}${undo}`);
+    });
+  };
+  // Undo says what it undid (or why nothing was), so the hint bar no longer offers the change it just reverted.
+  const undo = () => {
+    void run("app.undo").then((response) => {
+      if (!response.ok) {
+        if (response.error.code === "failed" && response.error.domain === "engine") say(response.error.message);
+        return;
+      }
+      say(historyHint("app.undo", response) ?? "Undone");
     });
   };
   const nudge = (ms: number) => (
@@ -46,6 +61,7 @@ export function GridStrip({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot
       className="deck-grid-nudge"
       label={`Shift grid ${ms > 0 ? "later" : "earlier"} ${Math.abs(ms)} ms, deck ${letter}`}
       command="deck.beatgrid.shift"
+      params={{ deck, ms }}
       reason={shift}
       onClick={() => edit("deck.beatgrid.shift", { ms }, `shifted ${ms > 0 ? "later" : "earlier"} ${Math.abs(ms)} ms`)}
     >
@@ -57,17 +73,17 @@ export function GridStrip({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot
       <div className="deck-editor-head">
         <span className="deck-strip-label">Grid</span>
         <span className="deck-editor-note">{shift ?? other ?? (locked ? "Locked" : "Changes play at once and are saved to the track")}</span>
-        <DeckButton label={`Undo the last change, deck ${letter}`} command="app.undo" onClick={() => void run("app.undo")}>Undo</DeckButton>
+        <DeckButton label={`Undo the last change, deck ${letter}`} command="app.undo" onClick={undo}>Undo</DeckButton>
         <DeckButton className="deck-editor-done" label={`Done editing the grid, deck ${letter}`} onClick={() => setView({ editor: null })}>Done</DeckButton>
       </div>
       <div className="deck-editor-row">
         <div className="deck-cluster" role="group" aria-label={`Shift the grid, deck ${letter}`}>{nudge(-10)}{nudge(-1)}{nudge(1)}{nudge(10)}</div>
         <div className="deck-cluster" role="group" aria-label={`Grid tempo and downbeat, deck ${letter}`}>
-          <DeckButton label={`Set the downbeat here, deck ${letter}`} command="deck.beatgrid.set_downbeat" reason={other} onClick={() => edit("deck.beatgrid.set_downbeat", {}, "downbeat set")}>Downbeat</DeckButton>
-          <DeckButton label={`Tap the grid tempo, deck ${letter}`} command="deck.beatgrid.tap" reason={other} onClick={() => void run("deck.beatgrid.tap", { deck })}>Tap</DeckButton>
-          <DeckButton label={`Halve the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" reason={other} onClick={() => edit("deck.beatgrid.scale", { factor: 0.5 }, "halved")}>BPM ÷2</DeckButton>
-          <DeckButton label={`Double the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" reason={other} onClick={() => edit("deck.beatgrid.scale", { factor: 2 }, "doubled")}>BPM ×2</DeckButton>
-          <DeckButton label={`Reset the grid to the analysis, deck ${letter}`} command="deck.beatgrid.reset" reason={other} onClick={() => edit("deck.beatgrid.reset", {}, "reset to the analysis")}>Reset</DeckButton>
+          <DeckButton label={`Set the downbeat here, deck ${letter}`} command="deck.beatgrid.set_downbeat" params={{ deck }} reason={other} onClick={() => edit("deck.beatgrid.set_downbeat", {}, "downbeat set")}>Downbeat</DeckButton>
+          <DeckButton label={`Tap the grid tempo, deck ${letter}`} command="deck.beatgrid.tap" params={{ deck }} reason={other} onClick={() => void run("deck.beatgrid.tap", { deck })}>Tap</DeckButton>
+          <DeckButton label={`Halve the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" params={{ deck, factor: 0.5 }} reason={other} onClick={() => edit("deck.beatgrid.scale", { factor: 0.5 }, "halved")}>BPM ÷2</DeckButton>
+          <DeckButton label={`Double the grid tempo, deck ${letter}`} command="deck.beatgrid.scale" params={{ deck, factor: 2 }} reason={other} onClick={() => edit("deck.beatgrid.scale", { factor: 2 }, "doubled")}>BPM ×2</DeckButton>
+          <ResetButton deck={deck} reason={other} onReset={() => edit("deck.beatgrid.reset", {}, "reset to the analysis")} />
         </div>
         <DeckButton
           className="deck-grid-lock"
@@ -84,6 +100,31 @@ export function GridStrip({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot
         </DeckButton>
       </div>
     </section>
+  );
+}
+
+/**
+ * Reset throws away every edit of the grid and cannot be undone (the registry marks `deck.beatgrid.reset` not undoable), so it acts only
+ * after a hold (DESIGN.md, Hold to confirm); a short press says so in the hint bar.
+ */
+function ResetButton({ deck, reason, onReset }: { deck: DeckId; reason: string | null; onReset: () => void }) {
+  const say = useHint();
+  const letter = DECK_LETTER[deck];
+  const label = `Reset the grid to the analysis, deck ${letter}`;
+  if (reason) return <DeckButton label={label} command="deck.beatgrid.reset" params={{ deck }} reason={reason}>Reset</DeckButton>;
+  return (
+    <HoldButton
+      required
+      className="studio-button deck-button"
+      aria-label={label}
+      data-hint={`Hold to reset the grid of deck ${letter} to the analysis: this cannot be undone`}
+      data-command="deck.beatgrid.reset"
+      data-command-params={JSON.stringify({ deck })}
+      onConfirm={onReset}
+      onCancel={() => say(`Hold Reset to put deck ${letter}'s grid back to the analysis: this cannot be undone`)}
+    >
+      Reset
+    </HoldButton>
   );
 }
 

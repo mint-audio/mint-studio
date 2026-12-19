@@ -6,7 +6,7 @@ import { Icon } from "../../components/Icon";
 import { CRATE_NODE_MIME, LIBRARY_TRACKS_MIME, readDrag, type DraggedLibraryTracks } from "../../components/libraryDrag";
 import { ClockIcon, CrateIcon } from "./icons";
 import { sameNode, type LibraryNode } from "./model";
-import type { Loaded } from "./useLibraryData";
+import { hasAccount, type Loaded } from "./useLibraryData";
 
 export type TreeItem =
   | { readonly type: "heading"; readonly id: string; readonly label: string }
@@ -49,9 +49,9 @@ export interface SourceTreeProps {
 
 const HISTORY_ROOT = "history";
 
-const lifecycleWords = (plugin: PluginInfo, auth: AuthState | undefined): string => {
+export const lifecycleWords = (plugin: PluginInfo, auth: AuthState | undefined): string => {
   if (plugin.lifecycle === "ready" || plugin.lifecycle === "degraded") {
-    if (auth && auth.state !== "signed-in") return auth.state === "expired" ? "sign-in expired" : "signed out";
+    if (hasAccount(plugin) && auth && auth.state !== "signed-in") return auth.state === "expired" ? "sign-in expired" : "signed out";
     return plugin.lifecycle === "degraded" ? "degraded" : "ready";
   }
   return plugin.lifecycle;

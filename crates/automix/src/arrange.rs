@@ -81,6 +81,22 @@ impl Role {
             Role::Cut | Role::Opening => [(0.0, 0.0); 4],
         }
     }
+
+    /// `comes_in` for a song that plays its full mix: one lane, which rises over the whole change.
+    pub fn mix_comes_in(self, l: f64) -> (f64, f64) {
+        match self {
+            Role::Opening | Role::Cut | Role::Ending => (0.0, 0.0),
+            Role::Swap | Role::Tease | Role::Drop | Role::Fade => (0.0, l),
+        }
+    }
+
+    /// `goes_out` for a song that plays its full mix: one lane, which falls over the whole change.
+    pub fn mix_goes_out(self, l: f64) -> (f64, f64) {
+        match self {
+            Role::Opening | Role::Cut => (0.0, 0.0),
+            Role::Swap | Role::Tease | Role::Drop | Role::Fade | Role::Ending => (l, l),
+        }
+    }
 }
 
 /// What the choice of a change needs of one side.
@@ -89,6 +105,8 @@ pub struct Side<'a> {
     pub subject: Subject<'a>,
     pub shift: i64,
     pub mix_bpm: f64,
+    /// The song plays its stems; without them on both sides only a fade or a cut can join two songs.
+    pub stems: bool,
 }
 
 fn fit(a: &Side, b: &Side) -> Option<f64> {
@@ -149,7 +167,8 @@ pub fn ranked(from: &Side, to: &Side, before: Option<Role>, bold: Bold, rng: &mu
         bold,
     };
     let luck = [rng.jitter(0.04), rng.jitter(0.04), rng.jitter(0.04), rng.jitter(0.04)];
-    let mut roles = best_first(scores(&choice, before, luck));
+    let stems = from.stems && to.stems;
+    let mut roles = best_first(scores(&choice, before, luck).into_iter().filter(|(_, role)| stems || *role == Role::Fade).collect());
     roles.push(Role::Cut);
     roles
 }

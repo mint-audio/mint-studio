@@ -47,6 +47,36 @@ describe("Setup", () => {
     await user.click(await screen.findByRole("button", { name: "Use this output" }));
     expect(await screen.findByRole("button", { name: "Use this output" })).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // The choice is confirmed in words, and the reported latency says why it is longer than the buffer.
+    expect(await screen.findByText(/^Using .+: (shared|exclusive), \d+ frames\.$/)).toBeInTheDocument();
+  });
+
+  it("turns Local files on in place from the Music step, without leaving Setup", async () => {
+    const { user, services } = renderSetup();
+    await services.host.setPluginEnabled("org.mint.source.local-files", false);
+    await user.click(screen.getByRole("tab", { name: /Music/ }));
+    await user.click(await screen.findByRole("button", { name: "Turn on Local files" }));
+    expect(await screen.findByRole("button", { name: "Choose a folder…" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "2. Music folders" })).toBeInTheDocument();
+  });
+
+  it("takes each chip from the real state: a folder shared elsewhere is Done, a Done mark with songs left to analyse is not", async () => {
+    const { services } = renderSetup((all) => void all.documents.write("settings", "setup", JSON.stringify({ v: 1, marks: { analysis: "done" }, current: "output", dismissed: false })));
+    const flow = setupFlowFor(services);
+    await vi.waitFor(() => expect(flow.state.get().facts.unanalysed).not.toBeNull());
+    act(() => flow.state.update((state) => ({ ...state, facts: { ...state.facts, songs: 40, unanalysed: 38 } })));
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: /Analysis/ })).toHaveTextContent("38 to analyse"));
+    expect(screen.getByRole("tab", { name: /Music/ })).toHaveTextContent("To do");
+    await act(async () => { await services.host.grantFolder("org.mint.source.local-files"); });
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: /Music/ })).toHaveTextContent("Done"));
+  });
+
+  it("marks the controller step Done as soon as a mapping is pinned", async () => {
+    const { user } = renderSetup();
+    await user.click(screen.getByRole("tab", { name: /Controller/ }));
+    expect(screen.getByRole("tab", { name: /Controller/ })).toHaveTextContent("To do");
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Mapping" }), "org.mint.mapping.generic-2ch");
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: /Controller/ })).toHaveTextContent("Done"));
   });
 
   it("skips a step with a reason in its label, marks it Skipped and moves on", async () => {
@@ -138,7 +168,7 @@ describe("Setup", () => {
   it("starts the library analysis from its step and reports what it did", async () => {
     const { user } = renderSetup();
     await user.click(screen.getByRole("tab", { name: /Analysis/ }));
-    await user.click(screen.getByRole("button", { name: "Analyse new songs" }));
+    await user.click(screen.getByRole("button", { name: /^Analyse (new songs|\d+ songs?)$/ }));
     expect(await screen.findByText(/Every song is already analysed|Analysing \d+ songs|Analysed \d+ of \d+ songs/)).toBeInTheDocument();
   });
 
@@ -185,6 +215,18 @@ describe("Setup", () => {
     const { marks, dismissed } = flow.state.get().progress;
     expect(marks).toMatchObject({ output: "done", music: "skipped", analysis: "skipped", controller: "done" });
     expect(dismissed).toBe(true);
+  });
+
+  it("Finish leaves a running analysis unmarked, so its chip keeps its percent instead of reading Done", async () => {
+    const { user, services } = renderSetup();
+    const flow = setupFlowFor(services);
+    await vi.waitFor(() => expect(flow.state.get().loaded).toBe(true));
+    act(() => flow.state.update((state) => ({ ...state, analysis: { ...state.analysis, phase: "running", total: 100, done: 2, since: { at: performance.now(), done: 0 } } })));
+    await user.click(screen.getByRole("tab", { name: /Controller/ }));
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(flow.state.get().progress.marks.analysis).toBeUndefined();
+    expect(screen.getByRole("tab", { name: /Analysis/ })).toHaveTextContent("2%");
   });
 
   it("closes with Finish later and remembers that first run should not open it again", async () => {

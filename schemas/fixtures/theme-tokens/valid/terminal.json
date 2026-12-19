@@ -4,5 +4,5 @@
     "bg": "#050803", "surface": "#050803", "elevated": "#101a0b", "hover": "#1c3012", "line": "#2f5a22",
     "text": "#b6ff9c", "muted": "#73b95d", "accent": "#7dff57", "ink": "#04140a", "danger": "#ffb02e"
   },
-  "font": "terminal", "heading": "terminal", "roundness": 0, "textSize": 1.2, "iconWeight": 1.5
+  "font": "terminal", "heading": "terminal", "roundness": 0, "textSize": 1.1, "iconWeight": 1.5
 }

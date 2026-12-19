@@ -5,7 +5,7 @@ import { EngineGate } from "../../components/EngineGate";
 import { Icon } from "../../components/Icon";
 import { usePalette } from "../../components/palette";
 import { PanelBody } from "../../components/PanelBody";
-import { useServices, useStore, useStudio } from "../../services";
+import { useServices, useStore } from "../../services";
 import { useHint } from "../../shell/hints";
 import { useLaneDecks, useWorkspaceMode } from "../../workspace/useProfile";
 import { preferencesFor } from "../settings/preferences";
@@ -37,19 +37,12 @@ function readParams(params: unknown): WaveformsParams {
 }
 
 /**
- * Each lane's size. Booth reserves equal lanes per deck count, loaded or not, so loading or ejecting a deck mid-mix moves nothing
- * (DESIGN.md, Fixed positions). Studio prepares: an empty deck is a one-line drop strip, a lane with a song grows, and the focused deck's
- * lane gets three times the height of the others or, with Focus lane on, all of it while the others shrink to strips.
+ * Each lane's size. Every visible deck keeps an equal lane, loaded or not, so loading or ejecting a deck moves nothing and every lane is
+ * tall enough to beat-match against (DESIGN.md, Fixed positions; `studio-2`: two lanes of 72–104 each). Studio's Focus lane gives the
+ * focused deck's lane the row and shrinks the others to strips, for checking a beat grid against the kicks.
  */
-function laneSizes(lanes: readonly DeckId[], loaded: string, focused: DeckId, booth: boolean, focusLane: boolean): readonly LaneSize[] {
-  if (booth) return lanes.map(() => ({ strip: false, weight: 1 }));
-  const full = lanes.filter((_, at) => loaded[at] === "1").length;
-  return lanes.map((deck, at) => {
-    if (loaded[at] !== "1") return { strip: true, weight: 0 };
-    if (full < 2) return { strip: false, weight: 1 };
-    if (focusLane) return { strip: deck !== focused, weight: 1 };
-    return { strip: false, weight: deck === focused ? 3 : 1 };
-  });
+export function laneSizes(lanes: readonly DeckId[], focused: DeckId, focusLane: boolean): readonly LaneSize[] {
+  return lanes.map((deck) => ({ strip: focusLane && deck !== focused, weight: 1 }));
 }
 
 /** Wheel notches (in `deltaY`) per Booth zoom step. */
@@ -76,9 +69,8 @@ export function WaveformsPanel({ params, api }: Partial<IDockviewPanelProps<Wave
   const body = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const [toolIndex, setToolIndex] = useState(0);
-  const loaded = useStudio((state) => lanes.map((deck) => (state.decks[deck].stage === "empty" ? "0" : "1")).join(""));
   const focusLane = !booth && settings.focusLane === true;
-  const grid = laneGrid(layout, laneSizes(lanes, loaded, zoomDeck, booth, focusLane));
+  const grid = laneGrid(layout, laneSizes(lanes, zoomDeck, focusLane));
 
   const save = (next: WaveformsParams) => {
     setSettings(next);

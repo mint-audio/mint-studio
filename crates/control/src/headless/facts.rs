@@ -2,7 +2,7 @@
 //! suggestions, suggestion chains and planned sets (docs/control.md `library.suggest`, `crate.build`, `set.plan`;
 //! docs/automix.md).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use mint_studio_analysis::types::{Mode as AnalysisMode, Section as AnalysisSection};
 use mint_studio_analysis::{beat_grid, effective as apply_override, AnalysisResult, Override};
@@ -294,6 +294,23 @@ pub(super) fn arrangement_tracks(backend: &HeadlessBackend, ops: &dyn Ops, arran
         let mut track = placeable(backend, ops, &held.uid)?;
         track.track = song.track.clone();
         out.push(track);
+    }
+    Ok(out)
+}
+
+/// The decoded file of each full-mix song (no `model_id`) by track hash, for `CompileOptions.mix_files`
+/// (docs/automix.md, Full-mix songs): a song whose track has no local file is `source_unavailable`.
+pub(super) fn mix_files(ops: &dyn Ops, arrangement: &Arrangement) -> BackendResult<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for song in arrangement.songs.iter().filter(|s| s.model_id.is_none()) {
+        if out.contains_key(&song.track_hash) {
+            continue;
+        }
+        let held: LibraryTrack = input(Domain::Library, ops.call("tracks_lookup", json!({"content_hash": song.track_hash}))?)?;
+        let path = super::stems::local_file(&held).ok_or_else(|| {
+            BackendError::owner(Domain::Library, "source_unavailable", format!("{} plays its full mix but has no local file; tracks of other sources play in the app", held.meta.title))
+        })?;
+        out.insert(song.track_hash.clone(), path);
     }
     Ok(out)
 }

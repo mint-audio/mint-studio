@@ -1,12 +1,12 @@
 //! The library in the app shell (docs/library.md): the handle opened at start, its events, the checks on every path the
 //! webview names, the source scans the shell drives page by page, artwork, and the shell's side of rekordbox exchange
 //! and "Export for club" (`Host`).
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use mint_studio_library::{
-    BeatGrid, ClipRef, ClipsAddCaptured, ClipsImport, ClubExport, EnsureTrack, ErrorCode, EventError, FileFacts, GridClear, Host, JobArg, JobState, Library, LibraryError, LibraryEvent, Located, LookupTrack,
+    BeatGrid, ClipRef, ClipsAddCaptured, ClipsImport, ClubExport, EnsureTrack, ErrorCode, EventError, FileFacts, Grid, GridClear, GridSaveDeck, Host, JobArg, JobState, Library, LibraryError, LibraryEvent, Located, LookupTrack,
     OpenOptions, Page, RekordboxExport, RekordboxImport, Relocate, RenderEdit, ScanFail, ScanItem, ScanPage, ScanStart, ScanStarted, SourceAvailability, SourceTrack, StemsInfo, Subscription, Track,
     TrackArg, Uids, FILE_PLUGIN,
 };
@@ -18,6 +18,8 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 
 use crate::analysis_service::AnalysisService;
+use crate::control::jobs::{timeline_seconds, track_script, Material};
+use crate::live::Live;
 use crate::picks::{within, Picks};
 use crate::plugins::PluginService;
 
@@ -92,12 +94,17 @@ pub struct Deps {
     pub analysis: Arc<AnalysisService>,
     pub cache_dir: PathBuf,
     pub models_dir: PathBuf,
+    /// The default recordings folder: the user may see its files and point the engine back at it.
+    pub recordings: PathBuf,
     pub runtime: Handle,
+    /// The live engine, whose offline export renders the club export's edits.
+    pub live: Live,
 }
 
 pub struct LibraryService {
     library: Result<Library>,
     root: PathBuf,
+    recordings: PathBuf,
     picks: Picks,
     /// Capture paths handed out by `incoming_path` and not yet registered.
     captures: Mutex<HashSet<PathBuf>>,
@@ -105,6 +112,10 @@ pub struct LibraryService {
     analysis: Arc<AnalysisService>,
     runtime: Handle,
     recovered: Arc<Mutex<Option<LibraryEvent>>>,
+    /// By track uid, the stored grid as it was before the deck edits saved as they happen (`grid_save_deck` from the
+    /// webview on each `deck.beatgrid.changed`) and not yet committed by `deck.beatgrid.save`: what undoing that save
+    /// puts back.
+    deck_grid_baselines: Mutex<HashMap<String, Option<Grid>>>,
     _events: Option<Subscription>,
 }
 
@@ -120,6 +131,7 @@ impl LibraryService {
                 cache_dir: deps.cache_dir.clone(),
                 models_dir: deps.models_dir.clone(),
                 runtime: deps.runtime.clone(),
+                live: deps.live.clone(),
             }));
             let held = recovered.clone();
             library.subscribe(move |event| {
@@ -132,12 +144,14 @@ impl LibraryService {
         LibraryService {
             library: opened,
             root,
+            recordings: deps.recordings,
             picks: Picks::default(),
             captures: Mutex::default(),
             plugins: deps.plugins,
             analysis: deps.analysis,
             runtime: deps.runtime,
             recovered,
+            deck_grid_baselines: Mutex::default(),
             _events: events,
         }
     }
@@ -149,6 +163,13 @@ impl LibraryService {
 
     pub fn handle(&self) -> Option<&Library> {
         self.library.as_ref().ok()
+    }
+
+    /// A track's audio as a local file: a file location as it is, a source track through its plugin's resolve cache.
+    pub fn audio_file(&self, track: &Track) -> std::result::Result<PathBuf, String> {
+        let location = crate::tracks::location(track).ok_or_else(|| format!("{} has no available location", track.meta.title))?;
+        tauri::async_runtime::block_on(crate::tracks::resolve(&self.plugins, self.handle(), &location.plugin_id, &location.track_id))
+            .map_err(|e| e["message"].as_str().unwrap_or("the audio could not be resolved").to_owned())
     }
 
     pub fn picks(&self) -> &Picks {
@@ -250,6 +271,29 @@ impl LibraryService {
 
     // Grids
 
+    /// `grid_save_deck` of a deck edit as it happens. The first one since the last committed save keeps the stored grid
+    /// it replaces as the track's baseline.
+    pub fn grid_save_deck(&self, input: &GridSaveDeck) -> Result<Option<Grid>> {
+        let library = self.library()?;
+        let mut baselines = self.deck_grid_baselines.lock().unwrap_or_else(|p| p.into_inner());
+        if !baselines.contains_key(&input.track) {
+            let stored = library.grid_get(&TrackArg { track: input.track.clone() })?;
+            baselines.insert(input.track.clone(), stored);
+        }
+        library.grid_save_deck(input)
+    }
+
+    /// The stored grid of `track` before its deck edits that no `deck.beatgrid.save` has committed yet; `None` when no
+    /// deck edit was saved since.
+    pub fn deck_grid_baseline(&self, track: &str) -> Option<Option<Grid>> {
+        self.deck_grid_baselines.lock().unwrap_or_else(|p| p.into_inner()).get(track).cloned()
+    }
+
+    /// Forgets `track`'s baseline: its stored grid was committed or replaced on purpose.
+    pub fn commit_deck_grid(&self, track: &str) {
+        self.deck_grid_baselines.lock().unwrap_or_else(|p| p.into_inner()).remove(track);
+    }
+
     /// `grid_clear`. Without `beat_grid` the shell supplies the analysis grid of the track's audio (null when analysis
     /// has none), on which the library recomputes cue beats.
     pub fn grid_clear(&self, input: &Value) -> Result<mint_studio_library::Empty> {
@@ -338,18 +382,20 @@ impl LibraryService {
         serde_json::from_str(&text).map_err(|e| error(ErrorCode::Corrupt, format!("{path}: {e}")))
     }
 
-    /// A path the user may see in the file manager: the library, something chosen, or a source's granted folder.
+    /// A path the user may see in the file manager: the library, the default recordings folder, something chosen, or a
+    /// source's granted folder.
     pub fn check_reveal(&self, path: &str) -> Result<PathBuf> {
         let file = Path::new(path);
         let granted = || self.plugins.registry().list().iter().flat_map(|p| self.granted(&p.id)).any(|root| within(file, &root));
-        if !(within(file, &self.root) || self.picks.known(file) || granted()) {
-            return Err(invalid(format!("{path} is not in the library, a folder you chose or a granted folder")));
+        if !(within(file, &self.root) || within(file, &self.recordings) || self.picks.known(file) || granted()) {
+            return Err(invalid(format!("{path} is not in the library, the recordings folder, a folder you chose or a granted folder")));
         }
         crate::picks::canonical(file).filter(|p| p.exists()).ok_or_else(|| error(ErrorCode::NotFound, format!("{path} does not exist")))
     }
 
     /// The file paths of an engine command (and of the commands in an `export.start` script) are the library's or the
-    /// user's: captures where `incoming_path` said, clips from the clip store, recordings and exports where the user chose.
+    /// user's: captures where `incoming_path` said, clips from the clip store, recordings and exports where the user chose
+    /// (or, for recordings, the default folder).
     pub fn check_engine_command(&self, command: &Value) -> std::result::Result<(), String> {
         let text = |v: &Value| v.as_str().map(PathBuf::from);
         match command["cmd"].as_str() {
@@ -368,8 +414,8 @@ impl LibraryService {
             }
             Some("record.configure") => {
                 if let Some(dir) = text(&command["directory"]) {
-                    if !self.picks.folder(&dir) {
-                        return Err(format!("{} is not a folder you chose", dir.display()));
+                    if !(self.picks.folder(&dir) || dir == self.recordings) {
+                        return Err(format!("{} is not a folder you chose or the default recordings folder", dir.display()));
                     }
                 }
             }
@@ -450,8 +496,7 @@ impl LibraryService {
     /// Local folder sources with `index` are kept in the library without being asked; remote ones only on demand.
     fn auto_scanned(&self, plugin_id: &str) -> bool {
         let registry = self.plugins.registry();
-        let folder = registry.manifest(plugin_id).and_then(|m| m.source).is_some_and(|s| matches!(s.auth, SourceAuth::Folder { .. }));
-        folder && check_indexed(registry, plugin_id).is_ok()
+        is_folder_source(registry, plugin_id) && check_indexed(registry, plugin_id).is_ok()
     }
 
     async fn set_available(&self, plugin_id: &str, available: bool) -> Result<()> {
@@ -489,7 +534,7 @@ impl LibraryService {
             }
         }
         let first = PageIn { tracks, removed, reset: false, watermark: Some(since) };
-        submit_page(&library, &started.job, plugin_id, first, true).await;
+        submit_page(&library, &registry, &started.job, plugin_id, first, true).await;
         Ok(())
     }
 
@@ -534,6 +579,30 @@ async fn fail_scan(library: &Library, job: &str, failure: LibraryError) {
     }
 }
 
+/// A source whose tracks are files in folders the user granted (manifest `auth.kind: folder`).
+fn is_folder_source(registry: &Registry, plugin_id: &str) -> bool {
+    registry.manifest(plugin_id).and_then(|m| m.source).is_some_and(|s| matches!(s.auth, SourceAuth::Folder { .. }))
+}
+
+/// The local file of a track of a folder source (Local files), for `tracks_ensure` on a deck load or crate add, as a
+/// scan gives it; `None` for other sources and for a track that does not resolve to a file.
+pub async fn folder_track_file(registry: &Registry, plugin_id: &str, track_id: &str) -> Option<FileFacts> {
+    if !is_folder_source(registry, plugin_id) {
+        return None;
+    }
+    scanned_file(registry, plugin_id, track_id).await
+}
+
+/// The local file of a folder source's scanned track (docs/library.md, Locations: the source's `fileSize` and a
+/// file-kind `track.resolve`), so the library keeps its path. The host has checked the path lies in the source's granted
+/// folders. A track that resolves otherwise, or not at all, is stored without one.
+async fn scanned_file(registry: &Registry, plugin_id: &str, track_id: &str) -> Option<FileFacts> {
+    let resolved = registry.call(plugin_id, "track.resolve", serde_json::json!({"id": track_id})).await.ok()?;
+    let path = resolved["path"].as_str().filter(|_| resolved["kind"] == "file")?;
+    let size_bytes = std::fs::metadata(path).ok().filter(|m| m.is_file())?.len();
+    Some(FileFacts { path: path.to_owned(), size_bytes })
+}
+
 /// One source page before it is cut to the library's page limits.
 struct PageIn {
     tracks: Vec<PluginTrack>,
@@ -544,11 +613,13 @@ struct PageIn {
 
 /// Hands one source page to the library, in as many `scan_page` calls as its limits need; the last carries the
 /// watermark. Answers whether the scan goes on (`running`); a stop has already ended the job.
-async fn submit_page(library: &Library, job: &str, plugin_id: &str, page: PageIn, first: bool) -> bool {
+async fn submit_page(library: &Library, registry: &Registry, job: &str, plugin_id: &str, page: PageIn, first: bool) -> bool {
+    let folder = is_folder_source(registry, plugin_id);
     let mut items = Vec::with_capacity(page.tracks.len());
     for track in page.tracks {
+        let file = if folder { scanned_file(registry, plugin_id, &track.id).await } else { None };
         match source_track(track) {
-            Ok(track) => items.push(ScanItem { track, file: None }),
+            Ok(track) => items.push(ScanItem { track, file }),
             Err(e) => {
                 fail_scan(library, job, LibraryError::new(e.code, format!("{plugin_id}: {}", e.message))).await;
                 return false;
@@ -608,7 +679,7 @@ async fn drive_scan(library: &Library, registry: &Registry, plugin_id: &str, sta
         }
         full |= page.reset;
         let input = PageIn { tracks: page.tracks, removed: page.removed, reset: page.reset, watermark: page.watermark };
-        if !submit_page(library, job, plugin_id, input, first).await {
+        if !submit_page(library, registry, job, plugin_id, input, first).await {
             return;
         }
         first = false;
@@ -630,6 +701,7 @@ struct ShellHost {
     cache_dir: PathBuf,
     models_dir: PathBuf,
     runtime: Handle,
+    live: Live,
 }
 
 impl Host for ShellHost {
@@ -671,10 +743,28 @@ impl Host for ShellHost {
         ids.into_iter().find_map(|id| cache.lookup(content_hash, id)).map(|meta| StemsInfo { model_id: meta.model_id, sample_rate: meta.sample_rate })
     }
 
-    /// The engine has no offline edit-list render (`edit_list` is not in its `hello.features`), so every rendered edit is
-    /// skipped `render_failed` and the export goes on.
+    /// The edit list rendered by the engine's offline export, as `export.track` renders one: from the track's stems when
+    /// given, else from the full mix of its copied file at the analysis decode rate; 16-bit for CDJs.
     fn render_edit(&self, request: &RenderEdit) -> std::result::Result<(), LibraryError> {
-        Err(LibraryError::new(ErrorCode::IoFailed, format!("edit list {} cannot be rendered: the engine does not offer edit_list", request.edit_list.uid)))
+        let (material, rate) = match &request.stems {
+            Some(stems) => (Material::Stems(stems.model_id.clone()), stems.sample_rate),
+            None => {
+                let analysis = self.analysis.result(&request.content_hash, false, None).map_err(|e| LibraryError::new(ErrorCode::IoFailed, e.message))?;
+                let analysis = analysis.ok_or_else(|| LibraryError::new(ErrorCode::NotFound, "the track has no stems and has not been analysed, so its full mix has no known sample rate"))?;
+                (Material::Mix(request.source.clone()), analysis.decode_sample_rate)
+            }
+        };
+        let grid = &request.beat_grid;
+        let seconds = timeline_seconds(&grid.beats, grid.bpm, &request.edit_list.regions);
+        let frames = (seconds * f64::from(rate)).ceil() as u64;
+        let grid = serde_json::to_value(grid).map_err(|e| LibraryError::new(ErrorCode::IoFailed, e.to_string()))?;
+        let track = serde_json::json!({"plugin_id": mint_studio_library::FILE_PLUGIN, "track_id": request.source.to_string_lossy()});
+        let script = track_script(track, &request.content_hash, &material, Some(grid), Some(&request.edit_list.regions));
+        let command = serde_json::json!({
+            "cmd": "export.start", "export_id": format!("edit-{}", request.edit_list.uid), "path": request.output.to_string_lossy(), "format": "wav",
+            "sample_rate": rate, "bit_depth": 16, "duration_frames": frames, "script": script,
+        });
+        self.live.export(command, Box::new(|_| {}), &|| false).map(drop).map_err(|e| LibraryError::new(ErrorCode::IoFailed, format!("{}: {}", e.code, e.message)))
     }
 }
 

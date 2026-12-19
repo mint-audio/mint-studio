@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 
 use mint_studio_control::{Domain, ErrorBody, ErrorCode, Registry, Request};
 
-use crate::cli::{BuildArgs, Cli, Command, CrateCommand, LibraryCommand, SetCommand, StemsCommand, TrackCommand};
+use crate::cli::{BuildArgs, Cli, Command, CrateCommand, LibraryCommand, SetCommand, SourceCommand, StemsCommand, TrackCommand};
 use crate::resolve::{self, is_uid};
 use crate::session::{data_dir, Session};
 
@@ -108,6 +108,16 @@ fn dispatch(session: &mut Session, command: Command) {
             }
         }
         Command::Stems(sub) => stems(session, sub),
+        Command::Source(sub) => {
+            let (command, plugin_id, dir) = match sub {
+                SourceCommand::Grant { plugin_id, dir } => ("library.source.grant", plugin_id, dir),
+                SourceCommand::Revoke { plugin_id, dir } => ("library.source.revoke", plugin_id, dir),
+            };
+            let answered = session.call(command, json!({"plugin_id": plugin_id, "path": resolve::absolute(&dir)}));
+            if command == "library.source.grant" && answered.is_some_and(|a| a["enabled"] == json!(false)) {
+                session.note(&format!("{plugin_id} is off, so it does not read the folder yet: turn it on in the app, under Settings > Plugins."));
+            }
+        }
         Command::Suggest(args) => {
             let track = match &args.track {
                 Some(raw) => match tracks_or_refuse(session, "library.suggest", std::slice::from_ref(raw), false) {
@@ -146,7 +156,7 @@ fn dispatch(session: &mut Session, command: Command) {
                 },
                 None => None,
             };
-            session.call(
+            let rendered = session.call(
                 "export.track",
                 params(&[
                     ("track", Some(json!(track))),
@@ -156,6 +166,9 @@ fn dispatch(session: &mut Session, command: Command) {
                     ("bit_depth", args.bits.and_then(|b| b.parse::<u64>().ok()).map(Value::from)),
                 ]),
             );
+            if rendered.is_some_and(|r| r["stems"] == json!(false)) {
+                session.note("Rendered from the full mix: the track has no stems, and no stem model and runtime are installed to make them. Run `mint stems setup` to render from stems.");
+            }
         }
         Command::Run { command, dry_run } => run_one(session, &command, dry_run),
         Command::Script { file } => script(session, &file),
@@ -525,6 +538,12 @@ fn stems(session: &mut Session, sub: StemsCommand) {
                 if session.call("stems.setup.consent", json!({"asset": step["asset"], "spdx": spdx})).is_none() {
                     return;
                 }
+            }
+            if plan["steps"].as_array().into_iter().flatten().any(|step| step["state"] == json!("blocked")) {
+                // The plan's response (printed above) says why each blocked step cannot run.
+                session.note("Nothing was installed: a step is blocked (see the plan above). Resolve it, then run `mint stems setup` again.");
+                session.fail(1);
+                return;
             }
             session.call("stems.setup.install", request);
         }

@@ -86,7 +86,6 @@ function OpenSetup() {
 
 /** The banner of a deck that plays its full mix: the split's progress, the switch to stems, or what keeps it from splitting. */
 function MixBanner({ deck, view, split, block }: { deck: DeckId; view: Extract<RackView, { kind: "mix" }>; split: MixSplit; block: SplitBlock }) {
-  const playing = useStudio((state) => state.decks[deck].transport.playing);
   const hasTrack = useStudio((state) => state.decks[deck].track !== null && state.decks[deck].pluginId !== null);
   const letter = DECK_LETTER[deck]!;
   if (view.split) {
@@ -97,13 +96,13 @@ function MixBanner({ deck, view, split, block }: { deck: DeckId; view: Extract<R
       </div>
     );
   }
+  // A finished split attaches at once, playing or paused; this shows only while that switch is under way or after the engine refused it.
   if (split.done) {
-    const why = playing ? `Pause deck ${letter} to switch: audio is never swapped under a playing deck.` : null;
     return (
       <div className="rack-banner" data-tone="accent">
         <p className="rack-banner-title">Stems are ready</p>
-        <p className="rack-banner-detail">{why ?? `Deck ${letter} is paused: switching loads its stems now.`}</p>
-        <button type="button" className="studio-button studio-button-primary" aria-disabled={why !== null || undefined} data-hint={why ?? `Load deck ${letter} again from its stems`} onClick={() => { if (!why) split.switchToStems(); }}>
+        <p className="rack-banner-detail">{`Deck ${letter} switches to them in place, without a pause or a jump. If it did not, switch again.`}</p>
+        <button type="button" className="studio-button studio-button-primary" data-hint={`Attach the stems to deck ${letter} where it plays`} onClick={split.switchToStems}>
           Switch to stems
         </button>
       </div>

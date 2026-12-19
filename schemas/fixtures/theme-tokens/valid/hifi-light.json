@@ -2,9 +2,9 @@
   "name": "Hi-Fi",
   "colors": {
     "bg": "#efe6d4", "surface": "#f7f0e2", "elevated": "#e7dbc3", "hover": "#dccdaf", "line": "#c3ae88",
-    "text": "#2a1a0e", "muted": "#644c35", "accent": "#9A3B12", "ink": "#fff6e6", "danger": "#a1260f"
+    "text": "#2a1a0e", "muted": "#644c35", "accent": "#80310F", "ink": "#fff6e6", "danger": "#950f26"
   },
-  "stems": { "voice": "#9a3b12", "drums": "#2a6f8f", "bass": "#5a3a8f", "rest": "#644c35" },
+  "stems": { "voice": "#80310f", "drums": "#2a6f8f", "bass": "#5a3a8f", "rest": "#644c35" },
   "font": "serif", "heading": "serif", "roundness": 0.5, "iconWeight": 1.75,
   "css": ".studio-deck { letter-spacing: 0.01em; }"
 }

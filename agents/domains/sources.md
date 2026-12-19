@@ -28,14 +28,14 @@
 - **Depended on by:** [`ui`](ui.md)
 - **Read before editing:** [docs/plugin-api.md](../../docs/plugin-api.md)
 
-### Owned files (50)
+### Owned files (51)
 
 - `plugins/local-files/` `.gitignore`, `.npmrc`, `README.md`, `manifest.json`, `package-lock.json`, `package.json`, `tsconfig.json`
 - `plugins/local-files/src/` `library.ts`, `paths.ts`, `server.ts`, `store.ts`, `tags.ts`, `watch.ts`
 - `plugins/local-files/test/` `bench.ts`, `fixture.ts`, `index.test.ts`, `local-files.test.ts`
 - `plugins/mint/` `.npmrc`, `README.md`, `manifest.json`, `package-lock.json`, `package.json`, `tsconfig.json`
 - `plugins/mint/src/` `audio.ts`, `client.ts`, `library.ts`, `server.ts`, `wire.ts`
-- `plugins/mint/test/` `host-sim.ts`, `mint.test.ts`, `mock-mint.ts`
+- `plugins/mint/test/` `host-sim.ts`, `mint.test.ts`, `mock-mint.ts`, `wire.test.ts`
 - `plugins/mint/test/fixtures/` `items.json`, `likes-0.json`, `likes-1.json`, `me.json`, `playlist-bbbbbbbb-0000-4000-8000-000000000001-0.json`, `playlist-bbbbbbbb-0000-4000-8000-000000000001-1.json`, `playlist-bbbbbbbb-0000-4000-8000-000000000002-0.json`, `playlists.json`, `search-all-0.json`, `search-all-1.json`, `search-tone-0.json`
 - `plugins/test-host/` `.npmrc`, `package-lock.json`, `package.json`, `tsconfig.json`
 - `plugins/test-host/src/` `index.ts`

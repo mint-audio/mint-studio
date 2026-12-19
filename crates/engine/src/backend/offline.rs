@@ -24,7 +24,7 @@ impl OutputBackend for Offline {
             fallback_from: None,
             realtime_priority: false,
         };
-        Ok(Box::new(OfflineStream { render: render(request.sample_rate, false)?, info }))
+        Ok(Box::new(OfflineStream { render: render(request.sample_rate, super::Pace::Offline)?, info }))
     }
 
     fn devices(&self) -> Vec<Device> {

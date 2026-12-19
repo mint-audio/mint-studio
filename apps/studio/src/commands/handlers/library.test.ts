@@ -56,6 +56,29 @@ describe("library and stems handlers (the browser's executor)", () => {
       .toMatchObject({ ok: false, error: { domain: "stems", domain_code: "model_missing" } });
   });
 
+  it("stems.setup.install installs the plan in order, each to its terminal event, then benchmarks; a licence still to accept stops it", async () => {
+    const services = await started();
+    services.mock.setup.setDemoState("not_installed");
+    const refused = await services.commands.run("stems.setup.install", { analysis: true });
+    expect(refused).toMatchObject({ ok: false, error: { code: "failed", domain: "stems", domain_code: "license_unverified" } });
+    const response = await services.commands.run("stems.setup.install", {});
+    expect(response).toMatchObject({ ok: true, result: { model_id: "htdemucs", first_run: { model_id: "htdemucs", selected: { provider: "cuda" } } } });
+    const { installed } = (response as { result: { installed: { asset: { id: string }; event: { type: string; asset: { id: string } } }[] } }).result;
+    const plan = await services.setup.plan({ analysis: false });
+    expect(installed.map((one) => one.asset.id)).toEqual(plan.steps.map((step) => step.asset.id));
+    expect(installed.every((one) => one.event.type === "provision.done" && one.event.asset.id === one.asset.id)).toBe(true);
+  });
+
+  it("stems.setup.import answers the import's terminal event, and a file that is not the model fails with the provisioner's code", async () => {
+    const services = await started();
+    services.mock.setup.setDemoState("not_installed");
+    const asset = { kind: "model", id: "htdemucs" };
+    expect(await services.commands.run("stems.setup.import", { asset, path: "/home/dj/htdemucs.onnx" }))
+      .toMatchObject({ ok: true, result: { asset, event: { type: "provision.done", asset, already_installed: false } } });
+    expect(await services.commands.run("stems.setup.import", { asset, path: "/home/dj/notes.txt" }))
+      .toMatchObject({ ok: false, error: { domain: "stems", domain_code: "checksum_mismatch" } });
+  });
+
   it("export.track renders a track in the browser as a mock job and answers the render report", async () => {
     const services = await started();
     const track = await libraryTrack(services);

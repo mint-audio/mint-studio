@@ -1,5 +1,5 @@
 //! Automix: plans an arrangement from prepared tracks, compiles it to engine commands and feeds them to the engine in a rolling window.
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use mint_studio_automix::{compile, plan, validate, Arrangement, At, CompileOptions, Diagnostic, Error, Playback, Request, ScheduledCommand, Severity};
@@ -49,8 +49,19 @@ pub fn check(arrangement: Value, tracks: Value, sample_rate: u32) -> Result<Vec<
 }
 
 pub fn parse_set(arrangement: Value, tracks: Value) -> Result<(Arrangement, Vec<mint_studio_automix::Track>), AutomixError> {
-    let bad = |e: serde_json::Error| AutomixError { code: "invalid_request", message: e.to_string(), diagnostics: Vec::new() };
-    Ok((serde_json::from_value(arrangement).map_err(bad)?, serde_json::from_value(tracks).map_err(bad)?))
+    Ok((parse_arrangement(arrangement)?, parse_tracks(tracks)?))
+}
+
+fn bad_request(e: serde_json::Error) -> AutomixError {
+    AutomixError { code: "invalid_request", message: e.to_string(), diagnostics: Vec::new() }
+}
+
+pub fn parse_arrangement(arrangement: Value) -> Result<Arrangement, AutomixError> {
+    serde_json::from_value(arrangement).map_err(bad_request)
+}
+
+fn parse_tracks(tracks: Value) -> Result<Vec<mint_studio_automix::Track>, AutomixError> {
+    serde_json::from_value(tracks).map_err(bad_request)
 }
 
 struct Queued {
@@ -119,9 +130,10 @@ impl Automix {
     }
 
     /// Compiles the arrangement for live playback and queues its commands; the pump sends them as room allows.
-    pub fn apply(&self, arrangement: Value, tracks: Value, sample_rate: u32, load_lead_ms: Option<f64>) -> Result<Value, AutomixError> {
-        let (arrangement, tracks) = parse_set(arrangement, tracks)?;
-        let mut options = CompileOptions::new(sample_rate, Playback::Live);
+    /// `mix_files` holds the decoded file of each full-mix song (docs/automix.md, Full-mix songs).
+    pub fn apply(&self, arrangement: Arrangement, tracks: Value, mix_files: BTreeMap<String, String>, sample_rate: u32, load_lead_ms: Option<f64>) -> Result<Value, AutomixError> {
+        let (arrangement, tracks) = (arrangement, parse_tracks(tracks)?);
+        let mut options = CompileOptions { mix_files, ..CompileOptions::new(sample_rate, Playback::Live) };
         if let Some(lead) = load_lead_ms {
             options.load_lead_ms = lead;
         }
@@ -258,7 +270,7 @@ mod tests {
         let arrangement = plan_request(request.clone()).unwrap();
         assert!(arrangement["songs"].as_array().unwrap().len() >= 2);
         let automix = Automix::default();
-        let result = automix.apply(arrangement, request["tracks"].clone(), 44_100, None).unwrap();
+        let result = automix.apply(parse_arrangement(arrangement).unwrap(), request["tracks"].clone(), BTreeMap::new(), 44_100, None).unwrap();
         assert!(result["commands"].as_u64().unwrap() > 10);
         assert_eq!(automix.status()["active"], true);
     }

@@ -13,7 +13,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: var(--studio-space-3); min-height: 2.5rem;
   padding: 0 var(--studio-space-2) 0 var(--studio-space-6); background: var(--studio-bg); border-bottom: 1px solid var(--panel-edge);
 }
-.side-sheet-title { margin: 0; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
+.side-sheet-title { margin: 0; font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--studio-muted); }
 .side-sheet-head .icon-button { width: 2rem; min-height: 2rem; }
 .side-sheet-body { min-height: 0; }
 .side-sheet-body > .panel-body { height: 100%; }

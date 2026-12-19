@@ -9,7 +9,7 @@ Contract owner: `analysis`. Status: **Contract v1 (reviewed: no)**. Plan: [ADR 0
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | `1`. Another value is not read; the track is re-analysed. |
-| `analysis_version` | Integer, the crate's `ANALYSIS_VERSION` when written (`5` today). Bumped whenever any output for the same PCM and models changes. |
+| `analysis_version` | Integer, the crate's `ANALYSIS_VERSION` when written (`7` today). Bumped whenever any output for the same PCM and models changes. |
 | `track_hash` | The stems cache hash: SHA-256 of the decoded interleaved f32 PCM, exactly `DecodedTrack.track_hash` from `audio::decode_track`. |
 | `decode_sample_rate`, `duration_seconds` | Of the decoded PCM. |
 | `analysed_at` | RFC 3339 UTC. |
@@ -41,7 +41,7 @@ The DSP grid takes `mix::analysis`'s metre as it is: 3 or 4 beats per bar and it
 
 ### No grid is not a failure
 
-A track gets `grid: null`, `bpm: null`, `sections: []` when it is shorter than 8 s, when no onsets are found, or when the tracker yields fewer than two beats. `key` is `null` under 8 s, when fewer than three pitch classes sound, when exactly three sound that are not a root-position major or minor triad (its root the loudest class), or when no key stands out. A lone root-position triad is that triad's key at confidence 0.08, the lowest a key is given. Loudness, energy and the mix waveform are always produced. Consumers:
+A track gets `grid: null`, `bpm: null`, `sections: []` when it is shorter than 8 s, when no onsets are found, or when the tracker yields fewer than two beats. `key` is `null` under 8 s, when fewer than three pitch classes sound, when exactly three sound that are not a root-position major or minor triad (its root the loudest class), or when no key stands out. When the two best keys are a relative major and minor and the track has a grid, the first bar of every 8-bar phrase decides between them (minor root against major fifth); it decides only with a clarity of at least 0.25, and the key's confidence is then its margin over the best key outside the pair times that clarity; with less clarity the pair counts as no key standing out. A lone root-position triad is that triad's key at confidence 0.08, the lowest a key is given. Loudness, energy and the mix waveform are always produced. Consumers:
 
 | Consumer | With `grid: null` |
 | --- | --- |
@@ -109,7 +109,7 @@ Total size `32 + lanes × (detail_bins + overview_bins)`; a file of another size
 ## Rust API
 
 ```rust
-pub const ANALYSIS_VERSION: u32;                  // 5
+pub const ANALYSIS_VERSION: u32;                  // 6
 pub enum Input { Path { path: PathBuf, track_hash: Option<String> }, Decoded(Arc<DecodedTrack /* stems: { pcm: PcmBuffer, track_hash } */>) }
 pub struct Options { target_lufs: f64 /* -10 */, voice: Option<StemsRef /* {model_id} */>, force: bool }
 pub struct Control { progress: Box<dyn Fn(Stage, f32) + Send + Sync>, waveform_ready: Box<dyn Fn(&str) + Send + Sync>, cancel: CancelToken }
@@ -147,8 +147,8 @@ impl Cache { result, waveform_mix(h) -> Option<Vec<u8>>, waveform_stems(h, model
 
 | Part | Now | With ADR 0006 models |
 | --- | --- | --- |
-| Beats, downbeats, tempo | `mix::analysis::analyse` (port of Mint v3 with Studio's tempo fixes), as it reports them (tempo and [metre](#metre) included) | `beat-this-small0` beat and downbeat activations → peak picking → `mix::grid::fit` with the first downbeat; same `trust`, `SURE` and output shape; `source: neural` |
-| Key | This crate's HPCP (`key.rs`, about 0.19 s frames, 50 Hz–5 kHz) against Krumhansl–Kessler profiles; not `mix::analysis`'s chroma, whose key estimate is private and missing when it finds no beat | **Not built.** `keycnn` needs a constant-Q front end that matches its reference, and the crate has none. The key is always `dsp`, `models.key` always `null`, and `Installed.key` always `None` |
+| Beats, downbeats, tempo | `mix::analysis::analyse` (port of Mint v3 with Studio's tempo fixes), as it reports them (tempo and [metre](#metre) included). Its `settle` step replaces a grid half a beat off, one 3/2 or 3/4 apart, or one above 180 bpm at half tempo with the candidate whose lines meet clearly stronger onsets plus bass onsets, within 70–180 bpm | `beat-this-small0` beat and downbeat activations → peak picking → `mix::grid::fit` with the first downbeat; same `trust`, `SURE` and output shape; `source: neural` |
+| Key | This crate's HPCP (`key.rs`, about 0.19 s frames, 50 Hz–5 kHz) against Krumhansl–Kessler profiles; a relative major/minor tie is settled by the phrase-start bars (see the key-null rule above); not `mix::analysis`'s chroma, whose key estimate is private and missing when it finds no beat | **Not built.** `keycnn` needs a constant-Q front end that matches its reference, and the crate has none. The key is always `dsp`, `models.key` always `null`, and `Installed.key` always `None` |
 | Sections, energy, loudness, waveform | DSP | DSP |
 
 Models come from `Registry::verify_analysis(id)` and run through `session::open` (CPU, per `stem-analysis-model`). Each session opens lazily once per process and is shared by workers. A missing model or runtime means DSP with no event; a model that fails to open or run falls back to DSP for that part, listed in `analysis.done.fallback_from`; neither fails the job.

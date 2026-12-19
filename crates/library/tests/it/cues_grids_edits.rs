@@ -73,13 +73,14 @@ fn saving_from_a_deck_merges_positions_by_kind_and_index() {
     lp.active_loop = true;
     t.lib.cues_put(&Cues { track: a.uid.clone(), cues: vec![intro, cue(&uid(11), CueKind::Hot, Some(2), 1000.0), lp, cue(&uid(13), CueKind::Memory, None, 7000.0)] }).unwrap();
 
-    let changed = DeckCuesChanged {
-        event: Some("deck.cues.changed".into()),
-        deck: 1,
-        cue_point: DeckMark { beat: Some(0.0), ms: 0.0 },
-        hot_cues: vec![DeckHotCue { index: 1, beat: Some(1.0), ms: 1000.0 }, DeckHotCue { index: 3, beat: Some(3.0), ms: 2000.0 }],
-        saved_loops: vec![DeckSavedLoop { index: 2, start_beat: 8.0, start_ms: 4500.0, beats: 8.0 }],
-    };
+    // The engine's event exactly as it arrives, envelope included.
+    let changed: DeckCuesChanged = serde_json::from_value(serde_json::json!({
+        "v": 1, "frame": 96000, "event": "deck.cues.changed", "deck": 1,
+        "cue_point": {"beat": 0.0, "ms": 0.0},
+        "hot_cues": [{"index": 1, "beat": 1.0, "ms": 1000.0}, {"index": 3, "beat": 3.0, "ms": 2000.0}],
+        "saved_loops": [{"index": 2, "start_beat": 8.0, "start_ms": 4500.0, "beats": 8.0}]
+    }))
+    .expect("the whole engine event is accepted");
     let out = t.lib.cues_save_deck(&CuesSaveDeck { track: a.uid.clone(), cues_changed: changed, beat_grid: Some(grid_120(64)) }).unwrap();
     assert_schema("library-cues", &out);
     let view: Vec<(CueKind, Option<u8>, &str, f64)> = out.cues.iter().map(|c| (c.kind, c.index, c.name.as_str(), c.position_ms)).collect();
@@ -96,6 +97,8 @@ fn saving_from_a_deck_merges_positions_by_kind_and_index() {
 
     // Saved loops need the grid to get their length.
     let gridless = DeckCuesChanged {
+        v: None,
+        frame: None,
         event: None,
         deck: 1,
         cue_point: DeckMark { beat: None, ms: 250.0 },

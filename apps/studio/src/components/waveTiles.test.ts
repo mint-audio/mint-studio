@@ -126,4 +126,22 @@ describe("tiles", () => {
     expect(blitTiles(context, cache, key, view, paint, new LaneBudget(), (x) => placeholders.push(x))).toBe(true);
     expect(cache.count).toBe(6);
   });
+
+  it("draws nothing and paints no tile for a lane squeezed to no height or width", () => {
+    const created: { width: number; height: number }[] = [];
+    const cache = new TileCache(1e9, (width, height) => {
+      created.push({ width, height });
+      return fakeSurface(width, height);
+    });
+    const { context, images } = recorder();
+    const key = { trackHash: "c".repeat(64), kind: "mix" as const, modelId: null, colour: "mono", dpr: 2, theme: 1 };
+    const paint = painterFor("mono", mix(200), null, waveColours(PALETTE))!;
+    const placeholders: number[] = [];
+    for (const size of [{ width: 800, height: 0 }, { width: 0, height: 60 }]) {
+      expect(blitTiles(context, cache, key, { startBin: 0, binsPerPx: 1, bins: 20_000, ...size }, paint, new LaneBudget(), (x) => placeholders.push(x))).toBe(true);
+    }
+    expect(created).toEqual([]);
+    expect(images).toEqual([]);
+    expect(placeholders).toEqual([]);
+  });
 });

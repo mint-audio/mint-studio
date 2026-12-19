@@ -32,7 +32,7 @@ function useControl(path: string) {
   return useStudio((state) => state.controls[path]);
 }
 
-/** Top to bottom like a hardware channel: trim, the three EQ bands with their kills, then the filter. */
+/** Top to bottom like a hardware channel: trim and the three EQ bands with their kills (the strip places the filter under them). */
 function EqPage({ deck, off }: CellProps) {
   const send = useSend();
   const letter = DECK_LETTER[deck];
@@ -40,7 +40,6 @@ function EqPage({ deck, off }: CellProps) {
     <>
       <TrimRow deck={deck} off={off} />
       {BANDS.map(({ band, name, text }) => <EqRow key={band} deck={deck} off={off} band={band} name={name} text={text} letter={letter ?? ""} send={send} />)}
-      <FilterRow deck={deck} off={off} />
     </>
   );
 }
@@ -75,7 +74,9 @@ function EqRow({ deck, off, band, name, text, letter, send }: CellProps & { band
         onClick={() => send({ cmd: "deck.eq.kill", deck, band, on: !killed })}
       >
         <span className="mx-key-label mx-kill-word">Kill</span>
-        <span className="mx-key-label mx-kill-band">{text}</span>
+        {/* Where the caption gives way, the key names its band ("Hi", or "H" in the narrowest strips) and, in Booth, its value. */}
+        <span className="mx-key-label mx-kill-band">{text.slice(0, 1)}<span className="mx-kill-rest">{text.slice(1)}</span></span>
+        <span className="mx-kill-value" aria-hidden="true">{killed ? "Killed" : gainDb(gain).replace(" dB", "")}</span>
       </button>
     </div>
   );
@@ -215,14 +216,15 @@ const ASSIGN: readonly { readonly side: XfadeSide; readonly text: string }[] = [
 
 /**
  * The crossfader assign switch under the channel fader, as on a hardware mixer: A, Thru (not on the crossfader) or B, the lit one
- * where the deck sits. Pressing the lit A or B puts the deck back through, so a strip too narrow for the Thru key keeps every choice.
+ * where the deck sits. Pressing the lit A or B puts the deck back through, so a strip too narrow for the Thru key keeps every choice,
+ * and a "Thru" tag between A and B shows the through state there.
  */
 function Assign({ deck, off }: CellProps) {
   const send = useSend();
   const letter = DECK_LETTER[deck] ?? "";
   const current = xfadeSide(useControl(control(deck, "xfade")));
   return (
-    <div className="mx-assign" role="group" aria-label={`Crossfader assign, deck ${letter}`} data-hint-disabled={off ?? undefined}>
+    <div className="mx-assign" role="group" aria-label={`Crossfader assign, deck ${letter}`} data-side={current} data-hint-disabled={off ?? undefined}>
       {ASSIGN.map(({ side, text }) => (
         <button
           key={side}
@@ -240,6 +242,8 @@ function Assign({ deck, off }: CellProps) {
           {text}
         </button>
       ))}
+      {/* A strip too narrow for the Thru key still shows that the deck is through, between A and B. */}
+      <span className="mx-assign-thru" aria-hidden="true">Thru</span>
     </div>
   );
 }
@@ -292,9 +296,10 @@ const PAGE_VIEW: Record<StripPage, ComponentType<CellProps>> = { eq: EqPage, gai
 const PAGE_NAME: Record<StripPage, string> = { eq: "Trim, EQ and filter", gain: "Trim and gain", route: "Effect sends", stems: "Stems" };
 
 /**
- * One channel, laid out like a hardware channel: the page's controls on the left; on the right the headphone cue (carrying the deck
- * letter) over the channel fader, with its meter and dB scale, at the strip's full height; and across the bottom the crossfader
- * assign. A Booth strip too narrow for the page beside the fader stacks them, fader last, so every channel fader stays on screen.
+ * One channel, laid out like a hardware channel: the page's controls on the left (on the EQ page the filter under them); on the right
+ * the headphone cue (carrying the deck letter) over the channel fader, with its meter and dB scale, at the strip's full height; and
+ * across the bottom the crossfader assign. A Booth strip too narrow for the page beside the fader stacks them, fader last, so every
+ * channel fader stays on screen.
  */
 export function Strip({ deck, page }: { deck: DeckId; page: StripPage }) {
   const { studio } = useServices();
@@ -314,6 +319,8 @@ export function Strip({ deck, page }: { deck: DeckId; page: StripPage }) {
             <Page deck={deck} off={off} />
           </div>
         </div>
+        {/* The filter ends the EQ page, outside its scroll: a narrow Booth strip moves it over the fader so the three bands fit. */}
+        {page === "eq" ? <div className="mx-filter-cell"><FilterRow deck={deck} off={off} /></div> : null}
         <div className="mx-channel" data-hint-disabled={off ?? undefined}>
           <div className="mx-fader-body">
             <MixerMeter pick={(frame) => frame?.decks[deck]?.peak} />

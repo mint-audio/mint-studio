@@ -214,6 +214,7 @@ pub fn summary(result: &AnalysisResult) -> AnalysisSummary {
     let key = result.key.as_ref().and_then(|k| serde_json::from_value(serde_json::json!({"tonic": k.tonic, "mode": k.mode})).ok());
     AnalysisSummary {
         bpm: result.bpm,
+        key_confidence: key.and(result.key.as_ref()).map(|k| k.confidence.clamp(0.0, 1.0)),
         key,
         energy: Some(result.energy),
         loudness_lufs: result.loudness.integrated_lufs,

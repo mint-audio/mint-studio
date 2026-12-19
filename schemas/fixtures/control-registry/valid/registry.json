@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": 3,
+  "revision": 5,
   "pad_keymaps": {
     "4x4": [
       {
@@ -817,6 +817,26 @@
           "params": {
             "deck": 2
           }
+        },
+        {
+          "code": "KeyX",
+          "key": "Shift X",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3
+          }
+        },
+        {
+          "code": "Comma",
+          "key": "Shift ,",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4
+          }
         }
       ],
       "since": 1
@@ -867,6 +887,26 @@
           "key": "M",
           "params": {
             "deck": 2
+          }
+        },
+        {
+          "code": "KeyZ",
+          "key": "Shift Z",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3
+          }
+        },
+        {
+          "code": "KeyM",
+          "key": "Shift M",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4
           }
         }
       ],
@@ -1016,6 +1056,50 @@
           "key": "L",
           "params": {
             "deck": 2,
+            "beats": 4
+          }
+        },
+        {
+          "code": "KeyA",
+          "key": "Shift A",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "beats": -4
+          }
+        },
+        {
+          "code": "KeyS",
+          "key": "Shift S",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "beats": 4
+          }
+        },
+        {
+          "code": "KeyK",
+          "key": "Shift K",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
+            "beats": -4
+          }
+        },
+        {
+          "code": "KeyL",
+          "key": "Shift L",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
             "beats": 4
           }
         }
@@ -1266,6 +1350,26 @@
           "key": ".",
           "params": {
             "deck": 2
+          }
+        },
+        {
+          "code": "KeyC",
+          "key": "Shift C",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3
+          }
+        },
+        {
+          "code": "Period",
+          "key": "Shift .",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4
           }
         }
       ],
@@ -1539,6 +1643,50 @@
             "deck": 2,
             "delta": 1
           }
+        },
+        {
+          "code": "KeyD",
+          "key": "Shift D",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "delta": -1
+          }
+        },
+        {
+          "code": "KeyF",
+          "key": "Shift F",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "delta": 1
+          }
+        },
+        {
+          "code": "KeyH",
+          "key": "Shift H",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
+            "delta": -1
+          }
+        },
+        {
+          "code": "KeyJ",
+          "key": "Shift J",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
+            "delta": 1
+          }
         }
       ]
     },
@@ -1629,6 +1777,17 @@
           "key": "/",
           "params": {
             "deck": 2,
+            "beats": 4
+          }
+        },
+        {
+          "code": "KeyV",
+          "key": "Shift V",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
             "beats": 4
           }
         }
@@ -1972,6 +2131,94 @@
           "key": "0",
           "params": {
             "deck": 2,
+            "index": 4
+          }
+        },
+        {
+          "code": "Digit1",
+          "key": "Shift 1",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "index": 1
+          }
+        },
+        {
+          "code": "Digit2",
+          "key": "Shift 2",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "index": 2
+          }
+        },
+        {
+          "code": "Digit3",
+          "key": "Shift 3",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "index": 3
+          }
+        },
+        {
+          "code": "Digit4",
+          "key": "Shift 4",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 3,
+            "index": 4
+          }
+        },
+        {
+          "code": "Digit7",
+          "key": "Shift 7",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
+            "index": 1
+          }
+        },
+        {
+          "code": "Digit8",
+          "key": "Shift 8",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
+            "index": 2
+          }
+        },
+        {
+          "code": "Digit9",
+          "key": "Shift 9",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
+            "index": 3
+          }
+        },
+        {
+          "code": "Digit0",
+          "key": "Shift 0",
+          "mods": [
+            "shift"
+          ],
+          "params": {
+            "deck": 4,
             "index": 4
           }
         }
@@ -4359,6 +4606,80 @@
       "since": 1
     },
     {
+      "id": "library.source.grant",
+      "label": "Give a source a folder",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plugin_id": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path",
+            "description": "An existing folder, absolute; the source plugin may then read everything under it."
+          }
+        },
+        "required": [
+          "plugin_id",
+          "path"
+        ]
+      },
+      "calls": [
+        "app:plugins.grant_folder"
+      ],
+      "paths": [
+        {
+          "param": "path",
+          "access": "read"
+        }
+      ],
+      "since": 4
+    },
+    {
+      "id": "library.source.revoke",
+      "label": "Take a folder from a source",
+      "scope": "app",
+      "effect": "write",
+      "undoable": false,
+      "headless": false,
+      "heavy": false,
+      "stops_music": false,
+      "workspaces": [
+        "studio"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plugin_id": {
+            "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/pluginId"
+          },
+          "path": {
+            "$ref": "https://mint-studio.dev/schemas/control-command.schema.json#/$defs/path",
+            "description": "A folder granted earlier, absolute, as granted or as listed; revoking one that is not granted changes nothing."
+          }
+        },
+        "required": [
+          "plugin_id",
+          "path"
+        ]
+      },
+      "calls": [
+        "app:plugins.revoke_folder"
+      ],
+      "since": 4
+    },
+    {
       "id": "library.import_rekordbox",
       "label": "Import rekordbox XML",
       "scope": "library",
@@ -6666,7 +6987,7 @@
     },
     {
       "id": "export.club",
-      "label": "Export for club",
+      "label": "Prepare for rekordbox",
       "scope": "library",
       "effect": "write",
       "undoable": false,
@@ -7016,7 +7337,16 @@
       "calls": [
         "app:browse"
       ],
-      "since": 1
+      "since": 1,
+      "shortcuts": [
+        {
+          "code": "ArrowUp",
+          "key": "Shift ↑",
+          "mods": [
+            "shift"
+          ]
+        }
+      ]
     },
     {
       "id": "view.browse.down",
@@ -7038,7 +7368,16 @@
       "calls": [
         "app:browse"
       ],
-      "since": 1
+      "since": 1,
+      "shortcuts": [
+        {
+          "code": "ArrowDown",
+          "key": "Shift ↓",
+          "mods": [
+            "shift"
+          ]
+        }
+      ]
     },
     {
       "id": "view.browse.scroll",
@@ -7451,10 +7790,26 @@
             "type": "number",
             "minimum": 1,
             "maximum": 256
+          },
+          "step": {
+            "enum": [
+              "in",
+              "out"
+            ],
+            "description": "One zoom step from the deck's current zoom: in shows fewer beats, out more (Studio by a factor of √2, Booth to the next of 4, 8, 16, 32 and 64 bars); at the end of the range the zoom stays."
           }
         },
-        "required": [
-          "beats"
+        "oneOf": [
+          {
+            "required": [
+              "beats"
+            ]
+          },
+          {
+            "required": [
+              "step"
+            ]
+          }
         ]
       },
       "calls": [
@@ -7468,7 +7823,7 @@
             "primary"
           ],
           "params": {
-            "beats": 8
+            "step": "in"
           }
         },
         {
@@ -7478,7 +7833,7 @@
             "primary"
           ],
           "params": {
-            "beats": 32
+            "step": "out"
           }
         }
       ],
@@ -7743,6 +8098,7 @@
                 "clock",
                 "mixer",
                 "grid",
+                "output",
                 "jobs"
               ]
             }
@@ -7989,17 +8345,17 @@
             "minimum": 8000,
             "maximum": 384000
           },
+          "allow_fallback": {
+            "type": "boolean",
+            "description": "Default true: an exclusive request the device refuses falls back to shared mode (output.state.fallback_from says why); false answers exclusive_unavailable instead."
+          },
           "master": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
+            "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/route"
           },
           "cue": {
             "oneOf": [
               {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
+                "$ref": "https://mint-studio.dev/schemas/engine-command.schema.json#/$defs/route"
               },
               {
                 "type": "null"

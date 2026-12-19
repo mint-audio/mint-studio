@@ -4,6 +4,7 @@ import type { Workspace as WorkspaceName } from "../bridge/control";
 import { bindKeymap } from "../commands/keymap";
 import { CommandFailure } from "../commands/types";
 import { DECK_LETTER } from "../components/format";
+import { DockedPanel } from "../components/PanelBody";
 import { editorStore, openTrack } from "../panels/editor/session";
 import { useFirstRunSetup } from "../panels/setup/firstRun";
 import { PANELS, panelById, panelFits, panelTitle } from "../panels/registry";
@@ -42,7 +43,7 @@ function paused(Panel: ComponentType<Partial<IDockviewPanelProps>>): FunctionCom
   function DockPanel({ api, containerApi, params }: IDockviewPanelProps) {
     // The same element while the dock gives the same panel, so showing or hiding the dock re-renders nothing inside the panel.
     const panel = useMemo(() => <Panel api={api} containerApi={containerApi} params={params} />, [api, containerApi, params]);
-    return <Activity mode={useContext(DockShownContext) ? "visible" : "hidden"}>{panel}</Activity>;
+    return <Activity mode={useContext(DockShownContext) ? "visible" : "hidden"}><DockedPanel.Provider value>{panel}</DockedPanel.Provider></Activity>;
   }
   return DockPanel;
 }
@@ -343,7 +344,11 @@ export function Workspace({ appWindow }: WorkspaceProps) {
   }, [studio]);
 
   const bindings = useKeyBindings();
-  useEffect(() => bindKeymap({ commands, studio, workspace: () => profiles.state.get().settings.workspace, bindings }), [bindings, commands, profiles, studio]);
+  useEffect(() => bindKeymap({
+    commands, studio, bindings, say: hints.say,
+    workspace: () => profiles.state.get().settings.workspace,
+    decks: () => profiles.state.get().settings.decks,
+  }), [bindings, commands, hints, profiles, studio]);
 
   useEffect(() => {
     const stops = [
@@ -380,6 +385,16 @@ export function Workspace({ appWindow }: WorkspaceProps) {
     return () => stops.forEach((stop) => stop());
   }, [actions, active, closeSheet, commands, hints, locked, profiles, quit, setDecks, setWorkspace, sheet, theme]);
 
+  /** Studio: a double-click on a tab fills the dock with that tab's group, and one on a tab of the full group puts the layout back. */
+  const toggleMaximised = (target: Element) => {
+    const api = docks.current.studio;
+    // The double-click's first press made the tab's panel the active one.
+    const panel = target.closest(".dv-tab") ? api?.activePanel : undefined;
+    if (!api || !panel) return;
+    if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+    else api.maximizeGroup(panel);
+  };
+
   const dim = settings.workspace === "booth" ? DIM[settings.dim] : 1;
   const shownPanels = openPanels[settings.workspace];
   const quitPrompt = useMemo(() => (quitAsk ? { onQuit: () => void windowControl.quit(), onCancel: () => setQuitAsk(false) } : null), [quitAsk, windowControl]);
@@ -400,6 +415,7 @@ export function Workspace({ appWindow }: WorkspaceProps) {
                   key={workspace} ref={(element) => { frames.current[workspace] = element; }} className={`dock-frame${still ? " is-locked" : ""}`}
                   data-dock={workspace} data-parked={here ? undefined : true} aria-hidden={here ? undefined : true}
                   style={{ minWidth: minimum.width, minHeight: minimum.height }}
+                  onDoubleClick={workspace === "studio" ? (event) => toggleMaximised(event.target as Element) : undefined}
                 >
                   <DockWorkspaceContext.Provider value={workspace}>
                     <DockShownContext.Provider value={here}>

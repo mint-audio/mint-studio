@@ -453,7 +453,7 @@
     "feature": {
       "enum": [
         "clock", "pad_grid", "clip_capture", "edit_list", "quantized_seek", "slip", "reverse", "saved_loops", "beatgrid_edit",
-        "trim", "jog_bend", "fx_catalog", "fx_master", "fx_release", "output_none", "gridless", "mix_load"
+        "trim", "jog_bend", "fx_catalog", "fx_master", "fx_release", "output_none", "gridless", "mix_load", "calibrate"
       ]
     },
     "mark": {

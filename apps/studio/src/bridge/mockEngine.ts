@@ -16,6 +16,8 @@ export interface MockEngineOptions {
   /** Start on the null backend (`output.state.mode: "none"`), as an engine does when no output device opens. */
   readonly withoutDevice?: boolean;
   readonly now?: () => number;
+  /** How long the track with this hash is, in seconds, when the mock knows its file; otherwise a load lasts to one beat past its grid. */
+  readonly trackSeconds?: (trackHash: string) => number | null;
 }
 
 interface Loop {
@@ -99,6 +101,8 @@ interface Scheduled {
   readonly reject: (error: EngineCommandError) => void;
 }
 
+/** What the mock serves: every 1.2 feature but `calibrate`, as the real engine. */
+const MOCK_FEATURES = ENGINE_FEATURES.filter((feature) => feature !== "calibrate");
 const OUTPUT = { device_id: "mock-out", name: "Mock output (no audio)", channel_pair: 0 } as const;
 const STATE_HZ = 60;
 const PREVIEW_TOLERANCE = 64;
@@ -169,6 +173,7 @@ export class MockEngine implements EngineBridge {
   private readonly loadMs: number;
   private readonly primeMs: number;
   private readonly now: () => number;
+  private readonly trackSeconds: (trackHash: string) => number | null;
 
   constructor(options: MockEngineOptions = {}) {
     this.sampleRate = options.sampleRate ?? 48000;
@@ -177,6 +182,7 @@ export class MockEngine implements EngineBridge {
     this.primeMs = options.primeMs ?? 150;
     this.device = !options.withoutDevice;
     this.now = options.now ?? (() => Date.now());
+    this.trackSeconds = options.trackSeconds ?? (() => null);
     this.origin = this.now();
     this.resetState();
   }
@@ -292,7 +298,7 @@ export class MockEngine implements EngineBridge {
       });
       const set = (path: string, value: ControlValue) => this.controls.set(`deck.${id}.${path}`, value);
       for (const [path, value] of [
-        ["play", false], ["gain", 1], ["fader", 1], ["filter", 0], ["pfl", false], ["xfade", "center"], ["tempo", 1], ["pitch", 0], ["keylock", true], ["sync", "off"],
+        ["play", false], ["gain", 1], ["fader", 1], ["filter", 0], ["pfl", false], ["xfade", id % 2 === 1 ? "left" : "right"], ["tempo", 1], ["pitch", 0], ["keylock", true], ["sync", "off"],
         ["sync.locked", false], ["loop.beats", 0], ["loop.active", false], ["quantize", false], ["slip", false], ["reverse", false], ["trim", 0],
         ["master", false], ["loaded", false], ["ready", false],
       ] as const) set(path, value);
@@ -338,7 +344,7 @@ export class MockEngine implements EngineBridge {
 
   private emitHello(): void {
     this.emit({
-      event: "hello", engine_version: "mock-1.2", protocol: { major: 1, minor: 2 }, sample_rate: this.sampleRate, features: ENGINE_FEATURES, decks: 4,
+      event: "hello", engine_version: "mock-1.2", protocol: { major: 1, minor: 2 }, sample_rate: this.sampleRate, features: MOCK_FEATURES, decks: 4,
       grid: { rows: 8, columns: 8 },
     });
   }
@@ -652,8 +658,17 @@ export class MockEngine implements EngineBridge {
     return this.sim + wholeFrames(this.framesForBeats(deck, Math.ceil(beat + horizon) - beat));
   }
 
-  /** Runs `land` now on a paused deck, else on the deck's first beat past the horizon; with slip the shadow moves the same way. */
-  private quantized(deck: MockDeck, land: () => void): void {
+  /**
+   * Runs `land` now on a paused deck, else on the deck's first beat past the horizon; with slip the shadow moves the same way. A
+   * `relative` jump sent while another still waits adds to it (two beat jumps pressed within one beat move twice as far); any other
+   * replaces it.
+   */
+  private quantized(deck: MockDeck, land: () => void, relative = false): void {
+    const waiting = deck.jump;
+    if (relative && waiting) {
+      deck.jump = { frame: waiting.frame, land: () => { waiting.land(); land(); } };
+      return;
+    }
     const frame = this.quantizedFrame(deck);
     if (frame <= this.sim) land();
     else deck.jump = { frame, land };
@@ -935,8 +950,11 @@ export class MockEngine implements EngineBridge {
       case "deck.loop.set": {
         within(command.beats, 0.0625, 64, "Loop length", command.deck);
         const deck = this.requireGrid(command.deck, "A loop");
+        // Without a start the loop starts at the playhead (its nearest beat with quantize), never before beat 0.
+        const now = this.beatNow(deck)!;
         const start = command.start ? this.toFrame(deck, command.start)
-          : deck.quantize ? this.frameOfBeat(deck, Math.round(this.beatNow(deck)!)) : deck.position;
+          : deck.quantize ? this.frameOfBeat(deck, Math.max(0, Math.round(now)))
+          : now < 0 ? this.frameOfBeat(deck, 0) : deck.position;
         this.setLoop(deck, this.makeLoop(deck, start, command.beats, command.enable ?? true));
         this.emitDeckState(deck.id);
         return;
@@ -1208,6 +1226,8 @@ export class MockEngine implements EngineBridge {
       throw new Refusal("io_error", "The file could not be decoded.", { deck: id });
     }
     if (Boolean(command.stems) === Boolean(command.mix)) throw new Refusal("invalid_value", "A load names exactly one of stems or mix.", { deck: id });
+    const current = this.deck(id);
+    if (command.stems && current.loaded && current.mix && current.trackHash === command.stems.track_hash) return this.attachStems(current, command.stems.model_id, seq);
     const hotcues = command.hot_cues ?? [];
     const savedLoops = command.saved_loops ?? [];
     if (duplicated(hotcues.map((cue) => cue.index)) || duplicated(savedLoops.map((loop) => loop.index))) throw new Refusal("invalid_value", "Hot cue and saved loop indices must be unique.", { deck: id });
@@ -1217,10 +1237,14 @@ export class MockEngine implements EngineBridge {
     const timeline = grid && command.edit ? new MockTimeline(command.edit) : null;
     if (grid && timeline && !MockTimeline.valid(timeline.regions, grid)) throw new Refusal("invalid_value", "Every region must start on a downbeat and be whole bars inside the grid.", { deck: id });
     const deck = this.deck(id);
+    // Sync belongs to the deck: it keeps its mode and what it follows, takes the leader's tempo for the new track, and turns off when the
+    // track has no grid or would need a ratio outside 0.5–2.
+    const follows = { sync: deck.sync, syncTo: deck.syncTo };
     Object.assign(deck, {
       loaded: false, ready: false, playing: false, position: 0, cue: 0, ratio: 1, glide: null, sync: "off", syncTo: null, roll: null, preview: null, heldCue: false,
       shadow: null, reverse: false, censor: false, jump: null, releaseAt: null, tail: null, jog: 0, grid, loadGrid: grid, timeline, region: 0, mix: Boolean(command.mix),
-      trim: command.gain_db ?? 0, duration: Math.ceil((grid ? grid.timeOf(grid.lastBeat) + 60 / grid.bpm : DEFAULT_SECONDS) * this.sampleRate),
+      trim: command.gain_db ?? 0,
+      duration: Math.ceil((this.trackSeconds(command.stems?.track_hash ?? command.mix!.track_hash) ?? (grid ? grid.timeOf(grid.lastBeat) + 60 / grid.bpm : DEFAULT_SECONDS)) * this.sampleRate),
     });
     // Positions resolve against the new grid now, so a bad one is refused before the load is accepted.
     const at = (position: Position) => this.toFrame(deck, position);
@@ -1230,7 +1254,16 @@ export class MockEngine implements EngineBridge {
     const start = command.start ? at(command.start) : timeline ? this.frameOfBeat(deck, timeline.region(0).source_beat) : 0;
     this.clearMarks(deck);
     this.setLoop(deck, null);
-    for (const [path, value] of [["tempo", 1], ["sync", "off"], ["reverse", false], ["trim", deck.trim], ["loaded", false], ["ready", false]] as const) this.setControl(`deck.${id}.${path}`, value);
+    if (follows.sync !== "off" && grid) {
+      deck.sync = follows.sync;
+      deck.syncTo = follows.syncTo;
+      const ratio = this.ratioWanted(deck);
+      if (ratio === null || ratio < 0.5 || ratio > 2) {
+        deck.sync = "off";
+        deck.syncTo = null;
+      } else deck.ratio = ratio;
+    }
+    for (const [path, value] of [["tempo", deck.ratio], ["sync", deck.sync], ["reverse", false], ["trim", deck.trim], ["loaded", false], ["ready", false]] as const) this.setControl(`deck.${id}.${path}`, value);
     deck.epoch += 1;
     const epoch = deck.epoch;
     this.pickMaster();
@@ -1259,6 +1292,33 @@ export class MockEngine implements EngineBridge {
         this.emit({ event: "deck.ready", seq, deck: id, epoch, start_frame: Math.floor(deck.position), ahead_frames: 4096, prime_ms: this.primeMs });
         this.emitDeckState(id);
       });
+    });
+  }
+
+  /** The unclamped ratio a synced deck needs to match its leader or the clock; null with nothing to follow. */
+  private ratioWanted(deck: MockDeck): number | null {
+    if (!deck.grid) return null;
+    if (deck.syncTo === "master") return this.clock.bpm / deck.grid.bpm;
+    const leader = this.leaderOf(deck);
+    return leader?.grid ? (leader.grid.bpm * this.ratioOf(leader)) / deck.grid.bpm : null;
+  }
+
+  /**
+   * Stems for the track a mix-only deck plays (docs/engine-protocol.md, Attaching the stems): the material swaps in place after the load
+   * time; playhead, transport, epoch, grid, cues, loops, tempo and sync stay, `deck.loaded` comes with the same epoch and the model, and
+   * no `deck.ready` follows.
+   */
+  private attachStems(deck: MockDeck, modelId: string, seq: number): void {
+    const hash = deck.trackHash;
+    this.later(this.loadMs, () => {
+      // Another load in the meantime replaced the track: these stems are for nothing on the deck.
+      if (!deck.loaded || !deck.mix || deck.trackHash !== hash) return;
+      deck.mix = false;
+      this.emit({
+        event: "deck.loaded", seq, deck: deck.id, track_hash: deck.trackHash!, model_id: modelId, duration_frames: deck.duration, sample_rate: this.sampleRate,
+        bpm: deck.grid?.bpm ?? null, beats_per_bar: deck.grid?.beatsPerBar ?? null, epoch: deck.epoch, load_ms: this.loadMs, gain_db: deck.trim,
+      });
+      this.emitDeckState(deck.id);
     });
   }
 
@@ -1323,7 +1383,7 @@ export class MockEngine implements EngineBridge {
         this.jumpBeats(deck, offset);
         this.moveShadow(deck, deck.shadow, deck.position - from);
       };
-      if (snap) this.quantized(deck, land);
+      if (snap) this.quantized(deck, land, true);
       else land();
     } else if (command.timeline) {
       if (!deck.timeline || !("beat" in command.to)) throw new Refusal("invalid_value", "A timeline seek needs an edit list and a beat.", { deck: deck.id });
@@ -1495,7 +1555,7 @@ export class MockEngine implements EngineBridge {
     const deck = this.requireGrid(id, "A loop roll");
     if (on) {
       within(beats, 0.0625, 8, "A roll", id);
-      const start = Math.floor(this.beatNow(deck)! / beats + 1e-9) * beats;
+      const start = Math.max(0, Math.floor(this.beatNow(deck)! / beats + 1e-9) * beats);
       if (deck.roll === null) deck.roll = { before: deck.loop };
       deck.loop = this.makeLoop(deck, this.frameOfBeat(deck, start), beats, true);
       this.setLoop(deck, deck.loop);

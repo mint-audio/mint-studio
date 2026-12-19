@@ -1,12 +1,12 @@
 // The set planner's state: the lineup, automix options, the revisions of the arrangement, the saved sets, the set player and the transition
 // preview. It lives apart from the panel (one per services) so it survives a workspace switch and feeds the Booth's set chip.
-import { AutomixError, type AutomixDiagnostic, type AutomixStatus, type AutomixTrack } from "../../bridge/host";
+import { AutomixError, type AutomixArrangement, type AutomixDiagnostic, type AutomixStatus, type AutomixTrack } from "../../bridge/host";
 import type { IsoDateTime, LibrarySet, LibraryTrack, Uid } from "../../bridge/library";
 import type { ControlResponse } from "../../bridge/control";
 import { newUid } from "../../bridge/uid";
 import type { Services } from "../../services";
 import { Store } from "../../state/store";
-import { lineupSong, trackFacts, unusableReason, type LineupSong } from "./facts";
+import { lineupSong, playsFullMix, trackFacts, unusableReason, type LineupSong } from "./facts";
 import {
   changeProblem, deleteSong, moveSong, readArrangement, reshapeChange, withRefusal, setTransitionKind, toggleSongLock, togglePartMute, toggleTransitionLock, trimSong, type Arrangement, type SetOptions,
 } from "./model";
@@ -35,11 +35,12 @@ export interface Preview {
   readonly state: "pending" | "playing";
 }
 
-/** A stem split of lineup songs under way: one song at a time, `done` of `total` finished, `title` the one splitting now. */
+/** A stem split of lineup songs under way: one song at a time, `done` of `total` finished, `uid` and `title` the one splitting now. */
 export interface Splitting {
   readonly done: number;
   readonly total: number;
   readonly failed: number;
+  readonly uid: Uid;
   readonly title: string;
   /** Asked to stop: the song splitting now finishes, the rest are left. */
   readonly stopping: boolean;
@@ -96,6 +97,37 @@ function resultOf<T>(response: ControlResponse): T {
 
 const pickSeed = () => 1 + Math.floor(Math.random() * 2 ** 31);
 
+/** The document (`settings/set-draft.json`) the set being worked on is kept in, saved or not, so a relaunch picks it up again. */
+export const DRAFT_NAME = "set-draft";
+
+/** What the draft keeps: the lineup by uid, the options, the name and library set, and the arrangement shown (not its revision history). */
+interface Draft {
+  readonly v: 1;
+  readonly lineup: readonly Uid[];
+  readonly options: SetOptions;
+  readonly seed: number;
+  readonly name: string;
+  readonly saved: SetState["saved"];
+  readonly dirty: boolean;
+  readonly arrangement: Arrangement | null;
+}
+
+const draftOf = (state: SetState): Draft => ({
+  v: 1, lineup: state.lineup.map((song) => song.uid), options: state.options, seed: state.seed, name: state.name, saved: state.saved, dirty: state.dirty,
+  arrangement: state.revisions[state.current]?.arrangement ?? null,
+});
+
+/** A stored draft, or null when there is none or it is not one this version wrote. */
+function readDraft(text: string | null): Draft | null {
+  if (text === null) return null;
+  const raw = JSON.parse(text) as Partial<Draft> | null;
+  if (raw?.v !== 1 || !Array.isArray(raw.lineup) || typeof raw.name !== "string" || typeof raw.seed !== "number") return null;
+  return {
+    v: 1, lineup: raw.lineup.filter((uid): uid is Uid => typeof uid === "string"), options: { ...DEFAULT_OPTIONS, ...raw.options }, seed: raw.seed, name: raw.name,
+    saved: raw.saved ?? null, dirty: raw.dirty === true, arrangement: raw.arrangement ? readArrangement(raw.arrangement as unknown as AutomixArrangement) : null,
+  };
+}
+
 export class SetController {
   readonly state = new Store<SetState>(initial());
   /** Planner facts by `track_id`, built once per lineup song. */
@@ -103,6 +135,10 @@ export class SetController {
   private modelId: Promise<string> | null = null;
   private poll: ReturnType<typeof setInterval> | null = null;
   private readonly stops: (() => void)[] = [];
+  private disposed = false;
+  /** The draft as last read or written, so an unchanged one is not written again. */
+  private draftText: string | null = null;
+  private draftWriting: Promise<void> = Promise.resolve();
 
   constructor(private readonly services: Services) {
     this.stops.push(services.library.subscribe((event) => {
@@ -114,9 +150,49 @@ export class SetController {
     }));
     this.stops.push(services.studio.state.subscribe(() => void this.takeQueue()));
     void this.takeQueue();
+    void this.restoreDraft().finally(() => {
+      if (this.disposed) return;
+      this.stops.push(this.state.subscribe(() => this.keepDraft()));
+      this.keepDraft();
+    });
+  }
+
+  // The draft: the set being worked on survives a relaunch
+
+  /** Picks up the set a previous launch was working on, unless the DJ already started another. */
+  private async restoreDraft(): Promise<void> {
+    let draft: Draft | null;
+    try {
+      const text = await this.services.documents.read("settings", DRAFT_NAME);
+      this.draftText = text;
+      draft = readDraft(text);
+    } catch (error) {
+      this.update({ failure: failureOf("The set from last time did not come back", error) });
+      return;
+    }
+    const now = this.state.get();
+    if (this.disposed || !draft || now.lineup.length > 0 || now.adding > 0 || now.revisions.length > 0 || now.name !== "") return;
+    const { arrangement } = draft;
+    this.update({
+      options: draft.options, seed: draft.seed, name: draft.name, saved: draft.saved, dirty: draft.dirty,
+      revisions: arrangement ? [{ arrangement, label: draft.saved && !draft.dirty ? `Opened ${draft.name}` : "Kept from last time", at: Date.now() }] : [],
+      current: arrangement ? 0 : -1,
+    });
+    await this.addTracks(draft.lineup);
+  }
+
+  /** Writes the draft when what it keeps changed; writes run one after another so the last one wins. */
+  private keepDraft(): void {
+    const text = JSON.stringify(draftOf(this.state.get()));
+    if (text === this.draftText) return;
+    this.draftText = text;
+    this.draftWriting = this.draftWriting.then(() => this.services.documents.write("settings", DRAFT_NAME, text)).catch((error: unknown) => {
+      this.update({ failure: failureOf("The set in progress was not kept for next time", error) });
+    });
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const stop of this.stops.splice(0)) stop();
     if (this.poll) clearInterval(this.poll);
   }
@@ -211,21 +287,22 @@ export class SetController {
   }
 
   /**
-   * Splits the stems of the lineup songs that lack only stems (the registry's `stems.split`, one song at a time so the panel can count),
-   * then, when a set is planned, replans around it so the newly split songs are placed. A song whose split fails is counted and left out.
+   * Splits the stems of the lineup songs that play their full mix (the registry's `stems.split`, one song at a time so the panel can
+   * count), then, when a set is planned, replans around it so the newly split songs mix by stems. A song whose split fails is counted and
+   * keeps playing its full mix.
    */
   async splitStems(): Promise<void> {
     if (this.state.get().splitting) return;
-    const songs = this.state.get().lineup.filter((song) => unusableReason(song) === "No stems yet");
+    const songs = this.state.get().lineup.filter(playsFullMix);
     if (songs.length === 0) return;
-    this.update({ splitting: { done: 0, total: songs.length, failed: 0, title: songs[0]!.title, stopping: false }, splitFailure: null });
+    this.update({ splitting: { done: 0, total: songs.length, failed: 0, uid: songs[0]!.uid, title: songs[0]!.title, stopping: false }, splitFailure: null });
     let failed = 0;
     let lastFailure = "";
     const split: Uid[] = [];
     for (const [at, song] of songs.entries()) {
       const now = this.state.get().splitting;
       if (!now || now.stopping) break;
-      this.update({ splitting: { ...now, done: at, title: song.title } });
+      this.update({ splitting: { ...now, done: at, uid: song.uid, title: song.title } });
       try {
         resultOf(await this.services.commands.run("stems.split", { tracks: [song.uid] }));
         split.push(song.uid);

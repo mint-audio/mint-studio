@@ -1,6 +1,7 @@
 import { Slider } from "@mint-studio/ui";
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { DeckId } from "../../bridge/engine";
+import { BEND_EVERY_MS } from "../../commands/keymap";
 import { DECK_LETTER, formatSigned, formatTempo } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useServices } from "../../services";
@@ -75,9 +76,6 @@ export function TempoButton({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
   );
 }
 
-/** How often a held bend sends one tick (`deck.bend` `delta` ±1: 1 ms of track time per tick), so a hold bends the deck by 5 %. */
-const BEND_EVERY_MS = 20;
-
 /** Hold to bend: slows or speeds the deck while held (`deck.bend`), to nudge it into phase by hand. */
 export function BendButton({ deck, direction }: { deck: DeckId; direction: -1 | 1 }) {
   const run = useDeckRun(deck);
@@ -105,6 +103,7 @@ export function BendButton({ deck, direction }: { deck: DeckId; direction: -1 | 
       className="deck-bend"
       label={direction < 0 ? `Bend deck ${letter} slower: hold` : `Bend deck ${letter} faster: hold`}
       command="deck.bend"
+      params={{ deck, delta: direction }}
       reason={reason}
       {...press}
     >
@@ -125,6 +124,7 @@ export function KeylockButton({ deck, slot }: { deck: DeckId; slot: DeckSlot }) 
       className="deck-keylock"
       label={`Key lock, deck ${DECK_LETTER[deck]}: ${on ? "on" : "off"}`}
       command="deck.keylock"
+      params={{ deck }}
       pressed={on}
       onClick={() => void run("deck.keylock", { deck, on: !on })}
     >

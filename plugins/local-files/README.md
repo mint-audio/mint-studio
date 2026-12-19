@@ -1,6 +1,6 @@
 # Local files source plugin
 
-`org.mint.source.local-files` — browse, search, metadata, resolve, `index` and `locate` (plugin API revision 1) for audio files in user-chosen folders (mp3 flac wav ogg opus m4a aac aif aiff). Tags come from `music-metadata`; without tags the filename is used (`Artist - Title`). `resolve` returns `{kind: "file", path, format}`.
+`org.mint.source.local-files` — browse, search, metadata, resolve, `index` and `locate` (plugin API revision 1) for audio files in user-chosen folders (mp3 flac wav ogg opus m4a aac aif aiff). Tags come from `music-metadata`; without tags the filename is used (`Artist - Title`), and with neither `artist` is `""` (never a placeholder). `resolve` returns `{kind: "file", path, format}`.
 
 ## Build and test
 
@@ -17,7 +17,7 @@ The host passes the granted absolute roots as `folders` in `initialize` and the 
 
 ## Index
 
-- `src/store.ts` keeps every audio file of every granted folder (tags, size, change token, first-seen time) in `index.json` in the plugin-data folder (`MINT_STUDIO_PLUGIN_DATA`, written by temporary file and rename). Without that folder the index lives in memory for the run.
+- `src/store.ts` keeps every audio file of every granted folder (tags, size, change token, first-seen time) in `index.json` in the plugin-data folder (`MINT_STUDIO_PLUGIN_DATA`, written by temporary file and rename). Without that folder the index lives in memory for the run. A version 1 index (which stored "Unknown artist" for files with no artist) is kept, but every file's tags are read again on the next walk and reported as changed.
 - On start, and whenever a folder is granted or comes back, the folder is walked; only files whose `<mtime ns>-<size>` changed have their tags read again. Search reads the index, not the disk. Browsing lists folders from the disk and takes tags from the index.
 - `src/watch.ts` watches each folder recursively. Events are hints: the named paths are reread after 300 ms of quiet (at most 2 s), and `library.changed` carries the `added`/`changed`/`removed` ids, or nothing when a list would pass 1000.
 - `library.scan`: every change takes a sequence number; the watermark is `<index epoch>.<sequence>` taken when the scan starts, removals are kept as tombstones (the newest 100,000), and a watermark from another index or from before the oldest tombstone gets `reset`. Cursors are keyset positions, so changes during a scan neither skip nor repeat tracks.

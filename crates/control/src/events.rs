@@ -88,14 +88,15 @@ impl Bus {
     }
 
     /// Sends `event` to every subscriber of its group; a throttled event within 250 ms of the last one of its
-    /// key is dropped; `job.done` is never throttled and resets its job's progress throttle.
-    pub fn publish(&self, event: ChannelEvent) {
-        let Some(kind) = event.kind() else { return };
+    /// key is dropped; `job.done` is never throttled and resets its job's progress throttle. Answers whether the
+    /// event went out (false when it has no group or was dropped by the throttle), so a caller can send it again.
+    pub fn publish(&self, event: ChannelEvent) -> bool {
+        let Some(kind) = event.kind() else { return false };
         let mut state = self.state.lock().expect("bus lock");
         if let Some(key) = event.throttle_key() {
             let now = Instant::now();
             if state.last_sent.get(&key).is_some_and(|last| now.duration_since(*last) < THROTTLE) {
-                return;
+                return false;
             }
             state.last_sent.insert(key, now);
         }
@@ -104,6 +105,7 @@ impl Bus {
             state.last_sent.remove(&key);
         }
         state.subscribers.retain(|_, s| !s.kinds.contains(&kind) || s.tx.send(event.clone()).is_ok());
+        true
     }
 }
 

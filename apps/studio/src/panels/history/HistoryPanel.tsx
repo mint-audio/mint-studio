@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import type { ControlResponse } from "../../bridge/control";
 import type { DeckId } from "../../bridge/engine";
 import { LibraryError, type CrateNode, type HistorySession, type HistorySessionSummary, type LibraryTrack, type Uid } from "../../bridge/library";
-import { DECK_LETTER, formatTime } from "../../components/format";
+import { DECK_LETTER, artistOrPlaceholder, formatTime } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { useFrame } from "../../components/useFrame";
@@ -490,7 +490,7 @@ function NowPlaying() {
             <li key={deck} className="history-live-row">
               <span className="deck-chip" data-deck={deck} aria-label={`Deck ${DECK_LETTER[deck]}`}>{DECK_LETTER[deck]}</span>
               <span className="history-track-title" title={track.title}>{track.title}</span>
-              <span className="history-track-artist" title={track.artist}>{track.artist}</span>
+              <span className="history-track-artist" title={track.artist || undefined} data-unknown={track.artist.trim() ? undefined : true}>{artistOrPlaceholder(track.artist)}</span>
               <span className="history-live-time">at <span ref={(node) => { if (node) times.current.set(deck, node); else times.current.delete(deck); }}>{formatTime(studio.livePosition(deck))}</span></span>
             </li>
           );

@@ -21,14 +21,32 @@ fn write_capture(path: &Path, seconds: f64) -> u64 {
 }
 
 fn captured(path: &Path, frames: u64) -> ClipCaptured {
+    captured_from(path, frames, json!(["drums", "bass"]))
+}
+
+fn captured_from(path: &Path, frames: u64, stems: serde_json::Value) -> ClipCaptured {
     serde_json::from_value(json!({
-        "event": "clip.captured", "seq": 7, "client": "app", "deck": 1, "row": 1, "column": 1,
-        "stems": ["drums", "bass"],
+        "v": 1, "frame": 480000, "event": "clip.captured", "seq": 7, "client": "app", "deck": 1, "row": 1, "column": 1,
+        "stems": stems,
         "clip": {"path": path.to_string_lossy(), "bpm": 120, "beats": 8},
         "source_regions": [{"source_beat": 128, "beats": 8}],
         "frames": frames
     }))
     .unwrap()
+}
+
+#[test]
+fn a_capture_from_a_mix_only_deck_is_a_clip_of_the_mix() {
+    let t = open();
+    let a = ensure(&t.lib, "a.flac", "Glass Harbour", "Nova Field");
+    analyse(&t.lib, &a.uid, 1, 120.0, key(9, true), 0.6);
+    let incoming = t.lib.incoming_capture_path();
+    let frames = write_capture(&incoming, 2.0);
+    let clip = t.lib.clips_add_captured(&ClipsAddCaptured { clip_captured: captured_from(&incoming, frames, json!([])), track: a.uid.clone(), name: None, colour: None }).unwrap();
+    assert_schema("library-clip", &clip);
+    assert_eq!(clip.source.as_ref().unwrap().stems, ClipStems::Mix(MixStems::Mix));
+    assert!(!incoming.exists());
+    assert_eq!(t.lib.clips_list().unwrap().clips, vec![clip]);
 }
 
 #[test]

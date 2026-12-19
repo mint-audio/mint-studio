@@ -17,13 +17,16 @@ function setup() {
 }
 
 const hifi = BUILTIN_THEMES.find((theme) => theme.name === "Hi-Fi")!;
+/** A light theme whose accent reads as text but is too faint for Booth's 7:1 (every built-in theme passes it). */
+const light = { ...hifi, name: "Paper", colors: { ...hifi.colors, accent: "#9a3b12", danger: "#a1260f" }, stems: { ...hifi.stems, voice: "#9a3b12" } };
 const file = (text: string, name = "theme.json") => new File([text], name, { type: "application/json" });
 
 describe("theme checks", () => {
   it("passes Mint and lists the Booth pairs a lighter theme misses", () => {
     expect(contrastIssues(MINT_THEME)).toEqual([]);
     expect(issueSummary([])).toBe("Readable everywhere");
-    const issues = contrastIssues(hifi);
+    expect(BUILTIN_THEMES.flatMap((theme) => contrastIssues(theme))).toEqual([]);
+    const issues = contrastIssues(light);
     expect(issues.every((issue) => issue.rule === "booth" && issue.needed === 7)).toBe(true);
     expect(issues.map((issue) => `${issue.foreground} on ${issue.background}`)).toContain("accent on surface");
   });
@@ -56,6 +59,13 @@ describe("theme panel", () => {
     const preview = screen.getByRole("img", { name: /^Preview of Hi-Fi/ });
     expect(preview.style.getPropertyValue("--studio-accent")).toBe(hifi.colors.accent);
     expect(services.theme.state.get().active).toBe("Mint");
+    expect(screen.getByText(/Every required pair reads at 4\.5:1/)).toBeInTheDocument();
+  });
+
+  it("reports the Booth pairs an imported theme misses in its preview", async () => {
+    setup();
+    fireEvent.change(screen.getByLabelText("Theme file"), { target: { files: [file(JSON.stringify(light))] } });
+    expect(await screen.findByRole("radio", { name: /^Paper/ })).toBeChecked();
     expect(screen.getByRole("status")).toHaveTextContent(/accent on surface.*needs 7:1/);
   });
 

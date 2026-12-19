@@ -81,7 +81,8 @@
       "oneOf": [
         { "const": "all" },
         { "type": "object", "required": ["nodes"], "additionalProperties": false, "properties": { "nodes": { "$ref": "#/$defs/uids" } } },
-        { "type": "object", "required": ["tracks"], "additionalProperties": false, "properties": { "tracks": { "$ref": "#/$defs/uids" } } }
+        { "type": "object", "required": ["tracks"], "additionalProperties": false, "properties": { "tracks": { "$ref": "#/$defs/uids" } } },
+        { "type": "object", "required": ["set"], "additionalProperties": false, "properties": { "set": { "$ref": "https://mint-studio.dev/schemas/library-track.schema.json#/$defs/uid" } }, "description": "A saved set: one playlist named after it, in its song order (docs/library.md, rekordbox XML)." }
       ]
     },
     "chain": {

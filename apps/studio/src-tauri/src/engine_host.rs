@@ -192,3 +192,10 @@ pub fn open_default(cache: std::path::PathBuf) -> Result<Engine, String> {
     let opened = Engine::open(config, mint_studio_engine::backend::Cpal);
     opened.map_err(|e| e.to_string())
 }
+
+/// The shell's own `record.configure` for a freshly opened engine, so that a recording without a `path` lands in
+/// `directory` and not in the process's working directory. It goes as `ui` with `seq` 0, which the webview (counting
+/// from 1) never waits on.
+pub fn record_configure(directory: &std::path::Path) -> String {
+    serde_json::json!({"v": 1, "seq": 0, "client": "ui", "cmd": "record.configure", "directory": directory.to_string_lossy()}).to_string()
+}

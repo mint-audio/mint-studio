@@ -18,6 +18,8 @@ export interface MockHostOptions {
   readonly analysis?: MockAnalysis;
   /** Stem setup: a split fails with `model_missing` while it has no stem model installed. */
   readonly setup?: MockSetup;
+  /** A first run: no song's stems are in the cache yet (the demo's catalog otherwise has some split). */
+  readonly firstRun?: boolean;
 }
 
 /** Where the nominal grid of a track the catalog does not know starts, in seconds. */
@@ -30,10 +32,12 @@ const INITIAL_PLUGINS: readonly PluginInfo[] = [
   {
     id: MINT_ID, version: "0.1.0", name: "Mint", description: "Browse your Mint server's library.", extensionPoints: ["source"],
     permissions: { network: ["mint.example.test"], folders: [], keychain: ["token"] }, lifecycle: "ready", capabilities: ["browse", "search", "metadata", "likes.read"],
+    auth: { kind: "oidc-pkce" },
   },
   {
     id: LOCAL_ID, version: "0.1.0", name: "Local files", description: "Songs from folders you choose.", extensionPoints: ["source"],
     permissions: { network: [], folders: ["user-selected", "plugin-data"], keychain: [] }, lifecycle: "ready", capabilities: ["browse", "search", "metadata", "resolve", "index", "locate"],
+    auth: { kind: "folder", multiple: true },
   },
   {
     id: "example-effects", version: "0.3.2", name: "Example effects pack", description: "Echo and filter units.", extensionPoints: ["effect"],
@@ -118,7 +122,7 @@ export class MockHost implements HostBridge {
     this.analysis = options.analysis;
     this.setup = options.setup;
     this.automix = new MockAutomix(options.engine ?? null, this.latencyMs);
-    for (const source of this.entries.values()) for (const entry of source.values()) if (entry.hasStems) this.cached.add(entry.track_id);
+    if (!options.firstRun) for (const source of this.entries.values()) for (const entry of source.values()) if (entry.hasStems) this.cached.add(entry.track_id);
   }
 
   async listPlugins(): Promise<readonly PluginInfo[]> {
@@ -150,7 +154,9 @@ export class MockHost implements HostBridge {
 
   async authState(pluginId: string): Promise<AuthState> {
     await this.delay();
-    this.plugin(pluginId);
+    const plugin = this.plugin(pluginId);
+    // As the shell: a folder or no-auth source has no account to report.
+    if (plugin.auth?.kind !== "oidc-pkce" && plugin.auth?.kind !== "token") throw new HostError("unsupported", plugin.id, plugin.name, `${plugin.name} has no account.`);
     return this.auth.get(pluginId) ?? { state: "signed-in", account: { id: "local", name: "This computer" } };
   }
 
@@ -223,7 +229,8 @@ export class MockHost implements HostBridge {
       this.stemEvent({ type: "prep.analysed", job_id, track_hash: stems.track_hash, mix, beat_grid, gain_db: analysis.loudness.gain_db, analysis });
     }
     this.stemEvent({ type: "prep.stage", job_id, stage: "stems" });
-    const hit = this.cached.has(track.id);
+    // The stems cache outlives a page load as the shell's does on disk: the library's `has_stems`, which a reload keeps, stands for it.
+    const hit = this.cached.has(track.id) || (await this.splitInLibrary(pluginId, track.id));
     if (!hit && this.setup && !this.setup.stemModelInstalled()) {
       this.stemEvent({ type: "stems.failed", job_id, error_code: "model_missing", message: `The stem model ${STEM_MODEL} is not installed.` });
       throw new HostError("unavailable", "stems", "Stem splitter", `The stem model ${STEM_MODEL} is not installed: install it in Setup to split "${track.title}".`);
@@ -244,6 +251,11 @@ export class MockHost implements HostBridge {
       track: { plugin_id: pluginId, track_id: track.id }, stems, duration_seconds: seconds, job_id, beat_grid,
       grid_trust: entry && bpm !== null ? entry.gridTrust : null,
     };
+  }
+
+  private async splitInLibrary(pluginId: string, trackId: string): Promise<boolean> {
+    if (!this.libraryLink) return false;
+    return this.libraryLink.tracksLookup({ plugin_id: pluginId, track_id: trackId }).then((stored) => stored.flags.has_stems, () => false);
   }
 
   onStemJob(listener: (event: StemJobEvent) => void): () => void {

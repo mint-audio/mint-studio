@@ -1,5 +1,5 @@
 import { STATE_ICONS, type PanelState } from "@mint-studio/ui";
-import { useEffect, useId, useRef, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
 import type { DeckId } from "../../bridge/engine";
 import type { MixWaveform, StemsWaveform } from "../../bridge/waveformV2";
 import { DECK_LETTER } from "../../components/format";
@@ -17,7 +17,10 @@ import { useServices, useStudio } from "../../services";
 import { deckAudible } from "../../shell/audible";
 import { useHint } from "../../shell/hints";
 import type { DeckSlot } from "../../state/decks";
+import { useProfileSettings } from "../../workspace/useProfile";
+import { slotDrawInputs, sameInputs } from "./drawInputs";
 import { LaneMenu } from "./LaneMenu";
+import { phaseFigure, phaseOffset, phaseText } from "./phase";
 import { useLaneWaveforms, useStoredCues, type StemsEntry, type WaveEntry } from "../../components/laneData";
 import {
   COLOUR_LABEL, PLAYHEAD, SECTION_LABEL, beatOf, beatTime, describePosition, endWarningSpans, flagLabel, jumpBeats, laneCues, laneWindow, loopHolds,
@@ -100,11 +103,21 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
   const budget = useRef(new LaneBudget());
   const lastDetail = useRef<readonly unknown[]>([]);
   const lastOverview = useRef<readonly unknown[]>([]);
+  const phase = useRef<HTMLSpanElement>(null);
   const overviewImage = useRef<{ key: string; surface: OffscreenCanvas | HTMLCanvasElement } | null>(null);
   const shadow = useRef<{ transport: DeckSlot["transport"] | null; at: number }>({ transport: null, at: 0 });
   const described = useRef("");
   const detailSize = useCssSize(detail);
   const overviewSize = useCssSize(overview);
+  // The Booth dimmer (DESIGN.md, Booth rules: Dimmer) lowers the waveform bodies, which are the brightest thing on screen; the playhead,
+  // beat grid, cues and loops are the critical layer and keep full contrast. Read from `--studio-dim`, which the workspace sets.
+  const dimLevel = useProfileSettings().dim;
+  const dim = useRef(1);
+  useLayoutEffect(() => {
+    const element = detail.current;
+    const value = element ? parseFloat(getComputedStyle(element).getPropertyValue("--studio-dim")) : NaN;
+    dim.current = Number.isFinite(value) && value > 0 ? Math.min(1, value) : 1;
+  }, [dimLevel, booth]);
 
   const slot = useStudio((state) => state.decks[deck]);
   const hash = slot.transport.trackHash;
@@ -129,8 +142,8 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     const held = drag.current;
     const position = held?.kind === "scrub" ? held.to : studio.livePosition(deck);
     const range = laneWindow(position, beats, referenceBpm(), current.transport.tempoRatio);
-    const inputs = [current, range.from, detailSize.width, detailSize.height, palette, shown, mix, stems, stored, held?.to, beats];
-    if (inputs.every((value, at) => value === lastDetail.current[at])) return;
+    const inputs = [...slotDrawInputs(current), range.from, detailSize.width, detailSize.height, palette, shown, mix, stems, stored, held?.to, beats, booth, dim.current];
+    if (sameInputs(inputs, lastDetail.current)) return;
     const { width, height, ctx } = fitCanvasTo(element, detailSize.width, detailSize.height);
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
@@ -150,6 +163,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const bins = { startBin: view.from * data.binsPerSecond, binsPerPx: ((view.to - view.from) * data.binsPerSecond) / width, width, height, bins: data.detailBins };
       budget.current.reset();
+      ctx.globalAlpha = dim.current;
       complete = blitTiles(
         ctx, tiles, { trackHash: hash, kind: shown === "stems" ? "stems" : "mix", modelId: shown === "stems" ? modelId : null, colour: shown, dpr, theme: revisionOf(palette) },
         bins, paint, budget.current,
@@ -158,6 +172,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
           if (peak && mixData) drawPlaceholder(ctx, peak, mixData.overviewBins, mixData.detailBins, bins, x, span, colours(palette).placeholder);
         },
       );
+      ctx.globalAlpha = 1;
     }
     const grid = current.grid;
     if (grid) {
@@ -202,8 +217,11 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     const remaining = remainingSeconds(current, position, duration);
     const warn = current.transport.playing && remaining <= END_WARNING_SECONDS && !loopHolds(current, position);
     const span = laneWindow(position, beats, referenceBpm(), current.transport.tempoRatio);
-    const inputs = [current, Math.round((position / Math.max(1, duration)) * overviewSize.width * 2), overviewSize.width, overviewSize.height, palette, shown, mix, stems, stored, warn, beats, result, booth];
-    if (inputs.every((value, at) => value === lastOverview.current[at])) return;
+    const inputs = [
+      ...slotDrawInputs(current), Math.round((position / Math.max(1, duration)) * overviewSize.width * 2), overviewSize.width, overviewSize.height, palette, shown,
+      mix, stems, stored, warn, beats, result, booth, dim.current,
+    ];
+    if (sameInputs(inputs, lastOverview.current)) return;
     lastOverview.current = inputs;
     const { width, height, ctx } = fitCanvasTo(element, overviewSize.width, overviewSize.height);
     if (!ctx) return;
@@ -232,7 +250,9 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
       }
       overviewImage.current = { key, surface };
     }
+    ctx.globalAlpha = dim.current;
     ctx.drawImage(overviewImage.current.surface, 0, 0, width, strip.height);
+    ctx.globalAlpha = 1;
     for (const loop of loopSpans(current)) {
       if (loop.active || loop.index !== null) drawSpan(ctx, strip, loop.from, loop.to, palette.accent, { fill: loop.active ? 0.3 : 0.12, edge: loop.active ? 0.9 : 0.4 }, palette);
     }
@@ -254,6 +274,23 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     ctx.fillRect(Math.round(x) - (booth ? 2 : 1), 0, booth ? 3 : 2, strip.height);
     ctx.restore();
   }, overview);
+
+  // The phase meter: where this deck's beat sits against the master's, written only when the rounded figure changes.
+  useFrame(() => {
+    const element = phase.current;
+    if (!element) return;
+    const offset = phaseOffset(studio.state.get(), deck, (one) => studio.livePosition(one));
+    const shown = offset === null ? "" : (Math.round(offset * 100) / 100).toFixed(2);
+    if (element.dataset.offset === shown) return;
+    element.dataset.offset = shown;
+    element.hidden = offset === null;
+    if (offset === null) return;
+    element.style.setProperty("--phase", shown);
+    element.dataset.near = Math.abs(offset) < 0.02 ? "true" : "false";
+    element.title = phaseText(offset);
+    const figure = element.querySelector<HTMLElement>(".wave-phase-value");
+    if (figure) figure.textContent = phaseFigure(offset);
+  }, detail);
 
   const seek = (to: number) => commands.run("deck.seek", { deck, to: { ms: Math.max(0, Math.round(to * 1000)) } }).then((answer) => {
     if (!answer.ok) hint(answer.error.message);
@@ -336,7 +373,11 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
   };
 
   const onOverviewClick = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (booth || !live) return;
+    if (!live) return;
+    if (booth) {
+      hint(`Booth's overview only shows deck ${letter}'s song: move it with beat jump, hot cues or the waveform above`);
+      return;
+    }
     if (slot.transport.playing) {
       hint(`Deck ${letter} is playing: seek it with the deck's controls, so a stray click never jumps the music`);
       return;
@@ -366,9 +407,7 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
     described.current = "";
   }, [slot.stage, hash]);
 
-  const retry = slot.stage === "failed"
-    ? { label: "Retry loading", run: () => void studio.retryLoad(deck) }
-    : live && hash && mix?.state === "failed" ? { label: "Retry the waveform", run: () => source.ensureMix(hash, slot.trackUid, true) } : null;
+  const retry = live && hash && mix?.state === "failed" ? { label: "Retry the waveform", run: () => source.ensureMix(hash, slot.trackUid, true) } : null;
 
   const duration = slot.transport.durationFrames / slot.transport.sampleRate;
   const name = `Deck ${letter} waveform${title ? `, ${title}` : ""}`;
@@ -409,6 +448,12 @@ export function Lane({ deck, booth, palette, beats, referenceBpm, mode, onMode, 
         {live ? <span id={describedBy} className="visually-hidden">{keys}</span> : null}
         {live ? <span className="wave-legend" aria-hidden="true">{COLOUR_LABEL[shown]}</span> : null}
         {live && !slot.grid ? <span className="wave-badge">No grid</span> : null}
+        {live ? (
+          <span ref={phase} className="wave-phase" data-offset="" hidden aria-hidden="true">
+            <span className="wave-phase-bar"><span className="wave-phase-mark" /></span>
+            <span className="wave-phase-value" />
+          </span>
+        ) : null}
         <LaneStatus deck={deck} slot={slot} mix={mix} retry={retry} />
       </div>
       {rows.tag ? <span className="wave-tag deck-chip" data-deck={deck} style={{ gridRow: rows.tag } as CSSProperties} aria-hidden="true">{letter}</span> : null}
@@ -441,9 +486,8 @@ function LaneStatus({ deck, slot, mix, retry }: {
   }
   if (slot.stage === "loading") return <Status kind="pending" title={`Loading ${song}`} progress={null} />;
   if (slot.stage === "failed") {
-    return (
-      <Status kind="failed" title={`${slot.failure?.component ?? "Deck"} could not load ${song}`} detail={slot.failure?.message} retry={retry} />
-    );
+    // The deck panel says why and offers the way out (Retry, or stem setup); the lane only marks the failure, so it is said once.
+    return <Status kind="failed" title={`Deck ${letter} could not load ${song}`} detail="The deck says why." />;
   }
   if (!mix || mix.state === "ready") return null;
   if (mix.state === "pending") {

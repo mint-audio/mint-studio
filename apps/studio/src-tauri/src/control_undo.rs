@@ -130,7 +130,9 @@ impl ShellBackend {
                 let (_, track) = self.deck_track(deck)?;
                 let grid = self.live.state().deck(deck).grid;
                 let beat_grid = grid.map(|g| input(&g)).transpose()?;
-                return json_of(self.lib(|tx| tx.grid_save_deck(&GridSaveDeck { track: track.uid.clone(), beat_grid: beat_grid.clone() }))?);
+                let saved = json_of(self.lib(|tx| tx.grid_save_deck(&GridSaveDeck { track: track.uid.clone(), beat_grid: beat_grid.clone() }))?);
+                self.library.commit_deck_grid(&track.uid);
+                return saved;
             }
             id => {
                 let mut command = p.clone();
@@ -154,9 +156,13 @@ impl ShellBackend {
             "deck.loop.save" => slot("saved_loops"),
             "deck.cue.set" => cues["cue_point"].clone(),
             "deck.beatgrid.set_bpm" | "deck.beatgrid.set_downbeat" => live.grid.clone().unwrap_or(Value::Null),
+            // The deck's edits were saved as they happened, so the grid stored before them is what the save commits over.
             "deck.beatgrid.save" => {
                 let (_, track) = self.deck_track(deck)?;
-                let stored = self.lib(|tx| tx.grid_get(&TrackArg { track: track.uid.clone() }))?;
+                let stored = match self.library.deck_grid_baseline(&track.uid) {
+                    Some(baseline) => baseline,
+                    None => self.lib(|tx| tx.grid_get(&TrackArg { track: track.uid.clone() }))?,
+                };
                 json!({"track": track.uid, "grid": stored})
             }
             _ => Value::Null,
@@ -245,19 +251,25 @@ impl ShellBackend {
             "track.cues.put" => json_of(self.lib(|tx| tx.cues_put(&input::<Cues>(&p["cues"]).map_err(unread)?))?),
             "track.grid.put" => {
                 let grid = grid_input(&input(&p["grid"]).or_else(|_| input::<mint_studio_library::Grid>(&with_stamp(&p["grid"])))?)?;
-                json_of(self.lib(|tx| tx.grid_put(&grid))?)
+                let put = json_of(self.lib(|tx| tx.grid_put(&grid))?);
+                self.library.commit_deck_grid(&grid.track);
+                put
             }
             "track.grid.lock" => {
                 let track = text(p, "track");
                 let stored = self.lib(|tx| tx.grid_get(&TrackArg { track: track.clone() }))?;
                 let beat_grid = if stored.is_none() { self.analysis_grid(&track)? } else { None };
                 let lock = GridLock { track, locked: p["locked"].as_bool().unwrap_or(true), beat_grid };
-                json_of(self.lib(|tx| tx.grid_lock(&lock))?)
+                let locked = json_of(self.lib(|tx| tx.grid_lock(&lock))?);
+                self.library.commit_deck_grid(&lock.track);
+                locked
             }
             "track.grid.clear" => {
                 let track = text(p, "track");
                 let clear = GridClear { beat_grid: self.analysis_grid(&track)?, track };
-                json_of(self.lib(|tx| tx.grid_clear(&clear))?)
+                let cleared = json_of(self.lib(|tx| tx.grid_clear(&clear))?);
+                self.library.commit_deck_grid(&clear.track);
+                cleared
             }
             "track.edit.put" => json_of(self.lib(|tx| tx.edits_put(&input::<EditList>(&p["edit"]).map_err(unread)?))?),
             "track.edit.delete" => json_of(self.lib(|tx| tx.edits_delete(&UidArg { uid: text(p, "uid") }))?),
@@ -613,6 +625,7 @@ impl ShellBackend {
             })
             .collect();
         out.insert("grid".into(), json!({"quantize": live.controls.get("grid.quantize").cloned().unwrap_or(json!("bar")), "pads": pads}));
+        out.insert("output".into(), live.output_part());
         Ok(Value::Object(out))
     }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FrameScheduler, type FrameHost } from "./scheduler";
+import { FrameScheduler, LINGER_MS, type FrameHost } from "./scheduler";
 
 function fakeHost() {
   let next: ((now: number) => void) | null = null;
@@ -74,5 +74,28 @@ describe("FrameScheduler", () => {
     scheduler.add({ draw: () => undefined, element: null });
     fake.frame(5000);
     expect(scheduler.stats().interval.p95).toBe(40);
+  });
+
+  it("stops the loop when nothing moves and nothing woke it, and runs again on a wake or while something moves", () => {
+    const fake = fakeHost();
+    const scheduler = new FrameScheduler(fake.host);
+    let count = 0;
+    scheduler.add({ draw: () => { count += 1; }, element: null });
+    fake.frame(0);
+    fake.frame(LINGER_MS - 1);
+    expect(fake.pending()).toBe(true);
+    fake.frame(LINGER_MS);
+    expect(fake.pending()).toBe(false);
+    expect(count).toBe(3);
+    scheduler.wake();
+    expect(fake.pending()).toBe(true);
+    fake.frame(10_000);
+    let playing = true;
+    scheduler.keepRunningWhile(() => playing);
+    fake.frame(10_000 + LINGER_MS * 2);
+    expect(fake.pending()).toBe(true);
+    playing = false;
+    fake.frame(10_000 + LINGER_MS * 3);
+    expect(fake.pending()).toBe(false);
   });
 });

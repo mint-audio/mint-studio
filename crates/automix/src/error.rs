@@ -8,9 +8,10 @@ pub enum Error {
     Request(String),
     /// `base` breaks the lock-pinning or id rules, or its locked songs cannot be kept.
     Base(String),
-    /// No track with ready stems and nothing locked to keep.
+    /// No track has a reliable beat grid, and nothing is locked to keep. Its message says what to do, because the caller
+    /// usually shows it as is.
     NoUsableTrack,
-    /// A locked song whose stems are not ready, or whose track is missing from the request.
+    /// A locked song that plays stems whose stems are not ready, or whose track is missing from the request.
     LockedStemsNotReady(String),
     /// `request.preview` breaks its rules: the wrong tracks, stems not ready, an unreliable grid, or no room for the change.
     Preview(String),
@@ -25,7 +26,7 @@ impl fmt::Display for Error {
         match self {
             Error::Request(message) => write!(f, "invalid request: {message}"),
             Error::Base(message) => write!(f, "invalid base arrangement: {message}"),
-            Error::NoUsableTrack => write!(f, "no track with ready stems to place"),
+            Error::NoUsableTrack => write!(f, "none of the songs can be placed: a song needs a beat grid that matches its tempo. Analyse the songs again, then plan again"),
             Error::LockedStemsNotReady(song) => write!(f, "locked song {song} has no ready stems in the request"),
             Error::Preview(message) => write!(f, "invalid transition preview: {message}"),
             Error::Options(message) => write!(f, "invalid compile options: {message}"),

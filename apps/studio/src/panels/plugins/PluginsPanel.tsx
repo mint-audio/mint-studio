@@ -4,7 +4,7 @@ import type { Lifecycle, PluginInfo } from "../../bridge/host";
 import { PanelBody } from "../../components/PanelBody";
 import { useServices } from "../../services";
 import { Account, Capabilities, Folders, Permissions, ScanSection, Settings, sharesFolders, type RunAction } from "./PluginSections";
-import { LIFECYCLE_ICON, LIFECYCLE_TEXT, OFF, POINT_NOUN, POINT_ORDER, POINT_TITLE } from "./pluginText";
+import { LIFECYCLE_ICON, LIFECYCLE_TEXT, NOT_CONSUMED, OFF, POINT_NOUN, POINT_ORDER, POINT_TITLE } from "./pluginText";
 import { usePluginList } from "./usePluginList";
 
 const tone = (lifecycle: Lifecycle) =>
@@ -15,6 +15,8 @@ function PluginCard({ plugin, run }: { plugin: PluginInfo; run: RunAction }) {
   const off = OFF.includes(plugin.lifecycle);
   const point = plugin.extensionPoints[0];
   const isSource = plugin.extensionPoints.includes("source");
+  // A plugin whose every extension point the app does not consume yet says so, instead of promising what enabling it gives.
+  const unused = plugin.extensionPoints.length > 0 && plugin.extensionPoints.every((one) => NOT_CONSUMED[one]) ? NOT_CONSUMED[plugin.extensionPoints[0]!]! : null;
   return (
     <li className="plugin" data-lifecycle={plugin.lifecycle} aria-labelledby={`plugin-${plugin.id}`}>
       <header className="plugin-head">
@@ -42,7 +44,8 @@ function PluginCard({ plugin, run }: { plugin: PluginInfo; run: RunAction }) {
           {plugin.lifecycle === "failed" ? <span aria-hidden="true">⚠ </span> : null}{plugin.statusMessage}{plugin.lifecycle === "failed" ? " Retry starts it again; Disable stops trying." : ""}
         </p>
       ) : null}
-      {off ? <p className="plugin-note" data-state="unavailable">{LIFECYCLE_TEXT[plugin.lifecycle]}: enable it to use {point ? POINT_NOUN[point] : "it"} from {plugin.name}.</p> : null}
+      {unused ? <p className="plugin-note" data-state="unavailable">{unused}</p> : null}
+      {off && !unused ? <p className="plugin-note" data-state="unavailable">{LIFECYCLE_TEXT[plugin.lifecycle]}: enable it to use {point ? POINT_NOUN[point] : "it"} from {plugin.name}.</p> : null}
       <Capabilities plugin={plugin} />
       <Permissions plugin={plugin} />
       {isSource && sharesFolders(plugin) ? <Folders plugin={plugin} run={run} /> : null}

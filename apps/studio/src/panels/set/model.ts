@@ -58,6 +58,25 @@ export const songById = (arrangement: Arrangement, id: string): Song | undefined
 /** Songs in the order they start. */
 export const songsInOrder = (arrangement: Arrangement): Song[] => [...arrangement.songs].sort((a, b) => a.at_beat - b.at_beat || a.id.localeCompare(b.id));
 
+/** Each song's number in the set (1 for the first to start), as the timeline and the lineup both number them. */
+export const songNumbers = (arrangement: Arrangement): ReadonlyMap<string, number> => new Map(songsInOrder(arrangement).map((song, at) => [song.id, at + 1]));
+
+/**
+ * The bars of each song the planner aims to play between its changes for each "Time per song" choice (crates/automix arrange.rs,
+ * `find_landing`: 8 bars; at most 24; most of the room after the landing, at most 88).
+ */
+export const STAY_BARS: Readonly<Record<SetOptions["stay"], number>> = { short: 8, medium: 24, long: 88 };
+
+/** "Time per song" in words: the bars and, at the lineup's tempo when one is known, about how long that is. */
+export function stayText(stay: SetOptions["stay"], bpm: number | null, beatsPerBar = 4): string {
+  const bars = STAY_BARS[stay];
+  const amount = stay === "short" ? `About ${bars} bars` : `Up to ${bars} bars`;
+  if (bpm === null || bpm <= 0) return `${amount} of each song between changes`;
+  const seconds = Math.round((bars * beatsPerBar * 60) / bpm);
+  const time = seconds < 90 ? `${seconds} s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return `${amount} of each song between changes (${stay === "short" ? "about" : "up to"} ${time} at ${Math.round(bpm)} BPM)`;
+}
+
 export const lanesOf = (arrangement: Arrangement, song: string): Lane[] => arrangement.lanes.filter((lane) => lane.song === song);
 
 /** A song's lane for a stem, if the arrangement has one. */

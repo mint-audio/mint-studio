@@ -1,4 +1,4 @@
-import { HoldButton, SegmentedControl, Skeleton, StateBlock } from "@mint-studio/ui";
+import { HoldButton, Popover, SegmentedControl, Skeleton, StateBlock } from "@mint-studio/ui";
 import { useEffect, useRef, useState } from "react";
 import type { DeckId } from "../../bridge/engine";
 import type { LibraryTrack, Uid } from "../../bridge/library";
@@ -6,9 +6,9 @@ import { SuggestError, type Boldness, type Direction, type Suggestion, type Sugg
 import { DECK_LETTER } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useServices } from "../../services";
+import { ArtistText } from "./cells";
 import type { RowJob } from "./jobs";
 import type { RailOptions } from "./model";
-import { Popover } from "./Popover";
 import type { LibraryActions } from "./useLibraryActions";
 
 /** The track suggestions are for, and what moves them. */
@@ -47,6 +47,9 @@ const RELATION: Readonly<Record<string, string>> = {
 };
 const UNAVAILABLE = new Set(["not_analyzed", "not_found"]);
 const LIMIT = 10;
+/** Asked for beyond LIMIT, in steps, so the rail still shows LIMIT after leaving out the tracks on a deck or played this session. */
+const SPARE_STEP = 20;
+const MAX_ASK = 200;
 /** How long the rail leaves a just-loaded deck to start analysing its track before it asks the library to. */
 const DECK_JOB_GRACE_MS = 2500;
 
@@ -57,7 +60,7 @@ const signed = (value: number, digits: number) => `${value > 0 ? "+" : value < 0
  * when the track, its pitch, the master deck, the scope or the options change, and at most once per 8 bars while it plays. While the
  * pointer or focus is inside, new results wait behind a pill instead of replacing the rows.
  */
-export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, actions, audible, loadable, job, deckAnalysing }: {
+export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, actions, audible, loadable, job, deckAnalysing, leaveOut }: {
   variant: "studio" | "booth";
   outgoing: Outgoing | null;
   /** The crate of the view, when the scope is "This view" and the view is a crate. */
@@ -71,6 +74,8 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
   job: RowJob | undefined;
   /** A deck is analysing the track it loaded (that job may be the outgoing track's). */
   deckAnalysing: boolean;
+  /** Tracks never offered: those loaded on any deck and those played this session, counted or not. */
+  leaveOut: ReadonlySet<Uid>;
 }) {
   const { suggest, library } = useServices();
   const [state, setState] = useState<RailState>({ kind: "idle" });
@@ -87,8 +92,9 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
   const asked = useRef(new Set<Uid>());
 
   const scopeCrate = options.scope === "view" ? crate : null;
+  const ask = Math.min(MAX_ASK, LIMIT + Math.ceil(leaveOut.size / SPARE_STEP) * SPARE_STEP);
   const key = outgoing?.track
-    ? JSON.stringify([outgoing.track, Math.round(outgoing.pitch), outgoing.deck, scopeCrate, options.direction, options.bold, outgoing.analysedAt, attempt])
+    ? JSON.stringify([outgoing.track, Math.round(outgoing.pitch), outgoing.deck, scopeCrate, options.direction, options.bold, outgoing.analysedAt, attempt, ask])
     : null;
   const barMs = outgoing?.bpm ? (outgoing.beatsPerBar * 60_000) / outgoing.bpm : 0;
   const throttleMs = outgoing?.playing ? barMs * 8 : 0;
@@ -119,7 +125,7 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
     const run = () => {
       lastRun.current = { at: Date.now(), track };
       if (stateRef.current.kind !== "ready") setState({ kind: "pending" });
-      suggest.suggest({ track, limit: LIMIT, direction: options.direction, bold: options.bold, ...(scopeCrate ? { crate: scopeCrate } : {}) }).then(async (result) => {
+      suggest.suggest({ track, limit: ask, direction: options.direction, bold: options.bold, ...(scopeCrate ? { crate: scopeCrate } : {}) }).then(async (result) => {
         const rows = await Promise.all(result.suggestions.map(async (suggestion) => ({
           suggestion, track: await library.tracksLookup(suggestion.track).catch(() => null),
         })));
@@ -134,7 +140,7 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
     const wait = sameTrack && stateRef.current.kind === "ready" ? Math.max(0, lastRun.current.at + throttleMs - Date.now()) : 0;
     const timer = setTimeout(run, wait);
     return () => { live = false; clearTimeout(timer); };
-  }, [key, library, options.bold, options.direction, outgoing?.track, scopeCrate, suggest, throttleMs]);
+  }, [ask, key, library, options.bold, options.direction, outgoing?.track, scopeCrate, suggest, throttleMs]);
 
   // A loaded outgoing track without analysis is analysed once, as a library job, so its row, badge and these suggestions follow. The
   // deck usually starts its own job just after the load: the rail waits a moment for it before asking.
@@ -196,18 +202,21 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
             <button type="button" className="studio-button" onClick={() => setAttempt((now) => now + 1)}>Retry</button>
           </StateBlock>
         );
-      case "ready":
-        if (state.rows.length === 0) {
+      case "ready": {
+        const rows = offered(state.rows, leaveOut);
+        if (rows.length === 0) {
+          const left = state.rows.length > 0 ? " The songs on a deck or played this session are left out." : "";
           return scopeCrate
-            ? <StateBlock kind="empty" title="Nothing in this view fits" detail="Switch to the whole library, or loosen the options." />
-            : <StateBlock kind="empty" title="Nothing in the library fits" detail="Analyse more tracks, or loosen the options." />;
+            ? <StateBlock kind="empty" title="Nothing in this view fits" detail={`Switch to the whole library, or loosen the options.${left}`} />
+            : <StateBlock kind="empty" title="Nothing in the library fits" detail={`Analyse more tracks, or loosen the options.${left}`} />;
         }
         return (
           <ol className="lib-suggestions" aria-label={`Plays well after ${outgoing.title ?? "the outgoing track"}`}>
-            {state.rows.map((row) => <SuggestionRow key={row.suggestion.track_hash} row={row} variant={variant} audible={audible} actions={actions} loadable={loadable} outgoing={outgoing.deck}
+            {rows.map((row, at) => <SuggestionRow key={row.suggestion.track_hash} row={row} rank={at + 1} variant={variant} audible={audible} actions={actions} loadable={loadable} outgoing={outgoing.deck}
               previewing={previewing === row.track?.uid} onPreview={() => void preview(row)} />)}
           </ol>
         );
+      }
     }
   };
 
@@ -259,7 +268,7 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
             <Icon name="settings" size={16} /> Options
           </button>
           {optionsAt ? (
-            <Popover anchor={optionsAt} label="Suggestion options" onClose={() => setOptionsAt(null)} className="lib-rail-options-popover">
+            <Popover open anchor={optionsAt} role="group" label="Suggestion options" onClose={() => setOptionsAt(null)} className="lib-popover lib-layer lib-rail-options-popover" large>
               <div className="lib-rail-options">{controls}</div>
             </Popover>
           ) : null}
@@ -270,26 +279,32 @@ export function SuggestionsRail({ variant, outgoing, crate, options, onOptions, 
           <button type="button" className="lib-pill" onClick={() => { setState(waiting); setWaiting(null); }}>New suggestions</button>
         ) : null}
       </div>
-      <div className="lib-rail-body">{body()}</div>
+      <div className="lib-rail-body" role="group" aria-label="Suggestions">{body()}</div>
     </aside>
   );
 }
 
-/**
- * The deck a suggestion loads onto: a free one, else the other deck of the shown pair from the outgoing (master) one, which is the deck
- * the next track goes on in a mix. It may be playing: then the load is a hold, never refused.
- */
-export function suggestionDeck(free: DeckId | null, pair: readonly [DeckId, DeckId], outgoing: DeckId): DeckId {
-  return free ?? (pair[0] === outgoing ? pair[1] : pair[0]);
+/** The rows the rail shows: at most LIMIT, without the tracks on a deck or played this session, in automix's order. */
+export function offered<T extends { readonly suggestion: Suggestion; readonly track: LibraryTrack | null }>(rows: readonly T[], leaveOut: ReadonlySet<Uid>): readonly T[] {
+  return rows.filter((row) => !row.track || !leaveOut.has(row.track.uid)).slice(0, LIMIT);
 }
 
-function SuggestionRow({ row, variant, audible, actions, loadable, outgoing, previewing, onPreview }: {
-  row: Row; variant: "studio" | "booth"; audible: ReadonlySet<DeckId>; actions: LibraryActions; loadable: (track: LibraryTrack) => string | null; outgoing: DeckId;
+/**
+ * The deck a suggestion loads onto: an empty one, else the other deck of the shown pair from the outgoing (master) one, which is the
+ * deck the next track goes on in a mix. It is never the outgoing deck while another deck can take it, paused or not. It may be playing:
+ * then the load is a hold, never refused.
+ */
+export function suggestionDeck(empty: DeckId | null, pair: readonly [DeckId, DeckId], outgoing: DeckId): DeckId {
+  return empty ?? (pair[0] === outgoing ? pair[1] : pair[0]);
+}
+
+function SuggestionRow({ row, rank, variant, audible, actions, loadable, outgoing, previewing, onPreview }: {
+  row: Row; rank: number; variant: "studio" | "booth"; audible: ReadonlySet<DeckId>; actions: LibraryActions; loadable: (track: LibraryTrack) => string | null; outgoing: DeckId;
   previewing: boolean; onPreview: () => void;
 }) {
   const { suggestion, track } = row;
   const score = Math.round(suggestion.score * 100);
-  const deck = suggestionDeck(actions.freeDeck(), actions.pair(), outgoing);
+  const deck = suggestionDeck(actions.emptyDeck(), actions.pair(), outgoing);
   const blocker = track ? loadable(track) : "This track is not in the library.";
   const key = suggestion.key.relation === "unknown" ? "Key ?" : `${suggestion.key.from_camelot} → ${suggestion.key.to_camelot}`;
   const delta = suggestion.energy.delta;
@@ -297,10 +312,10 @@ function SuggestionRow({ row, variant, audible, actions, loadable, outgoing, pre
   const title = track?.meta.title ?? suggestion.track.track_id;
   return (
     <li className="lib-suggestion" title={variant === "booth" ? suggestion.transition.reason : undefined}>
-      <span className="lib-suggestion-rank" aria-hidden="true">{suggestion.rank}</span>
+      <span className="lib-suggestion-rank" aria-hidden="true">{rank}</span>
       <span className="lib-suggestion-names">
         <span className="lib-title" title={track?.meta.artist ? `${title} – ${track.meta.artist}` : title}>{title}</span>
-        <span className="lib-subtitle" title={track?.meta.artist}>{track?.meta.artist ?? ""}</span>
+        {track ? <ArtistText className="lib-subtitle" artist={track.meta.artist} /> : <span className="lib-subtitle" />}
       </span>
       <span className="lib-suggestion-actions">
         {variant === "studio" && track ? (

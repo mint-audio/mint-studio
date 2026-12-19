@@ -29,10 +29,10 @@ export type BeatgridReason = "shift" | "set_bpm" | "set_downbeat" | "tap" | "sca
 /** What an engine implements (`hello.features`, 1.2); a command of a feature not listed answers `unsupported_command`. */
 export type EngineFeature =
   | "clock" | "pad_grid" | "clip_capture" | "edit_list" | "quantized_seek" | "slip" | "reverse" | "saved_loops" | "beatgrid_edit"
-  | "trim" | "jog_bend" | "fx_catalog" | "fx_master" | "fx_release" | "output_none" | "gridless" | "mix_load";
+  | "trim" | "jog_bend" | "fx_catalog" | "fx_master" | "fx_release" | "output_none" | "gridless" | "mix_load" | "calibrate";
 export const ENGINE_FEATURES: readonly EngineFeature[] = [
   "clock", "pad_grid", "clip_capture", "edit_list", "quantized_seek", "slip", "reverse", "saved_loops", "beatgrid_edit",
-  "trim", "jog_bend", "fx_catalog", "fx_master", "fx_release", "output_none", "gridless", "mix_load",
+  "trim", "jog_bend", "fx_catalog", "fx_master", "fx_release", "output_none", "gridless", "mix_load", "calibrate",
 ];
 
 /** The protocol version this UI speaks. */

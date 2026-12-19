@@ -2,7 +2,7 @@ import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { REGISTRY } from "../commands/registry";
 import type { AnalysisEvent, AnalysisResult } from "./analysis";
 import type { ControlRequest, ControlResponse } from "./control";
@@ -195,7 +195,13 @@ describe("host bridge types against the schemas", () => {
     const analysisEvent: AnalysisEvent = { type: "analysis.progress", job_id: "job-1", stage: "grid", fraction: 0.5 };
     const plan: SetupPlan = {
       schema_version: 1, os: "linux", model_id: "htdemucs", reason: "No GPU found; HT-Demucs runs on the CPU.", expected: { provider: "cpu", device: "CPU" },
-      steps: [{ asset: { kind: "model", id: "htdemucs" }, state: "needs_consent", remaining_bytes: 1000, license: { spdx: "MIT", verified: true } }],
+      steps: [
+        { asset: { kind: "model", id: "htdemucs" }, state: "needs_consent", remaining_bytes: 1000, license: { spdx: "MIT", verified: true } },
+        {
+          asset: { kind: "runtime_pack", id: "cpu-linux" }, state: "blocked", remaining_bytes: 0, blocked_code: "source_missing",
+          blocked_reason: "No download is published for the CPU runtime pack (cpu-linux) yet; choose a sources file or a runtime pack folder.",
+        },
+      ],
       download_bytes: 1000, benchmark_needed: true,
     };
     const provision: ProvisionEvent = { type: "provision.done", job_id: "job-2", asset: { kind: "model", id: "htdemucs" }, already_installed: false };
@@ -233,7 +239,9 @@ describe("mock engine against the engine protocol schemas", () => {
     await send({ cmd: "state.subscribe", id: "ui", paths: ["deck.*.gain", "mixer.crossfader"], rate_hz: 30 });
     await send({ cmd: "deck.load", deck: 1, track: prepared.track, stems: prepared.stems, ...(prepared.beat_grid ? { beat_grid: prepared.beat_grid } : {}) });
     await send({ cmd: "deck.load", deck: 2, track: second.track, stems: second.stems, ...(second.beat_grid ? { beat_grid: second.beat_grid } : {}), prepare: true });
-    await wait(20);
+    // Both decks ready before they are played: a fixed wait was too short when the machine is busy.
+    const ready = (deck: number) => events.some((one) => (one as { event: string; deck?: number }).event === "deck.ready" && (one as { deck?: number }).deck === deck);
+    await vi.waitFor(() => expect(ready(1) && ready(2)).toBe(true));
     await send({ cmd: "deck.play", deck: 1 });
     await send({ cmd: "deck.stem.gain", deck: 1, stem: "drums", gain: 0.5 });
     await send({ cmd: "deck.stem.kill", deck: 1, stem: "bass", on: true });

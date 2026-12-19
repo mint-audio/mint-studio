@@ -39,6 +39,7 @@ export function DeckTransport({ deck, slot, gridless, pending = null }: { deck: 
         data-hint={`Cue, deck ${letter}: hold to preview`}
         data-hint-disabled={pending ?? undefined}
         data-command="deck.cue"
+        data-command-params={JSON.stringify({ deck })}
         {...cue}
       >
         CUE
@@ -53,6 +54,7 @@ export function DeckTransport({ deck, slot, gridless, pending = null }: { deck: 
         data-hint={playLabel}
         data-hint-disabled={pending ?? undefined}
         data-command="deck.play_pause"
+        data-command-params={JSON.stringify({ deck })}
         onClick={() => { if (!pending) void run("deck.play_pause", { deck }); }}
       >
         <Icon name={transport.playing ? "pause" : "play"} size={20} />
@@ -62,6 +64,7 @@ export function DeckTransport({ deck, slot, gridless, pending = null }: { deck: 
         className="deck-toggle deck-sync"
         label={transport.sync === "off" ? `Sync deck ${letter} to the master clock. Shift+click syncs tempo only` : `${syncState} sync to the master clock, deck ${letter}${transport.syncLocked ? "" : ", not locked"}: press to turn off`}
         command="deck.sync.toggle"
+        params={{ deck }}
         pressed={transport.sync !== "off"}
         reason={clockReason}
         onClick={(event) => {
@@ -76,6 +79,7 @@ export function DeckTransport({ deck, slot, gridless, pending = null }: { deck: 
         className="deck-toggle deck-master"
         label={transport.master ? `Deck ${letter} leads the master clock` : `Make deck ${letter} the master`}
         command="clock.master"
+        params={{ deck }}
         pressed={transport.master}
         reason={clockReason}
         onClick={() => void run("clock.master", { deck })}
@@ -97,6 +101,7 @@ export function QuantizeButton({ deck, slot, gridless }: { deck: DeckId; slot: D
       className="deck-q"
       label={`Quantize, deck ${DECK_LETTER[deck]}: ${on ? "on" : "off"}`}
       command="deck.quantize"
+      params={{ deck }}
       pressed={on}
       reason={studio.has("quantized_seek") ? gridless : "This engine does not quantize jumps"}
       onClick={() => void run("deck.quantize", { deck, on: !on })}
@@ -116,6 +121,7 @@ export function SlipButton({ deck, slot }: { deck: DeckId; slot: DeckSlot }) {
       className="deck-slip"
       label={`Slip, deck ${DECK_LETTER[deck]}: ${on ? "on" : "off"}`}
       command="deck.slip"
+      params={{ deck }}
       pressed={on}
       reason={studio.has("slip") ? null : "This engine has no slip mode"}
       onClick={() => void run("deck.slip", { deck, on: !on })}
@@ -145,6 +151,7 @@ export function EjectButton({ deck, empty }: { deck: DeckId; empty: boolean }) {
       aria-label={label}
       data-hint={label}
       data-command="deck.eject"
+      data-command-params={JSON.stringify({ deck })}
       onConfirm={() => {
         // The button turns disabled once the deck is empty: focus moves to the deck's panel first, so it never falls back to the page.
         if (button.current && document.activeElement === button.current) button.current.closest<HTMLElement>("[data-panel-body]")?.focus({ preventScroll: true });

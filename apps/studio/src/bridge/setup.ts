@@ -42,7 +42,11 @@ export interface ProvisionStatus {
 export type SetupStep =
   | { readonly asset: Asset; readonly state: "ready"; readonly remaining_bytes: number; readonly license?: ModelLicense }
   | { readonly asset: Asset; readonly state: "needs_consent"; readonly remaining_bytes: number; readonly license: ModelLicense }
-  | { readonly asset: Asset; readonly state: "blocked"; readonly remaining_bytes: number; readonly license?: ModelLicense; readonly blocked_code: "source_missing" };
+  | {
+      readonly asset: Asset; readonly state: "blocked"; readonly remaining_bytes: number; readonly license?: ModelLicense; readonly blocked_code: "source_missing";
+      /** One plain sentence: what is unavailable and what the user can do instead. */
+      readonly blocked_reason: string;
+    };
 
 /** `stem-setup-plan`. */
 export interface SetupPlan {

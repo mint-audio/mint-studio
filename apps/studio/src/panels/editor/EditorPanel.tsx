@@ -11,6 +11,7 @@ import { useServices, useStore, useStudio } from "../../services";
 import type { DeckEdit } from "../../state/studio";
 import { audible } from "../../state/history";
 import { useVisibleDecks } from "../../workspace/useProfile";
+import { useStemSetup } from "../set/stemSetup";
 import {
   barTime, blockAt, blockSpan, blocksOf, extendIntro, extendOutro, insertSource, lengthSeconds, move, moveTo, regionsOf, remove, removeSource, repeat,
   sameRegions, slice, sourceLabel, sourceSections, sourceSpans, spanText, split, timelineSections, totalBars, trim, unchanged, wholeTrack, type Block, type Outcome, type Span,
@@ -135,6 +136,7 @@ export function EditorPanel() {
   const target = useStore(store, (state) => state.target);
   const followed = useFollowedDeck();
   const source = useEditorSource(target);
+  const stemSetup = useStemSetup();
 
   const deck = target === null ? followed : target.kind === "deck" ? target.deck : null;
   const pick = (next: DeckId) => store.update((state) => ({ ...state, target: { kind: "deck", deck: next } }));
@@ -151,7 +153,12 @@ export function EditorPanel() {
       body = <StateBlock kind="unavailable" title={source.title} detail={source.detail} />;
       break;
     case "failed":
-      body = (
+      // The deck already says why it failed; without a stem model the one way on is Setup, so the editor offers only that.
+      body = stemSetup.missing ? (
+        <StateBlock kind="failed" title="No stem model installed">
+          <button type="button" className="studio-button" onClick={stemSetup.open}>Open stem setup</button>
+        </StateBlock>
+      ) : (
         <StateBlock kind="failed" title={source.title} detail={source.detail}>
           <button type="button" className="studio-button" onClick={source.retry}>Retry</button>
         </StateBlock>
@@ -170,6 +177,19 @@ export function EditorPanel() {
     </PanelBody>
   );
 }
+
+/** The WAV bit depths a render offers (docs/control.md, Offline render: 24 by default, 16 for older players). */
+const RENDER_DEPTHS = [24, 16] as const;
+type RenderDepth = (typeof RENDER_DEPTHS)[number];
+
+/** The last render of this editor: running (the executor answers when the file is written), written, or failed. */
+type RenderState =
+  | { readonly state: "running"; readonly name: string; readonly path: string }
+  | { readonly state: "done"; readonly name: string; readonly path: string; readonly seconds: number; readonly sampleRate: number; readonly bitDepth: number }
+  | { readonly state: "failed"; readonly name: string; readonly message: string };
+
+/** The file name at the end of a path, either separator. */
+const fileName = (path: string) => path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 
 interface ApplyFailure {
   readonly regions: readonly EditRegion[] | null;
@@ -198,6 +218,8 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
   const [extendBars, setExtendBars] = useState(8);
   const [busy, setBusy] = useState(false);
   const [applyFailure, setApplyFailure] = useState<ApplyFailure | null>(null);
+  const [renderDepth, setRenderDepth] = useState<RenderDepth>(24);
+  const [rendering, setRendering] = useState<RenderState | null>(null);
   const [auditionDeck, setAuditionDeck] = useState<DeckId>(() => (studio.state.get().decks[1].transport.playing ? 2 : 1));
   const visible = useVisibleDecks();
 
@@ -388,17 +410,20 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     say(`Deleted ${current.name}. Its regions stay open, unsaved.`);
   };
 
+  /** Asks where to write the open version, then renders it at the chosen bit depth; its progress and result have their own line. */
   const render = async () => {
-    if (!current) return;
+    if (!current || rendering?.state === "running") return;
     const path = await system.pickSaveFile({
-      title: "Render the edit to a WAV file", defaultName: `${track.artist ? `${track.artist} - ` : ""}${track.title} (${current.name}).wav`,
+      title: `Render ${current.name} to a ${renderDepth}-bit WAV file`, defaultName: `${track.artist ? `${track.artist} - ` : ""}${track.title} (${current.name}).wav`,
       filters: [{ name: "WAV audio", extensions: ["wav"] }],
     });
     if (!path) return;
-    say(`Rendering ${current.name}…`);
-    const response = await commands.run("export.track", { track: track.track, edit: current.uid, path });
-    if (response.ok) say(`Rendered ${current.name} to ${path}.`);
-    else say(`Render failed (${failureText(response)})`, "failed");
+    const name = current.name;
+    setRendering({ state: "running", name, path });
+    const response = await commands.run("export.track", { track: track.track, edit: current.uid, path, bit_depth: renderDepth });
+    if (!response.ok) return setRendering({ state: "failed", name, message: failureText(response) });
+    const report = response.result as { readonly path: string; readonly seconds: number; readonly sample_rate: number; readonly bit_depth: number };
+    setRendering({ state: "done", name, path: report.path, seconds: report.seconds, sampleRate: report.sample_rate, bitDepth: report.bit_depth });
   };
 
   const play = async () => {
@@ -454,7 +479,7 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
     if (handled) event.preventDefault();
   };
 
-  const originalSeconds = barTime(bars, bars.count) - barTime(bars, 0);
+  const barSeconds = barTime(bars, bars.count) - barTime(bars, 0);
   const editSeconds = blocks ? lengthSeconds(blocks, bars) : 0;
   const delta = total - bars.count;
   const canEdit = blocks !== null;
@@ -486,15 +511,22 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
           onDelete={() => void deleteVersion()}
           onRetry={reload}
         />
-        <button
-          type="button"
-          className="studio-button editor-render"
-          disabled={!current || unsaved(draft)}
-          onClick={() => void render()}
-          title={!current ? "Save the edit as a version first, then render it" : unsaved(draft) ? "Save the changes first, then render" : "Render the open version to a WAV file"}
-        >
-          Render to file…
-        </button>
+        <span className="editor-render">
+          <select className="studio-input" aria-label="Render format" value={renderDepth} onChange={(event) => setRenderDepth(Number(event.target.value) as RenderDepth)}
+            title="WAV bit depth: 24-bit keeps the headroom; 16-bit plays on older players">
+            {RENDER_DEPTHS.map((depth) => <option key={depth} value={depth}>WAV {depth}-bit</option>)}
+          </select>
+          <button
+            type="button"
+            className="studio-button"
+            disabled={!current || unsaved(draft) || rendering?.state === "running"}
+            aria-busy={rendering?.state === "running" || undefined}
+            onClick={() => void render()}
+            title={!current ? "Save the edit as a version first, then render it" : unsaved(draft) ? "Save the changes first, then render" : `Render the open version to a ${renderDepth}-bit WAV file`}
+          >
+            {rendering?.state === "running" ? "Rendering…" : "Render to file…"}
+          </button>
+        </span>
       </header>
 
       <div className="editor-tools" role="toolbar" aria-label="Edit operations">
@@ -542,7 +574,9 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
 
       <div className="editor-lane-head">
         <span className="section-label">Source</span>
-        <span className="editor-figures">{plural(bars.count, "bar")} · {formatTime(originalSeconds)} · {Math.round(bars.bpm * 10) / 10} BPM · {bars.perBar}/4</span>
+        <span className="editor-figures" title={`Bars 1–${bars.count} span ${formatTime(barSeconds)} of the ${formatTime(track.duration)} track`}>
+          {plural(bars.count, "bar")} · {formatTime(track.duration)} · {Math.round(bars.bpm * 10) / 10} BPM · {bars.perBar}/4
+        </span>
         <WaveLegend wave={wave.state} hash={track.hash} />
         <span className="editor-spacer" />
         <span className="editor-figures">
@@ -566,56 +600,62 @@ function Editor({ track, target }: { track: EditorTrack; target: Target | null }
         onInsert={ops.insert}
       />
 
-      <div className="editor-lane-head">
-        <span className="section-label">Edit</span>
-        {blocks ? (
-          <span className="editor-figures editor-result">
-            <strong>{formatTime(editSeconds)}</strong> · {plural(total, "bar")} · {plural(blocks.length, "region")}
-            {delta !== 0 ? <span className="editor-delta"> ({delta > 0 ? "+" : "−"}{plural(Math.abs(delta), "bar")})</span> : null}
-            {noChanges && draft.regions !== null ? <span> · unchanged</span> : null}
+      {/* The edit lane and the status line stay in view at the panel's foot, so a short panel scrolls the source, never an edit's result. */}
+      <div className="editor-edit">
+        <div className="editor-lane-head">
+          <span className="section-label">Edit</span>
+          {blocks ? (
+            <span className="editor-figures editor-result">
+              <strong>{formatTime(editSeconds)}</strong> · {plural(total, "bar")} · {plural(blocks.length, "region")}
+              {delta !== 0 ? <span className="editor-delta"> ({delta > 0 ? "+" : "−"}{plural(Math.abs(delta), "bar")})</span> : null}
+              {noChanges && draft.regions !== null ? <span> · unchanged</span> : null}
+            </span>
+          ) : null}
+          <span className="editor-spacer" />
+          <span className="editor-target" data-kind={acting?.kind} title={`Cut, Delete, Duplicate and Repeat act on: ${targetLabel}`}>
+            <span className="editor-target-key" aria-hidden="true">{targetParts(acting).key}</span>
+            <span className="editor-target-value" aria-hidden="true">{targetParts(acting).value}</span>
+            <span className="visually-hidden" id="editor-target">{targetLabel}</span>
+            <span className="visually-hidden" id="editor-cut-need">Select bars to cut</span>
           </span>
-        ) : null}
-        <span className="editor-spacer" />
-        <span className="editor-target" data-kind={acting?.kind} title={`Cut, Delete, Duplicate and Repeat act on: ${targetLabel}`}>
-          <span className="editor-target-key" aria-hidden="true">{targetParts(acting).key}</span>
-          <span className="editor-target-value" aria-hidden="true">{targetParts(acting).value}</span>
-          <span className="visually-hidden" id="editor-target">{targetLabel}</span>
-          <span className="visually-hidden" id="editor-cut-need">Select bars to cut</span>
-        </span>
-        {deck === null ? null : (
-          <button type="button" className="studio-button studio-button-primary editor-play" aria-keyshortcuts="Space" onClick={() => void play()} disabled={!deckHasTrack || !canEdit}>
-            <Icon name={playing ? "pause" : "play"} size={14} />
-            {playing ? "Stop" : selection || acting?.kind === "source" ? "Play selection" : "Play from cursor"}
-          </button>
-        )}
-        <span className="editor-history">
-          <button type="button" className="studio-button studio-button-ghost" disabled={draft.past.length === 0} onClick={ops.undo} aria-keyshortcuts="Control+Z" title="Undo (Ctrl+Z)">Undo</button>
-          <button type="button" className="studio-button studio-button-ghost" disabled={draft.future.length === 0} onClick={ops.redo} aria-keyshortcuts="Control+Shift+Z" title="Redo (Ctrl+Shift+Z)">Redo</button>
-        </span>
-        <ApplyState deck={deck} hasTrack={deckHasTrack} staged={staged} pending={draft.pendingApply} failed={failedHere} onApply={() => void apply()} />
-      </div>
-      {blocks ? (
-        <RegionStrip
-          track={track}
-          blocks={blocks}
-          wave={wave}
-          sections={sections}
-          cursor={cursor}
-          selection={selection}
-          live={deckHasTrack && !draft.pendingApply}
-          echoes={acting?.kind === "source" ? acting.spans : []}
-          onChange={(next, picked, announce) => {
-            change((now) => ({ ...now, cursor: next, selection: picked, sourceSelection: picked ? null : now.sourceSelection }));
-            if (announce) say(timelineText(blocks, next, picked));
-          }}
-          onMove={(index, to) => run((list) => moveTo(list, index, to))}
-        />
-      ) : (
-        <div className="editor-strip-state">
-          <StateBlock kind="unavailable" title="This version does not fit the current grid" detail={`${typeof fitted === "string" ? fitted : ""} Open Original or another version, or set the grid it was cut on.`} />
+          {deck === null ? null : (
+            <button type="button" className="studio-button studio-button-primary editor-play" aria-keyshortcuts="Space" onClick={() => void play()} disabled={!deckHasTrack || !canEdit}>
+              <Icon name={playing ? "pause" : "play"} size={14} />
+              {playing ? "Stop" : selection || acting?.kind === "source" ? "Play selection" : "Play from cursor"}
+            </button>
+          )}
+          <span className="editor-history">
+            <button type="button" className="studio-button studio-button-ghost" disabled={draft.past.length === 0} onClick={ops.undo} aria-keyshortcuts="Control+Z" title="Undo (Ctrl+Z)">Undo</button>
+            <button type="button" className="studio-button studio-button-ghost" disabled={draft.future.length === 0} onClick={ops.redo} aria-keyshortcuts="Control+Shift+Z" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          </span>
+          <ApplyState deck={deck} hasTrack={deckHasTrack} staged={staged} pending={draft.pendingApply} failed={failedHere} onApply={() => void apply()} />
         </div>
-      )}
-      <EditorStatus notice={notice} versions={versions} />
+        {blocks ? (
+          <RegionStrip
+            track={track}
+            blocks={blocks}
+            wave={wave}
+            sections={sections}
+            cursor={cursor}
+            selection={selection}
+            live={deckHasTrack && !draft.pendingApply}
+            echoes={acting?.kind === "source" ? acting.spans : []}
+            onChange={(next, picked, announce) => {
+              change((now) => ({ ...now, cursor: next, selection: picked, sourceSelection: picked ? null : now.sourceSelection }));
+              if (announce) say(timelineText(blocks, next, picked));
+            }}
+            onMove={(index, to) => run((list) => moveTo(list, index, to))}
+          />
+        ) : (
+          <div className="editor-strip-state">
+            <StateBlock kind="unavailable" title="This version does not fit the current grid" detail={`${typeof fitted === "string" ? fitted : ""} Open Original or another version, or set the grid it was cut on.`} />
+          </div>
+        )}
+        <div className="editor-foot">
+          <EditorStatus notice={notice} versions={versions} />
+          {rendering ? <RenderLine render={rendering} onReveal={(path) => void system.reveal(path)} onDismiss={() => setRendering(null)} /> : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -658,6 +698,34 @@ function ApplyState({ deck, hasTrack, staged, pending, failed, onApply }: {
   }
   if (pending) return <span className="studio-badge editor-badge-muted" role="status">Applying to deck {letter}…</span>;
   return <span className="studio-badge editor-badge-live" title={`Deck ${letter} plays this edit`}><Icon name="check" size={12} />On deck {letter}</span>;
+}
+
+/** The last render beside the status line, so an edit's result is never replaced: running, written (with Show in folder), or failed. */
+function RenderLine({ render, onReveal, onDismiss }: { render: RenderState; onReveal: (path: string) => void; onDismiss: () => void }) {
+  switch (render.state) {
+    case "running":
+      return (
+        <span className="editor-render-state" role="status" title={render.path}>
+          <span className="editor-render-text">Rendering {render.name} to {fileName(render.path)}…</span>
+        </span>
+      );
+    case "done":
+      return (
+        <span className="editor-render-state" role="status" title={render.path}>
+          <Icon name="check" size={12} />
+          <span className="editor-render-text">Rendered {render.name}: {fileName(render.path)} · {formatTime(render.seconds)} · {render.bitDepth}-bit, {render.sampleRate / 1000} kHz</span>
+          <button type="button" className="studio-button studio-button-ghost" onClick={() => onReveal(render.path)}>Show in folder</button>
+          <button type="button" className="studio-button studio-button-ghost editor-icon-button" aria-label="Dismiss the render result" onClick={onDismiss}><Icon name="x" size={12} /></button>
+        </span>
+      );
+    case "failed":
+      return (
+        <span className="editor-render-state" data-tone="failed" role="alert">
+          <span className="editor-render-text">Render of {render.name} failed ({render.message})</span>
+          <button type="button" className="studio-button studio-button-ghost editor-icon-button" aria-label="Dismiss the render failure" onClick={onDismiss}><Icon name="x" size={12} /></button>
+        </span>
+      );
+  }
 }
 
 function EditorStatus({ notice, versions }: { notice: EditorState["notice"]; versions: Versions }) {

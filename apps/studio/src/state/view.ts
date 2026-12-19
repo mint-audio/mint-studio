@@ -21,6 +21,8 @@ export interface ViewState {
   readonly zoomBeats: Readonly<Record<DeckId, number>>;
   /** The source plugin the browser lists, kept here so Studio's and Booth's browsers show the same one. */
   readonly browseSource: string | null;
+  /** The deck a held library key is loading onto (hold to load onto an audible deck), so the deck shows the hold filling too. */
+  readonly loadHold: DeckId | null;
 }
 
 export const DEFAULT_ZOOM_BEATS = 16;
@@ -31,4 +33,5 @@ export const createViewStore = () =>
     focusDeck: null,
     zoomBeats: { 1: DEFAULT_ZOOM_BEATS, 2: DEFAULT_ZOOM_BEATS, 3: DEFAULT_ZOOM_BEATS, 4: DEFAULT_ZOOM_BEATS },
     browseSource: null,
+    loadHold: null,
   });

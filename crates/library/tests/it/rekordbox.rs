@@ -501,3 +501,64 @@ fn a_source_track_without_a_path_exports_through_its_file_location() {
     assert!(xml.contains("kick120_Amin.wav"), "{xml}");
     assert!(xml.contains("Name=\"Friday\" Type=\"1\" KeyType=\"0\" Entries=\"1\""), "{xml}");
 }
+
+#[test]
+fn an_empty_artist_exports_as_the_placeholder_and_imports_back_as_empty() {
+    let t = open();
+    let music = t.dir.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let track = local_track(&t.lib, &music, "untitled.wav", "Untagged", "");
+    let out = t.dir.path().join("out.xml");
+    export(&t, &out, ExportScope::All);
+    let xml = std::fs::read_to_string(&out).unwrap();
+    assert!(xml.contains(&format!("Artist=\"{UNKNOWN_ARTIST}\"")), "{xml}");
+    let input = RekordboxImport { on_conflict: OnConflict::PreferXml, ..import_input(&out) };
+    let (report, _) = import(&t, input);
+    assert_eq!(report.counts.tracks_matched, 1);
+    let after = t.lib.tracks_get(&Uids { uids: vec![track.uid] }).unwrap().tracks.remove(0);
+    assert_eq!(after.meta.artist, "", "the placeholder is not stored as an artist");
+    assert!(!after.overrides.contains(&OverrideField::Artist), "{:?}", after.overrides);
+}
+
+#[test]
+fn a_saved_set_exports_as_one_playlist_in_song_order_and_tracks_export_without_one() {
+    let t = open();
+    let music = t.dir.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let a = local_track(&t.lib, &music, "a.wav", "Alpha", "Example Artist");
+    let b = local_track(&t.lib, &music, "b.wav", "Beta", "Example Artist");
+    let mut set: LibrarySet = serde_json::from_value(read("schemas/fixtures/library-set/valid/saved-arrangement.json")).unwrap();
+    let first = set.arrangement["songs"][0].clone();
+    let song = |id: &str, track_id: &str, at: f64| {
+        let mut s = first.clone();
+        s["id"] = id.into();
+        s["track"] = serde_json::json!({ "plugin_id": LOCAL, "track_id": track_id });
+        s["at_beat"] = at.into();
+        s
+    };
+    set.arrangement["songs"] = serde_json::json!([song(first["id"].as_str().unwrap(), "b.wav", 0.0), song("s-two", "a.wav", 64.0), song("s-three", "b.wav", 128.0)]);
+    t.lib.sets_put(&set).unwrap();
+
+    let out = t.dir.path().join("set.xml");
+    let report = export(&t, &out, ExportScope::Set(set.uid.clone()));
+    assert_eq!((report.counts.tracks, report.counts.playlists, report.counts.playlist_entries), (2, 1, 3));
+    let xml = std::fs::read_to_string(&out).unwrap();
+    let from = xml.find("Name=\"Friday warm-up\"").expect("the set's playlist");
+    let playlist = &xml[from..from + xml[from..].find("</NODE>").unwrap()];
+    let keys: Vec<&str> = playlist.match_indices("<TRACK Key=\"").map(|(at, _)| &playlist[at + 12..at + 13]).collect();
+    assert_eq!(keys, ["1", "2", "1"], "{playlist}");
+    let first = xml.find("<TRACK TrackID=\"1\"").unwrap();
+    assert!(xml[first..first + xml[first..].find('>').unwrap()].contains("Beta"), "{xml}");
+
+    let only = t.dir.path().join("tracks.xml");
+    let report = export(&t, &only, ExportScope::Tracks(vec![a.uid.clone()]));
+    assert_eq!((report.counts.tracks, report.counts.playlists), (1, 0));
+    assert!(!std::fs::read_to_string(&only).unwrap().contains("Beta"));
+
+    set.arrangement["songs"][1]["track"]["track_id"] = "not-in-the-library.wav".into();
+    set.arrangement["songs"][1]["track_hash"] = "f".repeat(64).into();
+    t.lib.sets_put(&set).unwrap();
+    let refused = t.lib.rekordbox_export(&RekordboxExport { path: t.dir.path().join("gap.xml").to_string_lossy().into_owned(), scope: ExportScope::Set(set.uid.clone()), tags_to_comment: None });
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
+    assert!(b.uid != a.uid);
+}

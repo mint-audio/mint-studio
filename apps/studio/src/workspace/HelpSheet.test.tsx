@@ -24,14 +24,17 @@ describe("help rows", () => {
     expect(rows.map((row) => [row.keys, row.label])).toEqual([
       ["1–4", "Hot cue (sets it when empty) · Deck A · 1–4"],
       ["7–0", "Hot cue (sets it when empty) · Deck B · 1–4"],
+      ["Shift 1–4", "Hot cue (sets it when empty) · Deck C · 1–4"],
+      ["Shift 7–0", "Hot cue (sets it when empty) · Deck D · 1–4"],
       ["Ctrl 0–5", "Rate · clear, 1–5 ★"],
     ]);
   });
 
   it("keeps keys that do different things on their own lines", () => {
     const rows = helpRows(KEY_BINDINGS.filter((binding) => binding.spec.id === "deck.beat_jump"), false);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(8);
     expect(rows[0]).toMatchObject({ keys: "A", label: "Beat jump · Deck A · −4 beats" });
+    expect(rows[4]).toMatchObject({ keys: "Shift A", label: "Beat jump · Deck C · −4 beats" });
   });
 });
 

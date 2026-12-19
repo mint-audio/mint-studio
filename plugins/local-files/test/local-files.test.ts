@@ -66,7 +66,7 @@ describe("local files plugin", () => {
     const albumTracks = tracksIn((await plugin.call("library.list", { node: album.id, limit: 50 })).nodes);
     assert.equal(albumTracks.length, 2);
     assert.deepEqual(core(albumTracks[0] as Track), { title: "Alpha Tone", artist: "Artist One", album: "First Album", durationSec: 1 });
-    assert.deepEqual(core(albumTracks[1] as Track), { title: "02 beta", artist: "Unknown artist" });
+    assert.deepEqual(core(albumTracks[1] as Track), { title: "02 beta", artist: "" }, "no placeholder when neither tags nor name say");
 
     const singles = tracksIn((await plugin.call("library.list", { node: (top.nodes[1] as TreeNode).id, limit: 50 })).nodes);
     assert.deepEqual(singles.map((t) => t.title), ["Two", "Ten", "Gamma"], "natural order; files without tags use their name");

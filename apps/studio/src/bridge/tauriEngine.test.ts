@@ -40,6 +40,22 @@ describe("TauriEngine", () => {
     expect(seen.some((message) => message.kind === "event" && message.event.event === "ack")).toBe(true);
   });
 
+  it("leaves a command pending when another client's answer carries the same seq", async () => {
+    const engine = new TauriEngine();
+    engine.subscribe(() => undefined);
+    await flush();
+    const done = engine.send({ cmd: "deck.play", deck: 1 });
+    await flush();
+    const { seq } = JSON.parse(sent[0]!) as { seq: number };
+    let settled = false;
+    void done.then(() => { settled = true; }, () => { settled = true; });
+    batch({ event: "error", seq, client: "hardware", code: "no_such_deck", message: "not ours" }, { event: "ack", seq, client: "automix", applied_frame: 1 });
+    await flush();
+    expect(settled).toBe(false);
+    batch({ event: "ack", seq, client: "ui", applied_frame: 5 });
+    await expect(done).resolves.toBe(5);
+  });
+
   it("rejects a command the engine refused, with the engine's code", async () => {
     const engine = new TauriEngine();
     engine.subscribe(() => undefined);

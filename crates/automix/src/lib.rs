@@ -16,7 +16,7 @@ mod types;
 mod validate;
 
 pub use clock::Clock;
-pub use compile::{compile, tag_of, At, BeatGrid, CacheRef, Command, CompileOptions, DeckSlot, Playback, Position, Ramp, Route, ScheduledCommand, Wire};
+pub use compile::{compile, tag_of, At, BeatGrid, CacheRef, Command, CompileOptions, DeckSlot, MixRef, Playback, Position, Ramp, Route, ScheduledCommand, Wire};
 pub use error::Error;
 pub use plan::plan;
 pub use suggest::suggest;

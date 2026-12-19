@@ -17,7 +17,7 @@ use mint_studio_stems::provision::{DataDirs, InstallOptions, PlanRequest, Provis
 use mint_studio_stems::queue::{BatchError, OnDecoded, Queue};
 use mint_studio_stems::splitter::CancelToken;
 use mint_studio_stems::types::{
-    Asset, AssetKind, AudioFormat, BatchEvent, BatchEventKind, BatchItem, BatchRequest, ErrorCode as SplitCode, Event as StemEvent, EventKind, ProvisionErrorCode, ProvisionEvent, ProvisionEventKind, Sources,
+    Asset, AssetKind, AudioFormat, ModelState, PackState, BatchEvent, BatchEventKind, BatchItem, BatchRequest, ErrorCode as SplitCode, Event as StemEvent, EventKind, ProvisionErrorCode, ProvisionEvent, ProvisionEventKind, Sources,
 };
 use serde_json::{json, Value};
 
@@ -72,6 +72,15 @@ fn stems_refusal(code: ProvisionErrorCode, message: impl Into<String>) -> Backen
 /// `stems.status`.
 pub(super) fn status(backend: &HeadlessBackend) -> BackendResult<Value> {
     output(provisioner(backend)?.status())
+}
+
+/// Whether a split can run here: the default stem model and an ONNX Runtime pack are both installed (docs/control.md,
+/// Offline render). Without them `export.track` renders the full mix instead of failing on the split.
+pub(super) fn can_split(backend: &HeadlessBackend) -> BackendResult<bool> {
+    let status = provisioner(backend)?.status();
+    let model = status.models.iter().any(|m| m.model_id == DEFAULT_MODEL && matches!(m.state, ModelState::Installed | ModelState::Unchecked));
+    let runtime = status.runtime_packs.iter().any(|p| matches!(p.state, PackState::Installed | PackState::Unmanaged));
+    Ok(model && runtime)
 }
 
 /// `stems.setup.plan`.
@@ -138,7 +147,8 @@ pub(super) fn install(backend: &HeadlessBackend, p: &Value, job: &JobHandle) -> 
         let state = super::code_name(&step.state);
         if state != "ready" {
             let code = step.blocked_code.unwrap_or(ProvisionErrorCode::LicenseUnverified);
-            return Err(stems_refusal(code, format!("{} is {state}; run stems.setup.plan and resolve it first", step.asset)));
+            let message = step.blocked_reason.clone().unwrap_or_else(|| format!("{} is {state}; run stems.setup.plan and resolve it first", step.asset));
+            return Err(stems_refusal(code, message));
         }
         let event = provision_job(job, |cancel, emit| provisioner.install(job.id(), &step.asset, InstallOptions::default(), cancel, emit))?;
         installed.push(json!({"asset": step.asset, "event": event}));

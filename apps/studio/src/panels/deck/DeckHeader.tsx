@@ -1,11 +1,12 @@
+import { HoldRing } from "@mint-studio/ui";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import type { DeckId } from "../../bridge/engine";
-import { DECK_LETTER, formatTempo, formatTime, keysCompatible } from "../../components/format";
+import { DECK_LETTER, UNKNOWN_ARTIST, formatTempo, formatTime, keysCompatible } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { useFrame } from "../../components/useFrame";
-import { useServices, useStudio } from "../../services";
+import { useServices, useStore, useStudio } from "../../services";
 import { masterDeck, type DeckSlot } from "../../state/studio";
-import { dbText, deckKey, deckTimes, endLevel, heardKey, type EndLevel } from "./deckModel";
+import { dbText, deckKey, deckTimes, endLevel, heardKey, keyUnsure, type EndLevel } from "./deckModel";
 import type { DeckAnalysis, Loadable, StoredTrack } from "./useDeckData";
 
 /** Whole seconds and tenths apart, so the tenths can sit smaller beside the readout. */
@@ -94,17 +95,24 @@ function Artwork({ stored, title }: { stored: Loadable<StoredTrack>; title: stri
   return <span className="deck-art deck-art-blank" aria-hidden="true"><Icon name="wave" size={18} /></span>;
 }
 
-/** Deck letter on the artwork, then the title and the artist, each on its own line with the header's full width. */
+/**
+ * Deck letter on the artwork, then the title and the artist, each on its own line with the header's full width. A source sends an empty
+ * artist when the tags name none (docs/plugin-api.md, Track metadata): the deck shows its own placeholder.
+ */
 export function DeckIdent({ deck, slot, stored }: { deck: DeckId; slot: DeckSlot; stored: Loadable<StoredTrack> }) {
+  const artist = slot.track ? slot.track.artist.trim() || null : null;
+  // A held library key loading onto this deck fills a ring here as well as on the row (DESIGN.md, Booth rules: Hold to confirm).
+  const holding = useStore(useServices().view, (view) => view.loadHold === deck);
   return (
-    <div className="deck-ident">
+    <div className="deck-ident" data-holding={holding || undefined}>
+      {holding ? <HoldRing /> : null}
       <div className="deck-id">
         <Artwork stored={stored} title={slot.track?.title ?? null} />
         <span className="deck-chip" data-deck={deck} aria-hidden="true">{DECK_LETTER[deck]}</span>
       </div>
       <div className="deck-meta">
         <p className="deck-title" title={slot.track?.title} data-empty={slot.track ? undefined : true}>{slot.track?.title ?? `Deck ${DECK_LETTER[deck]}`}</p>
-        <p className="deck-artist" title={slot.track?.artist}>{slot.track?.artist ?? "Empty"}</p>
+        <p className="deck-artist" title={artist ?? undefined} data-unknown={slot.track && !artist ? true : undefined}>{slot.track ? artist ?? UNKNOWN_ARTIST : "Empty"}</p>
       </div>
     </div>
   );
@@ -193,11 +201,17 @@ export function DeckKeyBox({ deck, slot, analysis }: { deck: DeckId; slot: DeckS
   const masterHeard = masterSlot && master !== deck && masterSlot.stage === "ready" ? heardKey(masterSlot, deckKey(masterSlot, masterAnalysis)) : null;
   const match = heard && masterHeard ? keysCompatible(heard, masterHeard) : null;
   const pending = ready && !key && analysis.state === "pending";
-  const sub = match === true ? "match" : match === false ? "clash" : heard && original && heard !== original ? `from ${original}` : "\u00a0";
+  // Analysed with no key standing out: "?" as the library and the CLI show it, not the dash of "no analysis".
+  const noKey = ready && !key && analysis.state === "ready";
+  const unsure = ready && heard !== null && keyUnsure(analysis.state === "ready" ? analysis.result : null);
+  const sub = match === true ? "match" : match === false ? "clash" : heard && original && heard !== original ? `from ${original}` : unsure ? "unsure" : "\u00a0";
   return (
-    <div className="deck-box deck-key" data-match={match === null ? undefined : String(match)} data-hint={`Key heard on deck ${DECK_LETTER[deck]}`}>
+    <div
+      className="deck-box deck-key" data-match={match === null ? undefined : String(match)} data-unsure={unsure || undefined}
+      data-hint={noKey ? `Deck ${DECK_LETTER[deck]}: no key stood out in the analysis` : `Key heard on deck ${DECK_LETTER[deck]}${unsure ? ": unsure, the analysis found little to go on" : ""}`}
+    >
       <span className="deck-label">Key</span>
-      <span className="deck-value">{heard ?? (pending ? "…" : "—")}</span>
+      <span className="deck-value">{heard ?? (pending ? "…" : noKey ? <><span aria-hidden="true">?</span><span className="visually-hidden">No key found</span></> : "—")}{unsure ? <><span aria-hidden="true">?</span><span className="visually-hidden">, unsure</span></> : null}</span>
       <span className="deck-sub">{match === true ? <Icon name="check" size={12} /> : match === false ? <Icon name="x" size={12} /> : null}{sub}</span>
     </div>
   );

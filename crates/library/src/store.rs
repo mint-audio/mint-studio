@@ -15,6 +15,7 @@ use std::time::Duration;
 const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_artwork_embedded.sql")),
+    (3, include_str!("../migrations/0003_key_confidence.sql")),
 ];
 
 pub(crate) fn latest_version() -> u32 {

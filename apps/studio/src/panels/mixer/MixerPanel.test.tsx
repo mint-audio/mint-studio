@@ -9,7 +9,9 @@ import { ServicesProvider, type Services } from "../../services";
 import { createServices } from "../../services.factory";
 import { ThemeController } from "../../theme/themeController";
 import { memoryDocuments, testServices } from "../../testServices";
+import { HintProvider, ShellHints } from "../../shell/hints";
 import { ProfileController } from "../../workspace/profiles";
+import { MixerMeter } from "./MixerMeter";
 import { mixerPages } from "./mixerModel";
 import { MixerPanel } from "./MixerPanel";
 import { panel } from "./index";
@@ -44,7 +46,7 @@ async function connected() {
 /** Chooses a mixer page from the page menu below the strips. */
 async function choosePage(title: string | RegExp) {
   await userEvent.click(screen.getByRole("button", { name: /^Mixer page: / }));
-  await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: title }));
+  await userEvent.click(await screen.findByRole("menuitemradio", { name: title }));
 }
 
 async function loadDeck(services: Services, deck: 1 | 2) {
@@ -52,6 +54,34 @@ async function loadDeck(services: Services, deck: 1 | 2) {
   await act(async () => { await services.studio.loadTrack(deck, LOCAL, tracks[deck]!); });
   await waitFor(() => expect(services.studio.state.get().decks[deck].stage).toBe("ready"));
 }
+
+const frames = (count: number) => act(async () => {
+  for (let at = 0; at < count; at += 1) await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+});
+
+describe("mixer meter", () => {
+  it("touches the page only when a figure changes, so a steady or silent meter writes nothing", async () => {
+    const services = setup();
+    const { container } = render(<ServicesProvider services={services}><MixerMeter pick={(frame) => frame?.master} /></ServicesProvider>);
+    const frame = (peak: [number, number]) => ({ master: peak, cue: [0, 0] as [number, number], decks: {}, rows: {} });
+    act(() => services.studio.meter.set(frame([0.5, 0.25])));
+    await frames(3);
+    const bar = container.querySelector<HTMLElement>(".mx-meter-bar")!;
+    expect(bar.style.clipPath).toMatch(/^inset\(/);
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(container, { attributes: true, subtree: true, childList: true, characterData: true });
+    await frames(6);
+    await act(async () => { await Promise.resolve(); });
+    expect(changes).toHaveLength(0);
+    act(() => services.studio.meter.set(frame([1.2, 0.25])));
+    await frames(2);
+    await act(async () => { await Promise.resolve(); });
+    observer.disconnect();
+    expect(changes.length).toBeGreaterThan(0);
+    expect(container.querySelector(".mx-clip")).toHaveAttribute("data-on", "true");
+  });
+});
 
 describe("mixer panel", () => {
   it("is discovered as the mixer of both workspaces, between decks A and B", () => {
@@ -131,10 +161,10 @@ describe("mixer panel", () => {
     for (const name of ["Kill high, deck A", "Kill mid, deck A", "Kill low, deck A", "Headphone cue, deck A"]) {
       expect(within(strip).getByRole("button", { name })).toBeInTheDocument();
     }
-    // Each knob is named beside it; the crossfader assign sits under the fader with the deck through.
+    // Each knob is named beside it; the crossfader assign sits under the fader, deck A on side A as the engine starts it.
     expect(within(strip).getByText("Hi", { selector: ".mx-caption > *" })).toBeInTheDocument();
     const assign = within(strip).getByRole("group", { name: "Crossfader assign, deck A" });
-    expect(within(assign).getByRole("button", { name: "Through, not on the crossfader, deck A" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(assign).getByRole("button", { name: "Crossfader side A, deck A" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("kills a band with a labelled toggle and marks the knob killed", async () => {
@@ -153,8 +183,8 @@ describe("mixer panel", () => {
     const menuButton = screen.getByRole("button", { name: "Mixer page: Trim, EQ, kills and filter" });
     await userEvent.click(menuButton);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("menuitemcheckbox", { name: "Trim, EQ, kills and filter" })).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Trim and gain" }));
+    expect(within(menu).getByRole("menuitemradio", { name: "Trim, EQ, kills and filter" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Trim and gain" }));
     expect(screen.getByRole("slider", { name: "Gain, deck A" })).toBeInTheDocument();
     expect(screen.queryByRole("slider", { name: "EQ high, deck A" })).toBeNull();
     expect(screen.getByRole("button", { name: "Mixer page: Trim and gain" })).toHaveFocus();
@@ -201,9 +231,11 @@ describe("mixer panel", () => {
     const group = screen.getByRole("group", { name: "Crossfader assign, deck B" });
     const sideB = within(group).getByRole("button", { name: "Crossfader side B, deck B" });
     const through = within(group).getByRole("button", { name: "Through, not on the crossfader, deck B" });
+    // Deck B starts on side B; pressing the lit side puts it through.
+    expect(sideB).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(sideB);
-    await waitFor(() => expect(sideB).toHaveAttribute("aria-pressed", "true"));
-    expect(through).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(through).toHaveAttribute("aria-pressed", "true"));
+    expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("center");
     await userEvent.click(within(group).getByRole("button", { name: "Crossfader side A, deck B" }));
     await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("left"));
     expect(sideB).toHaveAttribute("aria-pressed", "false");
@@ -211,8 +243,39 @@ describe("mixer panel", () => {
     await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("center"));
     await userEvent.click(sideB);
     await waitFor(() => expect(services.studio.state.get().controls["deck.2.xfade"]).toBe("right"));
+    expect(through).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(through);
     await waitFor(() => expect(through).toHaveAttribute("aria-pressed", "true"));
+  });
+
+  it("says when no loaded deck is on the crossfader, so a move that changes nothing is never silent", async () => {
+    const services = setup();
+    services.studio.start();
+    const hints = new ShellHints();
+    render(<ServicesProvider services={services}><HintProvider value={hints}><MixerPanel /></HintProvider></ServicesProvider>);
+    await screen.findByRole("button", { name: /^Mixer page: / });
+    const crossfader = screen.getByRole("slider", { name: "Crossfader" });
+    const group = screen.getByRole("group", { name: "Crossfader" });
+    // No song loaded: nothing to fade, nothing to warn about.
+    expect(group).not.toHaveAttribute("data-unassigned");
+    await loadDeck(services, 1);
+    await loadDeck(services, 2);
+    // The engine starts A left and B right: the crossfader works.
+    expect(group).not.toHaveAttribute("data-unassigned");
+    await act(async () => {
+      await services.studio.command({ cmd: "mixer.deck.xfade", deck: 1, side: "center" });
+      await services.studio.command({ cmd: "mixer.deck.xfade", deck: 2, side: "center" });
+    });
+    await waitFor(() => expect(group).toHaveAttribute("data-unassigned"));
+    expect(group.getAttribute("data-hint")).toMatch(/^No deck is on the crossfader/);
+    // A move from anywhere (here the engine, as a key or a mapping would) says so in the hint bar.
+    await act(async () => { await services.studio.command({ cmd: "mixer.crossfader", value: 0.5 }); });
+    await waitFor(() => expect(hints.spoken.get()?.text).toMatch(/^No deck is on the crossfader/));
+    expect(crossfader.getAttribute("aria-valuetext")).toMatch(/No deck is on the crossfader$/);
+    // One loaded deck on a side: the crossfader works, and says nothing more.
+    await userEvent.click(within(screen.getByRole("group", { name: "Crossfader assign, deck A" })).getByRole("button", { name: "Crossfader side A, deck A" }));
+    await waitFor(() => expect(group).not.toHaveAttribute("data-unassigned"));
+    expect(crossfader).toHaveAttribute("aria-valuetext", "Crossfader 50% toward side B");
   });
 
   it("an empty effect slot says where to choose a unit; a filled one sends the deck through it", async () => {

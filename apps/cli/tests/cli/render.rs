@@ -3,7 +3,7 @@
 use mint_studio_stems::types::{AudioFormat, CacheMeta, Layout, Provider};
 use serde_json::json;
 
-use crate::support::{kicks, mint_json, music, text, RATE};
+use crate::support::{kicks, mint, mint_json, music, text, RATE};
 
 /// A finished stems entry of `hash` under `<data>/cache`: the drums stem is the track, the others silence.
 fn stems_entry(data: &std::path::Path, hash: &str, frames: u64) {
@@ -76,6 +76,56 @@ fn an_edited_track_renders_to_its_timeline_length() {
 }
 
 #[test]
+fn without_stems_or_a_stem_model_a_track_and_its_edit_render_from_the_full_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let file = kicks(&dir.path().join("loop.wav"), 120.0, 12.0, 220.0);
+    mint_json(&data, &["analyze", text(&file)]).result();
+
+    let out = dir.path().join("mix.wav");
+    let rendered = mint_json(&data, &["render", text(&file), "-o", text(&out)]).result();
+    assert_eq!(rendered["stems"], json!(false), "{rendered}");
+    assert_eq!(rendered["frames"], json!(12 * u64::from(RATE)), "the whole track: {rendered}");
+    let mut wav = hound::WavReader::open(&out).unwrap();
+    assert_eq!((wav.spec().sample_rate, wav.spec().bits_per_sample), (RATE, 24), "the file's own rate, 24-bit");
+    assert_eq!(u64::from(wav.duration()), 12 * u64::from(RATE));
+    let peak = wav.samples::<i32>().map(|s| s.unwrap().unsigned_abs()).max().unwrap();
+    assert!(peak > 1 << 20, "the mix is heard: peak {peak}");
+
+    let edit = mint_json(&data, &["track", "edit", text(&file), "--name", "radio", "--bars", "2:2"]).result();
+    let analysis = mint_json(&data, &["run", "-c", &format!("analysis.show {}", json!({"track": edit["track"]}))]).result();
+    let beats: Vec<f64> = analysis["grid"]["beats"].as_array().unwrap().iter().map(|b| b.as_f64().unwrap()).collect();
+    let first = edit["regions"][0]["source_beat"].as_u64().unwrap() as usize;
+    let expected = ((beats[first + 8] - beats[first]) * f64::from(RATE)).round() as u64;
+    let edited = dir.path().join("radio.wav");
+    let run = mint(&data, &["render", text(&file), "--edit", "radio", "-o", text(&edited)]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stderr.contains("Rendered from the full mix") && run.stderr.contains("mint stems setup"), "the note names the fix: {}", run.stderr);
+    assert_eq!(u64::from(hound::WavReader::open(&edited).unwrap().duration()), expected, "two bars of the edit timeline");
+}
+
+#[test]
+fn a_track_never_analysed_is_not_rendered_without_stems() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let file = kicks(&dir.path().join("loop.wav"), 120.0, 12.0, 220.0);
+    mint_json(&data, &["run", "-c", &format!("track.add {}", json!({"path": text(&file)}))]).result();
+    let refused = mint_json(&data, &["render", text(&file), "-o", text(&dir.path().join("mix.wav"))]);
+    let error = &refused.json()["error"];
+    assert_eq!((refused.code, error["domain"].clone(), error["domain_code"].clone()), (1, json!("analysis"), json!("invalid_input")), "{error}");
+    assert!(error["message"].as_str().unwrap().contains("analyse it first"), "{error}");
+}
+
+#[test]
+fn stems_status_says_in_words_what_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = mint(&dir.path().join("data"), &["stems", "status"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.starts_with("No stem model installed. Decks play the full mix. Run `mint stems setup`"), "{}", run.stdout);
+    assert!(run.stdout.lines().any(|l| l.starts_with("model") && l.contains("htdemucs") && l.contains("missing")), "{}", run.stdout);
+}
+
+#[test]
 fn a_plan_that_places_no_track_is_automix_failure() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
@@ -90,4 +140,22 @@ fn a_plan_that_places_no_track_is_automix_failure() {
     assert_eq!(planned.code, 1, "{error}");
     assert_eq!((error["code"].clone(), error["domain"].clone()), (json!("failed"), json!("automix")), "automix's own diagnostic: {error}");
     assert_eq!(mint_json(&data, &["run", "-c", "set.list"]).result()["sets"], json!([]));
+}
+
+#[test]
+fn a_set_of_tracks_without_stems_plans_and_renders_from_their_full_mixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let files = [kicks(&dir.path().join("one.wav"), 124.0, 120.0, 220.0), kicks(&dir.path().join("two.wav"), 124.0, 120.0, 261.63)];
+    mint_json(&data, &["analyze", text(&files[0]), text(&files[1])]).result();
+    let planned = mint_json(&data, &["set", "plan", "Full mix", "--tracks", text(&files[0]), text(&files[1])]).result();
+    let songs = planned["arrangement"]["songs"].as_array().unwrap();
+    assert!(!songs.is_empty() && songs.iter().all(|s| s.get("model_id").is_none()), "full-mix songs: {planned}");
+
+    let out = dir.path().join("set.wav");
+    let rendered = mint_json(&data, &["set", "render", planned["uid"].as_str().unwrap(), "-o", text(&out)]).result();
+    let mut wav = hound::WavReader::open(&out).unwrap();
+    assert_eq!(u64::from(wav.duration()), rendered["frames"].as_u64().unwrap(), "{rendered}");
+    let peak = wav.samples::<i32>().map(|s| s.unwrap().unsigned_abs()).max().unwrap();
+    assert!(peak > 1 << 20, "the full mixes are heard: peak {peak}");
 }

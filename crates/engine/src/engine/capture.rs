@@ -273,6 +273,11 @@ fn render_export(cache: PathBuf, registry: Arc<Mutex<Registry>>, spec: &ExportSp
     let mut engine = Engine::open_shared(EngineConfig { cache, request }, Box::new(Offline), registry).map_err(|e| e.message)?;
     engine.cue_tap = None;
     engine.raw(None, Op::CueSink(None));
+    // A render plays its decks at their own level: through the crossfader, not on the live default sides, where the
+    // centred constant-power curve would take 3 dB off every deck. A script that wants sides assigns them.
+    for deck in 0..crate::mixer::DECKS {
+        engine.raw(None, Op::Xfade { deck, side: Side::Center });
+    }
     let mut writer = WavWriter::create(&spec.path, wav_spec(spec.rate, spec.bits)).map_err(|e| format!("cannot write {}: {e}", spec.path.display()))?;
     let id = spec.id.as_str().to_owned();
     let mut done = 0u64;

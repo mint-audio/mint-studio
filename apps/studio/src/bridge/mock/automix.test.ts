@@ -27,20 +27,24 @@ const track = (n: number, bpm: number, energy: number, ready = true): AutomixTra
   };
 };
 const TRACKS = [track(1, 124, 0.5), track(2, 126, 0.7), track(3, 122, 0.4), track(4, 128, 0.8), track(5, 125, 0.6, false)];
-type Planned = AutomixArrangement & { songs: { id: string; at_beat: number; beats: number; locked: boolean }[]; parts: { lane: string }[]; lanes: unknown[]; excluded: unknown[] };
+type Planned = AutomixArrangement & { songs: { id: string; at_beat: number; beats: number; locked: boolean }[]; parts: { lane: string }[]; lanes: { song: string; stem: string }[]; excluded: unknown[] };
 
 let engines: MockEngine[] = [];
 afterEach(() => { engines.forEach((engine) => engine.dispose()); engines = []; });
 
 describe("mock automix planner", () => {
-  it("plans a schema-valid arrangement with stem lanes, parts, changes and a note for the song without stems", () => {
+  it("plans a schema-valid arrangement with stem lanes, parts and changes, placing the song without stems on its full mix", () => {
     const plan = planArrangement({ seed: 11, options: OPTIONS, tracks: TRACKS }) as Planned;
     expect(validArrangement(plan)).toBe("valid");
-    expect(plan.songs).toHaveLength(4);
-    expect(plan.lanes).toHaveLength(16);
-    expect(plan.transitions).toHaveLength(3);
+    expect(plan.songs).toHaveLength(5);
+    expect(plan.lanes).toHaveLength(17);
+    expect(plan.transitions).toHaveLength(4);
     expect(plan.songs[0]!.at_beat).toBe(0);
-    expect(plan.diagnostics).toContainEqual(expect.objectContaining({ code: "stems_missing", ref: "t5" }));
+    const fullMix = plan.songs.find((song) => song.track.track_id === "t5")!;
+    expect(fullMix.model_id).toBeUndefined();
+    expect(plan.lanes.filter((lane) => lane.song === fullMix.id).map((lane) => lane.stem)).toEqual(["rest"]);
+    expect(plan.transitions.filter((one) => one.from_song === fullMix.id || one.to_song === fullMix.id).every((one) => one.kind === "fade" || one.kind === "cut")).toBe(true);
+    expect(plan.diagnostics).toContainEqual(expect.objectContaining({ code: "stems_missing", severity: "info", ref: "t5" }));
   });
 
   it("gives the same plan for the same seed and keeps locked songs exactly when re-planned", () => {

@@ -1,4 +1,4 @@
-import { TEXT_CONTRAST, contrast, contrastWarnings, stemColors, type ColorToken, type StemId, type Theme } from "@mint-studio/theme";
+import { BOOTH_CONTRAST, TEXT_CONTRAST, boothContrastWarnings, contrast, contrastWarnings, stemColors, type ColorToken, type StemId, type Theme } from "@mint-studio/theme";
 
 /** One contrast pair a theme fails, with the rule it breaks. */
 export interface ContrastIssue {
@@ -9,11 +9,6 @@ export interface ContrastIssue {
   readonly needed: number;
 }
 
-/** Booth's critical-state pairs (DESIGN.md, Booth rules: Contrast), each at 7:1. */
-const BOOTH_PAIRS: readonly (readonly [ColorToken, ColorToken])[] = [
-  ["text", "bg"], ["text", "surface"], ["accent", "bg"], ["accent", "surface"], ["ink", "accent"], ["ink", "danger"], ["danger", "bg"],
-];
-export const BOOTH_CONTRAST = 7;
 const STEM_CONTRAST = 3;
 
 const TOKEN_NAME: Readonly<Record<ColorToken, string>> = {
@@ -29,9 +24,7 @@ export function contrastIssues(theme: Theme): readonly ContrastIssue[] {
   const text = contrastWarnings(theme).map((warning): ContrastIssue => ({
     rule: "text", foreground: TOKEN_NAME[warning.foreground], background: TOKEN_NAME[warning.background], ratio: warning.ratio, needed: TEXT_CONTRAST,
   }));
-  const booth = BOOTH_PAIRS.map(([foreground, background]) => ({ foreground, background, ratio: contrast(theme.colors[foreground], theme.colors[background]) }))
-    .filter((pair) => pair.ratio < BOOTH_CONTRAST)
-    .map((pair): ContrastIssue => ({ rule: "booth", foreground: TOKEN_NAME[pair.foreground], background: TOKEN_NAME[pair.background], ratio: pair.ratio, needed: BOOTH_CONTRAST }));
+  const booth = boothContrastWarnings(theme).map((pair): ContrastIssue => ({ rule: "booth", foreground: TOKEN_NAME[pair.foreground], background: TOKEN_NAME[pair.background], ratio: pair.ratio, needed: BOOTH_CONTRAST }));
   const stems = stemColors(theme);
   const stem = (Object.keys(theme.stems) as StemId[])
     .map((id) => ({ id, ratio: contrast(stems[id], theme.colors.surface) }))

@@ -256,8 +256,13 @@ fn analysis_and_stems_apply_by_hash_and_relocating_marks_the_track_stale() {
     assert!(s.flags.has_stems);
     assert_eq!(s.analysis.as_ref().unwrap().beats_per_bar, None, "no grid: no bpm and no beats per bar");
     assert_eq!(s.meta.key, Some(key(2, false)));
+    assert_eq!(s.analysis.as_ref().unwrap().key_confidence, Some(0.62), "the key's confidence is kept with it");
     let bad = SetAnalysis { content_hash: hash(3), summary: AnalysisSummary { energy: Some(1.5), ..summary(None, None, 0.0) } };
     assert_eq!(t.lib.tracks_set_analysis(&bad).unwrap_err().code, ErrorCode::InvalidArgument);
+    for key_confidence in [None, Some(1.5)] {
+        let bad = SetAnalysis { content_hash: hash(3), summary: AnalysisSummary { key_confidence, ..summary(None, Some(key(2, false)), 0.4) } };
+        assert_eq!(t.lib.tracks_set_analysis(&bad).unwrap_err().code, ErrorCode::InvalidArgument, "{key_confidence:?}");
+    }
 
     let moved = t
         .lib

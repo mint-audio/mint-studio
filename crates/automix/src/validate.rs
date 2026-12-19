@@ -1,7 +1,7 @@
 //! Checks an arrangement against the tracks and the decks without building any command.
 use crate::clock::Clock;
 use crate::compile::CompileOptions;
-use crate::types::{Arrangement, Code, Diagnostic, Severity, Song, StemState, Track};
+use crate::types::{Arrangement, Code, Diagnostic, Severity, Song, Stem, StemState, Track};
 use std::collections::BTreeSet;
 
 const EPS: f64 = 1e-6;
@@ -63,8 +63,12 @@ fn structural(a: &Arrangement) -> Vec<Diagnostic> {
     }
     let song = |id: &str| a.songs.iter().position(|s| s.id == id);
     for lane in &a.lanes {
-        if song(&lane.song).is_none() {
-            bad(format!("lane {} names the missing song {}", lane.id, lane.song), &lane.id);
+        match song(&lane.song) {
+            None => bad(format!("lane {} names the missing song {}", lane.id, lane.song), &lane.id),
+            Some(i) if a.songs[i].model_id.is_none() && lane.stem != Stem::Rest => {
+                bad(format!("lane {} is the {} of song {}, which plays its full mix and has only a rest lane", lane.id, lane.stem.name(), lane.song), &lane.id);
+            }
+            Some(_) => {}
         }
     }
     for scene in &a.scenes {
@@ -183,7 +187,7 @@ pub fn validate(a: &Arrangement, tracks: &[Track], options: &CompileOptions) -> 
         match tracks.iter().find(|t| t.track == song.track) {
             None => out.push(Diagnostic::new(Code::StemsMissing, Severity::Error, format!("song {} has no track in the library", song.id)).about(&song.id).of_track(&song.track)),
             Some(track) => {
-                if track.stems.state != StemState::Ready {
+                if song.model_id.is_some() && track.stems.state != StemState::Ready {
                     out.push(Diagnostic::new(Code::StemsMissing, Severity::Error, format!("the stems of song {} are not ready", song.id)).about(&song.id).of_track(&song.track));
                 }
                 if tempo_ok {

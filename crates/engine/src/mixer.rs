@@ -4,6 +4,7 @@
 //! counting starvation). Everything it needs is preallocated; what it replaces is handed back through `garbage`.
 use crate::clock::{Clock, ClockShared, Follow, Key};
 use crate::dsp::{DjFilter, Eq};
+use crate::backend::Pace;
 use crate::fx::{Effect, FxContext};
 use crate::pads::{Grid, Outlets, PadClip, Report, Take, ROWS};
 use crate::protocol::{CrossfaderCurve, Quantize, RampCurve, Side};
@@ -290,7 +291,7 @@ struct Channel {
 }
 
 impl Channel {
-    fn new(rate: u32) -> Self {
+    fn new(rate: u32, side: Side) -> Self {
         Self {
             stem_gain: [1.0; 4],
             kill: [false; 4],
@@ -298,7 +299,7 @@ impl Channel {
             gain: 1.0,
             trim: 1.0,
             fader: 1.0,
-            side: Side::Center,
+            side,
             stem_level: [0.0; 4],
             trim_level: 0.0,
             route_level: 0.0,
@@ -363,6 +364,8 @@ pub struct Mixer {
     rate: u32,
     /// Offline renders wait for the workers; real-time ones count the starvation and go on.
     blocking: bool,
+    /// Whether a late wake-up counts as an xrun: only a device's callback is heard (the null backend's is not).
+    count_late: bool,
     last_start: Option<Instant>,
 }
 
@@ -384,7 +387,7 @@ impl Mixer {
             reports,
             telemetry,
             decks: [None, None, None, None],
-            channels: std::array::from_fn(|_| Channel::new(rate)),
+            channels: std::array::from_fn(|deck| Channel::new(rate, Side::start(deck))),
             master_slots: std::array::from_fn(|_| Slot::new()),
             pending: (0..SCHEDULER_SLOTS).map(|_| None).collect(),
             waiting: 0,
@@ -403,15 +406,18 @@ impl Mixer {
             row_peaks: [[0.0; 2]; ROWS],
             rate,
             blocking,
+            count_late: false,
             last_start: None,
         }
     }
 
     /// Moves the mixer to another sample rate (a device was attached while nothing was loaded) and to real-time or
     /// offline rendering. The filters keep their settings; effect units are replaced by the control side.
-    pub fn set_rate(&mut self, rate: u32, blocking: bool) {
+    pub fn set_rate(&mut self, rate: u32, pace: Pace) {
+        let blocking = pace == Pace::Offline;
         self.rate = rate;
         self.blocking = blocking;
+        self.count_late = pace == Pace::Device;
         self.last_start = None;
         for channel in &mut self.channels {
             channel.eq = channel.eq.retuned(rate);
@@ -425,7 +431,7 @@ impl Mixer {
     pub fn render(&mut self, out: &mut [f32]) {
         let started = Instant::now();
         let frames = out.len() / 2;
-        if !self.blocking {
+        if self.count_late {
             if let Some(last) = self.last_start {
                 let wake = started - last;
                 self.telemetry.worst_wake_ns.fetch_max(wake.as_nanos() as u64, Relaxed);
@@ -982,5 +988,36 @@ pub(crate) fn discard(garbage: &mut Producer<Garbage>, old: Garbage) {
     // The control side empties `garbage` every poll. If it ever filled up, leaking beats freeing here.
     if let Err(PushError::Full(old)) = garbage.push(old) {
         std::mem::forget(old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtrb::RingBuffer;
+
+    fn mixer() -> (Mixer, Arc<Telemetry>) {
+        let telemetry = Arc::new(Telemetry::default());
+        let rings = Rings { queue: RingBuffer::new(4).1, applied: RingBuffer::new(4).0, garbage: RingBuffer::new(4).0, reports: RingBuffer::new(4).0 };
+        (Mixer::new(48_000, false, rings, telemetry.clone()), telemetry)
+    }
+
+    /// Renders two 256-frame blocks 30 ms apart: more than twice the 5.3 ms period, so the second wake is late.
+    fn late_wake(mixer: &mut Mixer) {
+        let mut block = vec![0.0; 512];
+        mixer.render(&mut block);
+        std::thread::sleep(Duration::from_millis(30));
+        mixer.render(&mut block);
+    }
+
+    #[test]
+    fn only_a_device_counts_late_wake_ups_as_xruns() {
+        let (mut mixer, telemetry) = mixer();
+        mixer.set_rate(48_000, Pace::Clock);
+        late_wake(&mut mixer);
+        assert_eq!(telemetry.late.load(Relaxed), 0, "the null backend is not heard");
+        mixer.set_rate(48_000, Pace::Device);
+        late_wake(&mut mixer);
+        assert_eq!(telemetry.late.load(Relaxed), 1, "a device's late callback is a dropout");
     }
 }

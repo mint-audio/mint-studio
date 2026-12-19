@@ -1,7 +1,7 @@
 import type { AnalysisTarget } from "../../bridge/analysis";
 import type { DeckId } from "../../bridge/engine";
 import { primaryLocation, type LibraryBridge, type LibraryQuery, type LibraryTrack, type Rating, type TrackColour, type Uid } from "../../bridge/library";
-import type { Asset, SetupBridge } from "../../bridge/setup";
+import { SetupError, type Asset, type ProvisionEvent, type SetupBridge } from "../../bridge/setup";
 import type { SuggestRequest } from "../../bridge/suggest";
 import { CommandFailure, type CommandContext, type Handler } from "../types";
 
@@ -84,6 +84,48 @@ async function split(p: { readonly tracks?: readonly Uid[]; readonly crate?: Uid
 let jobCounter = 0;
 const jobId = (kind: string) => `ui-${kind}-${Date.now().toString(36)}-${(jobCounter += 1)}`;
 
+type Provisioned = Extract<ProvisionEvent, { readonly type: "provision.done" }>;
+
+/**
+ * Runs one install job (`start` with its job id) to its terminal provision event: `{asset, event}` when done; a failed one fails with
+ * the provisioner's code, a cancelled one as cancelled (docs/control.md, Jobs).
+ */
+async function provision(context: CommandContext, asset: Asset, start: (job: string) => Promise<void>): Promise<{ readonly asset: Asset; readonly event: Provisioned }> {
+  const job = jobId("install");
+  let stop: () => void = () => undefined;
+  const ended = new Promise<ProvisionEvent>((resolve) => {
+    stop = context.setup.subscribe((event) => {
+      if (event.job_id === job && (event.type === "provision.done" || event.type === "provision.failed" || event.type === "provision.cancelled")) resolve(event);
+    });
+  });
+  try {
+    await start(job);
+    const event = await ended;
+    if (event.type === "provision.failed") throw new SetupError(event.error_code, event.message);
+    if (event.type === "provision.cancelled") throw new SetupError("cancelled", `Installing ${event.asset.id} was cancelled.`);
+    return { asset, event: event as Provisioned };
+  } finally {
+    stop();
+  }
+}
+
+/**
+ * `stems.setup.install`: every asset of the plan in order, each to its terminal event, then the model's first-run benchmark. A step that
+ * needs consent stops it (`license_unverified`), and so does a blocked one (its `blocked_code`, saying its `blocked_reason`).
+ */
+async function install(p: { readonly model_id?: string; readonly analysis?: boolean }, context: CommandContext): Promise<unknown> {
+  const plan = await context.setup.plan({ ...(p.model_id ? { model_id: p.model_id } : {}), analysis: p.analysis ?? false });
+  const installed = [];
+  for (const step of plan.steps) {
+    if (step.state === "needs_consent") {
+      throw new SetupError("license_unverified", `${step.asset.id} needs its licence (${step.license.spdx}) accepted first: accept it in Setup or with mint stems setup --accept-license.`);
+    }
+    if (step.state === "blocked") throw new SetupError(step.blocked_code, step.blocked_reason);
+    installed.push(await provision(context, step.asset, (job) => context.setup.install(job, step.asset, { acceptUnverifiedLicense: false })));
+  }
+  return { model_id: plan.model_id, installed, first_run: await context.setup.firstRun(plan.model_id) };
+}
+
 /** Library, analysis, stems setup and suggestion commands: each one bridge call. */
 export const LIBRARY_HANDLERS: Readonly<Record<string, Handler>> = {
   "clip.list": (_p: object, c: CommandContext) => c.library.clipsList(),
@@ -165,22 +207,8 @@ export const LIBRARY_HANDLERS: Readonly<Record<string, Handler>> = {
   "stems.split": split,
   "stems.setup.plan": (p: Parameters<SetupBridge["plan"]>[0], c: CommandContext) => c.setup.plan({ ...p, analysis: p.analysis ?? false }),
   "stems.setup.consent": (p: { readonly asset: Asset; readonly spdx: string }, c: CommandContext) => c.setup.recordConsent(p.asset, p.spdx),
-  "stems.setup.install": async (p: { readonly model_id?: string; readonly analysis?: boolean }, c: CommandContext) => {
-    const plan = await c.setup.plan({ ...(p.model_id ? { model_id: p.model_id } : {}), analysis: p.analysis ?? false });
-    const jobs = [];
-    for (const step of plan.steps) {
-      if (step.state !== "ready") continue;
-      const job = jobId("install");
-      await c.setup.install(job, step.asset, { acceptUnverifiedLicense: false });
-      jobs.push({ job, asset: step.asset });
-    }
-    return { jobs, waiting: plan.steps.filter((step) => step.state !== "ready").map((step) => ({ asset: step.asset, state: step.state })) };
-  },
-  "stems.setup.import": async (p: { readonly asset: Asset; readonly path: string }, c: CommandContext) => {
-    const job = jobId("import");
-    await c.setup.importFile(job, p.asset, p.path);
-    return { job };
-  },
+  "stems.setup.install": install,
+  "stems.setup.import": (p: { readonly asset: Asset; readonly path: string }, c: CommandContext) => provision(c, p.asset, (job) => c.setup.importFile(job, p.asset, p.path)),
   "stems.benchmark": async (p: { readonly model_id?: string }, c: CommandContext) => {
     const modelId = p.model_id ?? (await c.setup.plan({ analysis: false })).model_id;
     return c.setup.firstRun(modelId);

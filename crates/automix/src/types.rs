@@ -269,7 +269,10 @@ pub struct Song {
     pub id: String,
     pub track: TrackRef,
     pub track_hash: String,
-    pub model_id: String,
+    /// The stem split the song plays; absent when it plays its full mix (a mix-only load) because its stems are not
+    /// ready. Such a song has only a `rest` lane, and only cuts and fades go into or out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
     pub at_beat: f64,
     pub start_beat: f64,
     pub beats: f64,

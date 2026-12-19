@@ -48,7 +48,7 @@ pub use history::{HistorySessionSummary, RecordPlay, RecordPlayResult, Rename as
 pub use pads::PresetsOut;
 pub use sets::{SetSummary, SetsOut};
 pub use tags::{CategoryCreate, TagCreate, TagUpdate};
-pub use tracks::{EnsureTrack, LookupTrack, OverridesUpdate, Relocate, SetAnalysis, SetContentHash, SetContentHashResult, SetStems, SourceTrack, TagTracks, TrackUpdate, FILE_PLUGIN};
+pub use tracks::{EnsureTrack, LookupTrack, OverridesUpdate, Relocate, SetAnalysis, SetContentHash, SetContentHashResult, SetStems, SourceTrack, TagTracks, TrackUpdate, FILE_PLUGIN, UNKNOWN_ARTIST};
 pub use tx::Tx;
 pub use types::*;
 pub use util::{camelot, camelot_string};

@@ -1,14 +1,14 @@
 /* The dev performance overlay: a small card above the hint bar's right end that never takes the pointer. */
 .perf-overlay {
   position: fixed; right: var(--studio-space-3); bottom: calc(28px + var(--studio-space-2)); z-index: 70; pointer-events: none;
-  padding: var(--studio-space-2) var(--studio-space-3); font: 500 var(--studio-text-xs)/1.4 var(--studio-font); font-variant-numeric: tabular-nums;
+  padding: var(--studio-space-2) var(--studio-space-3); font: 400 var(--studio-text-xs)/1.4 var(--studio-font); font-variant-numeric: tabular-nums;
   color: var(--studio-text); background: color-mix(in srgb, var(--studio-elevated) 92%, transparent); border: 1px solid var(--studio-line);
   border-radius: var(--studio-radius-control); box-shadow: var(--studio-elevation-1);
 }
 .perf-overlay dl { display: grid; grid-template-columns: max-content max-content; gap: 2px var(--studio-space-3); margin: 0; }
-.perf-overlay dt { color: var(--studio-muted); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.perf-overlay dt { color: var(--studio-muted); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .perf-overlay dd { margin: 0; }
-.perf-value { font-weight: 700; }
-.perf-verdict { margin-left: var(--studio-space-2); padding: 0 var(--studio-space-1); color: var(--studio-ink); background: var(--studio-accent); border-radius: var(--studio-radius-pill); font-weight: 700; }
+.perf-value { font-weight: 600; }
+.perf-verdict { margin-left: var(--studio-space-2); padding: 0 var(--studio-space-1); color: var(--studio-ink); background: var(--studio-accent); border-radius: var(--studio-radius-pill); font-weight: 600; }
 .perf-overlay[data-over] { border-color: var(--studio-danger); }
 .perf-overlay[data-over] .perf-verdict { background: var(--studio-danger); }

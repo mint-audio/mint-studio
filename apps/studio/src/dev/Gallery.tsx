@@ -332,7 +332,7 @@ export function Gallery() {
             <Toggle label="Disabled" checked={false} onChange={() => undefined} disabled disabledReason="No output device" />
           </Row>
           <Tabs label="Export" size={size} value={tab} onChange={setTab}
-            tabs={[{ id: "club", label: "Export for club" }, { id: "rekordbox", label: "rekordbox XML" }, { id: "reports", label: "Reports", badge: "3" }]}>
+            tabs={[{ id: "club", label: "Prepare for rekordbox" }, { id: "rekordbox", label: "rekordbox XML" }, { id: "reports", label: "Reports", badge: "3" }]}>
             {(id) => <p className="gallery-caption">{id === "club" ? "Target folder, scope and profile go here." : id === "rekordbox" ? "Import and export rekordbox XML." : "Three reports from earlier exports."}</p>}
           </Tabs>
         </Section>

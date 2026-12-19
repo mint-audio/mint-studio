@@ -81,7 +81,7 @@ The lead is the single writer for `agents/domains.json`, `Cargo.toml`, lockfiles
 | Wave | State |
 | --- | --- |
 | 1 Contracts | done: 9 contracts, 35 review findings fixed |
-| 2 Foundations | in progress |
-| 3 Edit list, CLI, shell glue | not started |
-| 4 UI | not started |
-| 5 Integration | not started |
+| 2 Foundations | done: engine clock, pad grid, clip capture, effects, analysis, library, rekordbox XML, suggestions, mapping 1.1, control registry |
+| 3 Edit list, CLI, shell glue | done: edit-on-deck, `mint` CLI and MCP server, the app's control backend, jobs and offline render |
+| 4 UI | done, with two QA rounds: Studio and Booth workspaces and every panel in 13; open layout decisions (Booth effects and tempo fader sizes, a compact Booth density for four decks at 1280 × 720, where the pad grid and Set go) wait on DESIGN.md |
+| 5 Integration | in progress: workspace, shell, UI, contract and plugin suites pass on Linux. Open: songs without stems in automix (docs/automix.md rule 4), rendered edits of tracks without stems in the club export, a clip `follow_tempo` engine command, Linux runtime packs, and the hearing tests on real hardware |

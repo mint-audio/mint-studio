@@ -41,7 +41,7 @@ fn fixture_with(name: &str, live: Live) -> Fixture {
     let opened = library_service::open(&root.join("library"));
     let library = opened.as_ref().unwrap().clone();
     let analysis = Arc::new(AnalysisService::start(&root.join("cache"), ModelSet::none(), 1, Some(library.clone()), Arc::new(|_| {})));
-    let deps = Deps { plugins: plugins.clone(), analysis: analysis.clone(), cache_dir: root.join("cache"), models_dir: root.join("models"), runtime: runtime.handle().clone() };
+    let deps = Deps { plugins: plugins.clone(), analysis: analysis.clone(), cache_dir: root.join("cache"), models_dir: root.join("models"), recordings: root.join("recordings"), runtime: runtime.handle().clone(), live: live.clone() };
     let service = Arc::new(LibraryService::new(opened, root.join("library"), deps, Arc::new(|_| {})));
     let dirs = DataDirs::under(&root);
     let splitter = Arc::new(Splitter::new(PrepContext { cache_dir: dirs.cache.clone(), models_dir: dirs.models.clone(), runtime_dir: dirs.runtime.clone() }));
@@ -199,10 +199,10 @@ fn an_attached_cli_finds_and_adds_files_and_is_listed_while_connected() {
 
     let hello = Hello { kind: ClientKind::Cli, name: "mint".into(), allow_write: None, allow_live: false, grants: None };
     let attached = attach(&f.root.join("data"), &hello).expect("the CLI attaches");
+    eventually("the client to be listed", || f.control.clients().len() == 1);
     let listed = f.control.clients();
-    assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].kind, listed[0].name.as_str(), listed[0].allow_write, listed[0].allow_live), (ClientKind::Cli, "mint", true, false));
-    assert_eq!(f.clients.lock().unwrap().last().map(Vec::len), Some(1), "the listener heard the client join");
+    eventually("the listener to hear the client join", || f.clients.lock().unwrap().last().map(Vec::len) == Some(1));
 
     let send = |command: &str, path: &Path| attached.request(Request::new(command, json!({"path": path.to_string_lossy()}))).unwrap();
     let unknown = send("track.lookup", &one);
@@ -244,11 +244,15 @@ impl Pump for Render {
     }
 }
 
-#[test]
-fn undo_puts_a_cue_point_back_while_the_deck_plays() {
-    let live = Live::default();
-    let f = fixture_with("control-cue-undo", live.clone());
-    let cache = f.root.join("engine-cache");
+/// An offline engine on `live` caching under `cache`.
+fn offline_engine(cache: PathBuf, live: &Live) -> EngineHost {
+    let request = StreamRequest { buffer_frames: 256, sample_rate: 44_100, ..StreamRequest::default() };
+    EngineHost::start(move || Engine::open(EngineConfig { cache, request }, Offline).map_err(|e| e.to_string()), vec![Box::new(Render), live.pump()], Arc::new(|_| {}))
+}
+
+/// An offline engine on `live` with deck 1 holding a one-second four-stem tone of hash `c…c` on a 240 bpm grid.
+fn loaded_deck(root: &Path, live: &Live) -> (EngineHost, String) {
+    let cache = root.join("engine-cache");
     let hash = "c".repeat(64);
     let stems = cache.join("stems").join(&hash).join("demo");
     std::fs::create_dir_all(&stems).unwrap();
@@ -259,18 +263,26 @@ fn undo_puts_a_cue_point_back_while_the_deck_plays() {
     let meta = json!({"schema_version": 1, "track_hash": hash, "model_id": "demo", "layout": "stereo-per-stem", "format": "wav", "files": names, "sample_rate": 44_100, "duration_seconds": 1.0});
     std::fs::write(stems.join("meta.json"), meta.to_string()).unwrap();
     std::fs::write(stems.join("done"), "").unwrap();
-    let request = StreamRequest { buffer_frames: 256, sample_rate: 44_100, ..StreamRequest::default() };
-    let _host = EngineHost::start(move || Engine::open(EngineConfig { cache, request }, Offline).map_err(|e| e.to_string()), vec![Box::new(Render), live.pump()], Arc::new(|_| {}));
-
+    let host = offline_engine(cache, live);
     let beats: Vec<f64> = (0..4).map(|i| f64::from(i) * 0.25).collect();
     let load = json!({"cmd": "deck.load", "deck": 1, "track": {"plugin_id": "p", "track_id": "t"}, "stems": {"track_hash": hash, "model_id": "demo"}, "beat_grid": {"beats": beats, "bpm": 240, "downbeat_index": 0}, "prepare": true});
     eventually("the engine to load the deck", || live.request(load.clone()).is_ok());
+    (host, hash)
+}
+
+#[test]
+fn undo_puts_a_cue_point_back_while_the_deck_plays() {
+    let live = Live::default();
+    let f = fixture_with("control-cue-undo", live.clone());
+    let _host = loaded_deck(&f.root, &live);
     let cue_ms = || live.state().deck(1).cues.and_then(|c| c["cue_point"]["ms"].as_f64());
     eventually("the deck's cues", || cue_ms().is_some());
     let first = cue_ms().unwrap();
     live.request(json!({"cmd": "deck.seek", "deck": 1, "to": {"ms": 500}})).unwrap();
     let set = run(&f, "deck.cue.set", json!({"deck": 1}));
     assert_eq!((set["ok"].clone(), set["undo"].clone()), (json!(true), json!(true)), "{set}");
+    let applied = set["result"].as_object().expect("an engine command answers an object");
+    assert!(applied["applied_frame"].is_u64() && applied.keys().all(|k| k == "applied_frame" || k == "late"), "the result is {{applied_frame, late?}}, not the ack envelope: {set}");
     eventually("the new cue point", || cue_ms().is_some_and(|ms| (ms - 500.0).abs() < 10.0));
 
     live.request(json!({"cmd": "deck.play", "deck": 1})).unwrap();
@@ -299,3 +311,103 @@ fn a_preview_outside_one_to_sixteen_bars_is_refused() {
     }
 }
 
+
+#[test]
+fn undoing_a_grid_save_puts_back_the_grid_stored_before_the_deck_edits() {
+    let live = Live::default();
+    let f = fixture_with("control-grid-save-undo", live.clone());
+    let (_host, hash) = loaded_deck(&f.root, &live);
+    let ensure: mint_studio_library::EnsureTrack = serde_json::from_value(json!({"plugin_id": "org.test.source", "track": {"id": "t", "title": "Tone", "artist": "Fictional"}})).unwrap();
+    let uid = f.library.tracks_ensure(&ensure).unwrap().uid;
+    f.library.tracks_set_content_hash(&mint_studio_library::SetContentHash { uid: uid.clone(), content_hash: hash }).unwrap();
+    let stored = || f.library.grid_get(&mint_studio_library::TrackArg { track: uid.clone() }).unwrap();
+    assert!(stored().is_none(), "the track starts on its analysis grid");
+
+    // The webview saves each deck edit as it happens (`deck.beatgrid.changed`), before any explicit save.
+    let shifted = run(&f, "deck.beatgrid.shift", json!({"deck": 1, "ms": 5}));
+    assert_eq!(shifted["ok"], true, "{shifted}");
+    eventually("the shifted grid", || live.state().deck(1).grid.and_then(|g| g["beats"][0].as_f64()).is_some_and(|b| (b - 0.005).abs() < 1e-6));
+    let beat_grid = serde_json::from_value(live.state().deck(1).grid.unwrap()).unwrap();
+    f.control.backend.library.grid_save_deck(&mint_studio_library::GridSaveDeck { track: uid.clone(), beat_grid: Some(beat_grid) }).unwrap();
+    assert!(stored().is_some(), "the edit is stored as it happens");
+
+    let saved = run(&f, "deck.beatgrid.save", json!({"deck": 1}));
+    assert_eq!((saved["ok"].clone(), saved["undo"].clone()), (json!(true), json!(true)), "{saved}");
+    let undone = run(&f, "app.undo", json!({}));
+    assert_eq!(undone["result"]["undone"], json!(["deck.beatgrid.save"]), "{undone}");
+    assert!(stored().is_none(), "undoing the save puts back the grid stored before the deck's edits: {:?}", stored());
+
+    assert_eq!(run(&f, "app.redo", json!({}))["ok"], true);
+    assert!(stored().is_some(), "redo saves the deck's grid again");
+    assert_eq!(run(&f, "deck.beatgrid.save", json!({"deck": 1}))["ok"], true);
+    assert_eq!(run(&f, "app.undo", json!({}))["ok"], true);
+    assert!(stored().is_some(), "a save after a committed one undoes to the committed grid");
+}
+
+#[test]
+fn job_results_take_the_control_contract_shapes() {
+    let live = Live::default();
+    let f = fixture_with("control-job-results", live.clone());
+    let _engine = offline_engine(f.root.join("engine-cache"), &live);
+    let music = f.root.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let one = music.join("one.wav");
+    tone(&one, 220.0);
+    let picks = f.control.backend.library.picks();
+    picks.remember(crate::picks::Pick::Folder, &music).unwrap();
+    let added = run(&f, "track.add", json!({"path": one.to_string_lossy()}));
+    let uid = added["result"]["uid"].as_str().expect("the file is added").to_owned();
+    let gone = music.join("gone.wav");
+    tone(&gone, 440.0);
+    let lost = run(&f, "track.add", json!({"path": gone.to_string_lossy()}))["result"]["uid"].as_str().unwrap().to_owned();
+    std::fs::remove_file(&gone).unwrap();
+
+    let analysed = run(&f, "analysis.run", json!({"tracks": [uid, lost]}));
+    assert_eq!(analysed["ok"], true, "{analysed}");
+    let result = &analysed["result"];
+    assert_eq!((result["total"].clone(), result["done"].clone(), result["cached"].clone(), result["failed"].clone()), (json!(2), json!(1), json!(0), json!(1)), "{result}");
+    assert_eq!(result["failures"][0]["track"], json!(lost), "{result}");
+    assert!(result["failures"][0]["code"].is_string() && result["failures"][0]["message"].is_string());
+    assert!(result.get("cancelled").is_none());
+
+    let out = f.root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    picks.remember(crate::picks::Pick::Folder, &out).unwrap();
+    let exported = run(&f, "library.export_rekordbox", json!({"path": out.join("rb.xml").to_string_lossy(), "scope": "all"}));
+    assert_eq!(exported["ok"], true, "{exported}");
+    let result = exported["result"].as_object().unwrap();
+    let mut keys: Vec<&str> = result.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["counts", "done", "job", "report", "total"], "{exported}");
+    assert!(result["counts"].is_object(), "counts come from the report file when the event has none: {exported}");
+
+    eventually("the analysed hash in the library", || f.library.tracks_get(&mint_studio_library::Uids { uids: vec![uid.clone()] }).unwrap().tracks[0].content_hash.is_some());
+    // No stem model here, so the track renders from its full mix (docs/control.md, Offline render).
+    let rendered = run(&f, "export.track", json!({"track": uid, "path": out.join("one.wav").to_string_lossy()}));
+    assert_eq!(rendered["ok"], true, "{rendered}");
+    let result = rendered["result"].as_object().unwrap();
+    let mut keys: Vec<&str> = result.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["bit_depth", "frames", "path", "sample_rate", "seconds", "stems"], "{rendered}");
+    assert_eq!((result["stems"].clone(), result["sample_rate"].clone(), result["bit_depth"].clone()), (json!(false), json!(44_100), json!(24)), "{rendered}");
+    assert!(result["frames"].as_u64().is_some_and(|frames| frames > 0), "{rendered}");
+    assert!(out.join("one.wav").metadata().is_ok_and(|m| m.len() > 44), "the full mix is written");
+
+    // A saved edit of a track without stems renders into the club export from its full mix (docs/library.md, Export for club).
+    let grid = json!({"track": uid, "beats_per_bar": 2, "beats": [0.0, 0.25, 0.5, 0.75], "bpm": 240.0, "downbeat_index": 0, "locked": false, "origin": "user", "updated_at": "2026-12-17T10:00:00Z"});
+    assert_eq!(run(&f, "track.grid.put", json!({"grid": grid}))["ok"], true);
+    let edit = run(&f, "track.edit.put", json!({"edit": {"track": uid, "name": "Short", "beats_per_bar": 2, "regions": [{"source_beat": 0, "beats": 2}]}}));
+    assert_eq!(edit["ok"], true, "{edit}");
+    let usb = f.root.join("usb");
+    std::fs::create_dir_all(&usb).unwrap();
+    picks.remember(crate::picks::Pick::Folder, &usb).unwrap();
+    let club = run(&f, "export.club", json!({"target": usb.to_string_lossy(), "scope": "all", "profile": "any", "render_edits": true}));
+    assert_eq!(club["ok"], true, "{club}");
+    assert_eq!(club["result"]["counts"]["rendered"], json!(1), "{club}");
+    let report: Value = serde_json::from_slice(&std::fs::read(club["result"]["report"].as_str().unwrap()).unwrap()).unwrap();
+    let items = report["items"].as_array().unwrap();
+    let rendered = items.iter().find(|item| item["edit_list"].is_string()).unwrap_or_else(|| panic!("the edit is reported: {report}"));
+    assert_eq!((rendered["action"].clone(), rendered["rendered_from"].clone()), (json!("rendered"), json!({"sample_rate": 44_100})), "{report}");
+    let wav = hound::WavReader::open(usb.join(rendered["target_path"].as_str().unwrap())).unwrap();
+    assert_eq!((wav.spec().sample_rate, wav.spec().bits_per_sample, wav.duration()), (44_100, 16, 22_050), "two beats at 240 BPM, 16-bit");
+}

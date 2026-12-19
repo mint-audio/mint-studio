@@ -23,7 +23,6 @@
 .fx-on[aria-disabled="true"] { color: color-mix(in srgb, var(--studio-muted) 60%, transparent); background: transparent; }
 
 .fx-release { color: var(--studio-text); white-space: nowrap; }
-.fx-slot-head .fx-release { width: var(--fx-target); padding: 0; }
 .fx-release[aria-disabled="true"] { color: color-mix(in srgb, var(--studio-muted) 60%, transparent); background: transparent; }
 .fx-release[data-releasing] { color: var(--studio-ink); background: var(--studio-accent); border-color: var(--studio-accent); }
 
@@ -92,7 +91,7 @@
 .fx-slot[data-empty] .fx-slot-line[data-failed] { margin-top: var(--studio-space-1); }
 .fx-slot[data-on] { border-color: color-mix(in srgb, var(--studio-accent) 55%, transparent); box-shadow: inset 3px 0 0 var(--studio-accent); }
 .fx-slot-head { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
-.fx-slot-tag { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 1.75rem; height: 1.5rem; padding: 0 0.25rem; font: 700 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; color: var(--studio-muted); border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.6); }
+.fx-slot-tag { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 1.75rem; height: 1.5rem; padding: 0 0.25rem; font: 600 var(--studio-text-xs)/1 var(--studio-font); letter-spacing: 0.04em; color: var(--studio-muted); border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.6); }
 .fx-slot-tag[data-deck="1"] { --fx-owner: var(--deck-1); }
 .fx-slot-tag[data-deck="2"] { --fx-owner: var(--deck-2); }
 .fx-slot-tag[data-deck="3"] { --fx-owner: var(--deck-3); }
@@ -105,12 +104,12 @@
 /* Booth: deck chips, rows of slots, the shown slot's parameters */
 .fx-booth { display: grid; grid-template-columns: var(--fx-target) minmax(0, 1fr); gap: var(--studio-space-2); align-items: start; }
 .fx-booth-decks { display: grid; gap: var(--studio-space-1); }
-.fx-deck-chip { position: relative; width: var(--fx-target); padding: 0; font: 800 var(--studio-text-lg)/1 var(--studio-font-heading); color: var(--studio-muted); background: var(--studio-bg); }
+.fx-deck-chip { position: relative; width: var(--fx-target); padding: 0; font: 600 var(--studio-text-lg)/1 var(--studio-font-heading); color: var(--studio-muted); background: var(--studio-bg); }
 .fx-deck-chip[aria-checked="true"] { color: var(--studio-ink); background: var(--deck-1); border-color: var(--deck-1); }
 .fx-deck-chip[aria-checked="true"][data-deck="2"] { background: var(--deck-2); border-color: var(--deck-2); }
 .fx-deck-chip[aria-checked="true"][data-deck="3"] { background: var(--deck-3); border-color: var(--deck-3); }
 .fx-deck-chip[aria-checked="true"][data-deck="4"] { background: var(--deck-4); border-color: var(--deck-4); }
-.fx-deck-master { position: absolute; top: 2px; right: 3px; font: 800 var(--studio-text-xs)/1 var(--studio-font); color: inherit; opacity: 0.85; }
+.fx-deck-master { position: absolute; top: 2px; right: 3px; font: 600 var(--studio-text-xs)/1 var(--studio-font); color: inherit; opacity: 0.85; }
 .fx-booth-body { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: var(--studio-space-2); align-items: start; }
 .fx-rows { display: grid; gap: var(--studio-space-1); min-width: 0; }
 .fx-chooser {
@@ -139,7 +138,7 @@
 .fx-slot[data-booth] .fx-slot-line { min-height: 1rem; }
 .fx-slot[data-booth][data-empty] .fx-slot-line:not([data-failed]) { min-height: 1rem; }
 .fx-slot[data-booth] .fx-picker { min-width: 6rem; }
-.fx-slot-head .fx-release[data-booth] { width: auto; padding: 0 var(--studio-space-2); font-size: var(--studio-text-md); }
+.fx-slot-head .fx-release[data-booth] { font-size: var(--studio-text-md); }
 .fx-stepper { display: grid; grid-template-columns: var(--fx-target) minmax(0, 1fr) var(--fx-target); align-items: center; gap: var(--studio-space-1); width: 100%; }
 .fx-stepper button { display: grid; place-items: center; height: var(--fx-target); padding: 0; color: var(--studio-text); background: var(--studio-elevated); border: 1px solid color-mix(in srgb, var(--studio-line) 70%, transparent); border-radius: var(--studio-radius-control); cursor: pointer; }
 .fx-stepper button:hover { background: var(--studio-hover); }

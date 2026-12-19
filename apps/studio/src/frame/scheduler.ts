@@ -37,6 +37,9 @@ const browserHost = (): FrameHost => ({
   }),
 });
 
+/** How long the loop keeps running after the last `wake()` (a state change, an input), so decays, fades and drags finish drawing. */
+export const LINGER_MS = 1500;
+
 /** How many recent frames the loop's timing covers (about 4 s at 60 Hz). */
 export const FRAME_WINDOW = 240;
 
@@ -59,7 +62,8 @@ const percentile = (sorted: readonly number[], at: number): number => sorted[Mat
 /**
  * The one frame loop (DESIGN.md, Canvas performance): every animated readout and canvas draws from a single `requestAnimationFrame`, and
  * nothing draws while the page is hidden or its element is off screen (a background tab of the dock, a panel scrolled away, the other
- * workspace). The loop stops when nothing is registered.
+ * workspace). The loop runs only while something moves: while `moving()` says so (a deck or pad playing, a clock counting), and for
+ * `LINGER_MS` after each `wake()` (every state change and input). Otherwise it stops, so an idle window uses no frame time.
  */
 export class FrameScheduler {
   private readonly entries = new Set<Entry>();
@@ -71,6 +75,12 @@ export class FrameScheduler {
   private readonly gaps = new Float64Array(FRAME_WINDOW);
   private timed = 0;
   private last: number | null = null;
+  /** Whether something animates on its own, without state changes waking the loop. */
+  private moving: () => boolean = () => false;
+  /** A wake since the last frame: the next frame starts a new linger. */
+  private woken = true;
+  /** The frame time until which the loop runs without anything moving. */
+  private awakeUntil = 0;
 
   constructor(private readonly host: FrameHost = browserHost()) {
     this.watcher = host.observe?.((changes) => {
@@ -90,8 +100,25 @@ export class FrameScheduler {
         this.watcher.observe(job.element);
       }
     }
-    this.schedule();
+    this.wake();
     return () => this.remove(entry);
+  }
+
+  /** Keeps the loop running for `LINGER_MS` from the next frame. */
+  wake(): void {
+    this.woken = true;
+    this.schedule();
+  }
+
+  /** Sets what keeps the loop running with no state change (playback interpolates between the engine's events). */
+  keepRunningWhile(moving: () => boolean): void {
+    this.moving = moving;
+    this.schedule();
+  }
+
+  /** Whether a frame is requested (for tests and diagnostics). */
+  get running(): boolean {
+    return this.frame !== null;
   }
 
   /** How many draws are registered (for tests and diagnostics). */
@@ -136,6 +163,10 @@ export class FrameScheduler {
 
   private tick(now: number): void {
     this.frame = null;
+    if (this.woken) {
+      this.woken = false;
+      this.awakeUntil = now + LINGER_MS;
+    }
     if (!this.host.hidden()) {
       const start = this.host.clock?.();
       for (const entry of [...this.entries]) {
@@ -143,7 +174,8 @@ export class FrameScheduler {
       }
       if (start !== undefined) this.time(now, this.host.clock!() - start);
     } else this.last = null;
-    this.schedule();
+    if (now < this.awakeUntil || this.moving()) this.schedule();
+    else this.last = null;
   }
 
   private time(now: number, work: number): void {

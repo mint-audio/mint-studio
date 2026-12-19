@@ -114,8 +114,9 @@ impl Executor {
         self.bus.subscribe(events)
     }
 
-    pub fn publish(&self, event: ChannelEvent) {
-        self.bus.publish(event);
+    /// Publishes on the bus; false when the throttle dropped the event (see `Bus::publish`).
+    pub fn publish(&self, event: ChannelEvent) -> bool {
+        self.bus.publish(event)
     }
 
     pub fn jobs(&self) -> Vec<JobInfo> {
@@ -320,8 +321,8 @@ impl Executor {
     }
 
     fn inspect(&self, backend: &dyn Backend, call: &Call) -> Result<Value, ErrorBody> {
-        const ALL: [&str; 7] = ["library", "workspace", "decks", "clock", "mixer", "grid", "jobs"];
-        const LIVE: [&str; 5] = ["workspace", "decks", "clock", "mixer", "grid"];
+        const ALL: [&str; 8] = ["library", "workspace", "decks", "clock", "mixer", "grid", "output", "jobs"];
+        const LIVE: [&str; 6] = ["workspace", "decks", "clock", "mixer", "grid", "output"];
         let parts: Vec<&str> = match call.params["parts"].as_array() {
             Some(parts) => parts.iter().filter_map(Value::as_str).collect(),
             None => ALL.to_vec(),

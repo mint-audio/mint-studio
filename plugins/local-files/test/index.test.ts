@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { IndexedTrack, LibraryScanResult, Track } from "@mint-studio/plugin-sdk";
 import type { RunningPlugin } from "@mint-studio/plugin-test-host";
 import { IndexStore } from "../src/store.ts";
 import type { RootRecord } from "../src/store.ts";
+import { changeToken } from "../src/tags.ts";
 import { changesOf, failure, launcher, png, scratchDir, statusOf, waitFor, wav } from "./fixture.ts";
 
 const scratch = scratchDir();
@@ -16,10 +17,7 @@ after(() => {
 });
 
 const dataDir = () => mkdtempSync(join(scratch.dir, "data-"));
-const tokenOf = (path: string) => {
-  const s = statSync(path, { bigint: true });
-  return `${s.mtimeNs}-${s.size}`;
-};
+const tokenOf = (path: string) => changeToken(statSync(path, { bigint: true }));
 const idByTitle = async (plugin: RunningPlugin, title: string) => {
   const [track] = (await plugin.call("library.search", { query: title, limit: 5 })).tracks.filter((t) => t.title === title);
   assert.ok(track, `no track titled ${title}`);
@@ -114,7 +112,7 @@ describe("the local files index", () => {
     assert.deepEqual(titles(full.tracks), ["Alpha", "Beta", "Delta", "Epsilon", "Gamma"]);
     assert.equal(full.reset, false);
     assert.deepEqual(full.removed, []);
-    for (const track of full.tracks as IndexedTrack[]) assert.ok(track.contentChangeToken);
+    for (const track of full.tracks as IndexedTrack[]) assert.match(track.contentChangeToken, /^\d+-\d+-r\d+$/, "mtime, size and the tag reader version");
     const id = (title: string) => (full.tracks.find((t) => t.title === title) as Track).id;
 
     const nothing = await scan(plugin, full.watermark, 2);
@@ -311,6 +309,21 @@ describe("the local files index", () => {
     assert.equal(since.reset, undefined);
     assert.deepEqual(since.tracks.map((t) => t.title).sort(), ["A, edited", "D"]);
     assert.deepEqual(since.removed, ["r/c.wav"]);
+  });
+
+  test("a version 1 index keeps its tracks but reads every file's tags again, so its placeholder artists are replaced", async () => {
+    const data = dataDir();
+    const v1 = { version: 1, epoch: "0a0b", seq: 3, horizon: 0, roots: [{ id: "r", given: "/music", real: "/music", files: [["a.wav", "7-7", 7, "2025-01-02T03:04:05.000Z", 3, { title: "a", artist: "Unknown artist" }]] }], tombstones: [] };
+    writeFileSync(join(data, "index.json"), JSON.stringify(v1));
+    const { store, recovered } = await IndexStore.open(data);
+    assert.equal(recovered, false);
+    assert.equal(store.watermark, "0a0b.3", "same index, so the host's watermark still holds");
+    const root = store.roots.get("r") as RootRecord;
+    assert.equal(store.put(root, "a.wav", "7-7", 7, { title: "a", artist: "" }, new Date()), "changed", "the unchanged file is read again");
+    assert.deepEqual(store.track(root, "a.wav"), { id: "r/a.wav", title: "a", artist: "", dateAdded: "2025-01-02T03:04:05.000Z", fileSize: 7, contentChangeToken: "7-7" });
+    const since = await store.scan(undefined, "0a0b.3", 10);
+    assert.deepEqual([since.reset, since.tracks.map((t) => t.artist)], [undefined, [""]]);
+    assert.equal(JSON.parse(readFileSync(join(data, "index.json"), "utf8")).version, 2, "and it is saved as version 2");
   });
 
   test("a scan whose watermark cannot be saved fails as unavailable instead of handing it out", async () => {

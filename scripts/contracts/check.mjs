@@ -13,10 +13,12 @@ const prefix = process.argv[2] ?? "";
 const load = (file) => JSON.parse(readFileSync(file, "utf8"));
 const jsonIn = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => path.join(dir, f)) : []);
 
-const names = existsSync(SCHEMAS) ? readdirSync(SCHEMAS).filter((f) => f.endsWith(".schema.json")).map((f) => f.slice(0, -".schema.json".length)).filter((n) => n.startsWith(prefix)) : [];
+const all = existsSync(SCHEMAS) ? readdirSync(SCHEMAS).filter((f) => f.endsWith(".schema.json")).map((f) => f.slice(0, -".schema.json".length)) : [];
+const names = all.filter((n) => n.startsWith(prefix));
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 addFormats(ajv);
-for (const n of names) ajv.addSchema(load(path.join(SCHEMAS, `${n}.schema.json`)));
+// Every schema is registered, so a checked schema can $ref one outside the prefix.
+for (const n of all) ajv.addSchema(load(path.join(SCHEMAS, `${n}.schema.json`)));
 
 let failures = 0;
 const fail = (msg) => {

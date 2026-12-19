@@ -2,14 +2,19 @@
 .waveforms { display: flex; flex-direction: column; padding: 2px var(--studio-space-1); background: var(--studio-bg); }
 .waveforms > [data-state] { flex: 1; }
 
+/* A size container, so the overview can be a share of the panel's height (`cqh`) rather than a fixed size that starves the detail view. */
 .wave-body {
   --wave-rail: 3rem;
   --wave-overview: 24px;
   --wave-target: 2rem;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--studio-space-1); flex: 1; min-height: 0;
+  container-type: size;
 }
-/* Booth reads the overview at arm's length: its 14 px sections strip over a 24 px strip of the song (14 px with four lanes). */
-.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-target: var(--studio-target-booth); --wave-overview: 38px; }
+/*
+ * The scrolling detail is the lane's hero and the overview a thin strip under it (its 14 px sections strip over the song). Booth grows
+ * the overview with the panel for reading at arm's length, but only to a fifth of a lane: 22 px in a short panel, 38 px at most.
+ */
+.wave-body[data-workspace="booth"] { --wave-rail: max(3.25rem, var(--studio-target-booth)); --wave-target: var(--studio-target-booth); --wave-overview: clamp(22px, 10cqh, 38px); }
 
 /* Lanes (laneGrid): Booth reserves equal lanes per deck count; in Studio a lane with a song grows and an empty one is a 32 px drop strip. */
 .wave-lanes { display: grid; grid-template-columns: var(--wave-rail) minmax(0, 1fr); column-gap: 3px; row-gap: 2px; min-height: 0; min-width: 0; }
@@ -33,7 +38,7 @@
 .wave-body[data-lanes="4"][data-layout="parallel"] .wave-rail-mode, .wave-rail[data-strip] .wave-rail-mode { display: none; }
 /* Four lanes in 240 px: the overview keeps its 14 px sections strip and an 8 px strip of the song; the detail views get the rest. */
 .wave-body[data-lanes="4"] { --wave-overview: 22px; }
-.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: 28px; }
+.wave-body[data-lanes="4"][data-workspace="booth"] { --wave-overview: clamp(22px, 5cqh, 28px); }
 
 /* The menu is portalled to the body, so it carries its own target size. */
 .wave-menu-popover {
@@ -68,9 +73,29 @@
 .wave-body[data-lanes="4"][data-layout="parallel"] .wave-legend, .wave-detail[data-strip] .wave-legend { display: block; }
 .wave-badge {
   position: absolute; top: 2px; right: var(--studio-space-1); padding: 0 var(--studio-space-1); pointer-events: none;
-  font: 700 var(--studio-text-xs)/1.4 var(--studio-font); color: var(--studio-text); border: 1px solid var(--studio-line); background: var(--studio-surface);
+  font: 600 var(--studio-text-xs)/1.4 var(--studio-font); color: var(--studio-text); border: 1px solid var(--studio-line); background: var(--studio-surface);
   border-radius: calc(var(--studio-radius-control) * 0.5);
 }
+
+/* The phase meter: a bar at the top centre of the detail view (over the playhead), its centre tick the master's beat and its mark this
+   deck's, half a beat either way, with the offset as a figure beside it, read at arm's length; the mark and figure turn accent in phase. */
+.wave-phase {
+  position: absolute; top: 2px; left: 50%; display: flex; align-items: center; gap: var(--studio-space-1); transform: translateX(-50%); pointer-events: none;
+  font: 600 var(--studio-text-sm)/1 var(--studio-font); font-variant-numeric: tabular-nums; color: var(--studio-text);
+}
+.wave-phase[hidden] { display: none; }
+.wave-phase-bar {
+  position: relative; width: min(12rem, 30cqw); height: 0.75rem;
+  background: color-mix(in srgb, var(--studio-surface) 82%, transparent); border: 1px solid var(--studio-line); border-radius: 2px;
+}
+.wave-phase-bar::before { content: ""; position: absolute; top: -2px; bottom: -2px; left: 50%; width: 2px; transform: translateX(-50%); background: var(--studio-muted); }
+.wave-phase-mark {
+  position: absolute; top: 0; bottom: 0; left: calc(50% + var(--phase, 0) * 100%); width: 6px; transform: translateX(-50%);
+  background: var(--studio-text); border-radius: 1px;
+}
+.wave-phase-value { min-width: 4ch; padding: 1px 3px; text-align: right; background: color-mix(in srgb, var(--studio-surface) 82%, transparent); border-radius: 2px; }
+.wave-phase[data-near="true"] .wave-phase-mark { background: var(--studio-accent); }
+.wave-phase[data-near="true"] .wave-phase-value { color: var(--studio-accent); }
 
 .wave-tag { grid-column: 1; justify-self: center; align-self: center; }
 

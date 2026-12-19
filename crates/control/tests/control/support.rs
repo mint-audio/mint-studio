@@ -159,7 +159,8 @@ impl Backend for Fake {
                 "decks": [{"deck": 1, "loaded": true, "track": T1, "title": "Fictional tune 0", "playing": true, "on_air": true, "bpm": 124.0}],
                 "clock": {"bpm": 124.0, "beat": 1.0, "bar": 3, "beats_per_bar": 4, "source": "deck", "master_deck": 1},
                 "mixer": {"crossfader": 0.0, "master_gain": 1.0},
-                "grid": {"quantize": "bar", "pads": []}
+                "grid": {"quantize": "bar", "pads": []},
+                "output": {"mode": "none", "host": null, "master": null, "cue": null, "sample_rate": 48000, "granted_frames": 256, "reported_latency_ms": 0.0}
             })),
             _ => Ok(Value::Null),
         }

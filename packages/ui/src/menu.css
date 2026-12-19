@@ -1,6 +1,7 @@
 /* Menus and context menus (DESIGN.md, Accessibility and keyboard). Rows are 32 px on desktop, 44 px in Booth. */
 .studio-menu { min-width: 12rem; padding: var(--studio-space-1); }
 .studio-menu-list { display: grid; gap: 1px; outline: none; }
+.studio-menu-list[data-size="booth"] { gap: max(4px, var(--studio-space-1)); } /* Booth rules: at least 4 px between targets, whatever the spacing */
 .studio-menu-item {
   display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--studio-space-2);
   min-height: 2rem; padding: 0 var(--studio-space-2) 0 var(--studio-space-2);

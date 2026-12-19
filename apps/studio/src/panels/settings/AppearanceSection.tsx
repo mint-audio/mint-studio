@@ -35,7 +35,7 @@ function Themes() {
       {state.warnings.length > 0 ? <p className="settings-line" role="status"><span className="settings-error">⚠ {state.warnings.length} colour pairs of this theme are hard to read.</span></p> : null}
       {state.notes.map((note) => <p key={note} className="settings-line settings-dim">{note}</p>)}
       <div className="settings-actions">
-        <button type="button" className="studio-button" onClick={() => void commands.run("view.panel.open", { panel: "theme" })}>Install or edit themes…</button>
+        <button type="button" className="studio-button" onClick={() => void commands.run("view.panel.open", { panel: "theme" })}>Choose or import themes…</button>
       </div>
     </>
   );

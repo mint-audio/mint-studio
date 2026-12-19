@@ -201,8 +201,9 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           # The artifacts keep their bundle folders, and some bundlers leave
-          # unpacked trees beside the installer, so pick installers by type.
-          mapfile -t files < <(find installers -type f \( \
+          # unpacked trees and their own tools beside the installer, so pick the
+          # app's installers by name and type.
+          mapfile -t files < <(find installers -type f -name 'Mint*' \( \
             -name '*.msi' -o -name '*.exe' -o -name '*.dmg' -o \
             -name '*.AppImage' -o -name '*.deb' -o -name '*.tar.gz' -o \
             -name '*.sig' \) | sort)

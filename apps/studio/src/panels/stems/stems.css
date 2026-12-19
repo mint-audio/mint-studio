@@ -113,7 +113,7 @@
   background: var(--studio-surface); border: 1px solid var(--studio-line); border-radius: calc(var(--studio-radius-control) * 0.6); cursor: pointer;
   transition: background var(--studio-motion-fast) var(--studio-ease), color var(--studio-motion-fast) var(--studio-ease);
 }
-.rack-route-slot { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--studio-muted); }
+.rack-route-slot { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--studio-muted); }
 .rack-route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rack-route:hover { color: var(--studio-text); background: var(--studio-hover); }
 .rack-route[aria-pressed="true"] { color: var(--studio-text); background: color-mix(in srgb, var(--stem) 30%, var(--studio-surface)); border: 2px solid var(--stem); }

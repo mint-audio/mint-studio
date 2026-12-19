@@ -1,15 +1,19 @@
 import { HoldButton, ProgressBar, SegmentedControl, Skeleton, StateBlock } from "@mint-studio/ui";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { LibraryTrack } from "../../bridge/library";
+import { artistOrPlaceholder } from "../../components/format";
 import { Icon } from "../../components/Icon";
 import { PanelBody } from "../../components/PanelBody";
 import { TRACK_MIME, type DraggedTrack } from "../../components/trackDrag";
 import { useServices, useStore, useStudio } from "../../services";
-import { unusableReason, type LineupSong } from "./facts";
+import { parseSearch } from "../library/search";
+import { useTagCatalog } from "../library/useLibraryData";
+import { playsFullMix, unusableReason, type LineupSong } from "./facts";
 import { Inspector } from "./Inspector";
-import { blockingError, diagnosticTarget, hasUserEdits, type Arrangement, type SetOptions, type Song } from "./model";
+import { blockingError, diagnosticTarget, hasUserEdits, songNumbers, stayText, type Arrangement, type SetOptions, type Song } from "./model";
 import { SetChip } from "./SetChip";
 import { setControllerFor, type SetController, type SetState } from "./setStore";
+import { useStemSetup, type StemSetup } from "./stemSetup";
 import { Timeline, type SongNames } from "./Timeline";
 
 const VIBES: readonly { value: SetOptions["vibe"]; label: string; hint: string }[] = [
@@ -23,38 +27,47 @@ const BOLD: readonly { value: SetOptions["bold"]; label: string; hint: string }[
   { value: "club", label: "Club", hint: "Swaps, drops, fades and teases" },
   { value: "wild", label: "Wild", hint: "Short, bold changes and cuts" },
 ];
-const STAY: readonly { value: SetOptions["stay"]; label: string; hint: string }[] = [
-  { value: "short", label: "Short", hint: "About 24 bars a song" },
-  { value: "medium", label: "Medium", hint: "About 40 bars a song" },
-  { value: "long", label: "Long", hint: "About 64 bars a song" },
-];
+const STAY_CHOICES: readonly { value: SetOptions["stay"]; label: string }[] = [{ value: "short", label: "Short" }, { value: "medium", label: "Medium" }, { value: "long", label: "Long" }];
 const DECKS: readonly { value: number; label: string; hint: string }[] = [
   { value: 2, label: "2", hint: "Plays on decks A and B" },
   { value: 3, label: "3", hint: "May use deck C" },
   { value: 4, label: "4", hint: "May use decks C and D" },
 ];
 
-function Choice<T extends string | number>({ label, value, options, onChange }: {
+function Choice<T extends string | number>({ label, value, options, onChange, note }: {
   label: string; value: T; options: readonly { value: T; label: string; hint: string }[]; onChange: (value: T) => void;
+  /** What the chosen value means, shown under the choice. */
+  note?: string;
 }) {
   return (
     <div className="set-choice">
       <span className="set-choice-label" aria-hidden="true">{label}</span>
       <SegmentedControl label={label} value={value} options={options} onChange={onChange} block />
+      {note ? <span className="set-choice-note">{note}</span> : null}
     </div>
   );
 }
 
-function LineupRow({ song, index, count, controller }: { song: LineupSong; index: number; count: number; controller: SetController }) {
-  const reason = unusableReason(song);
+/**
+ * A lineup row. `planned` is the song's number in the planned set (as the timeline numbers it), `null` when the plan left it out, and
+ * `undefined` before any plan, when the row shows its place in the lineup.
+ */
+function LineupRow({ song, index, count, planned, splitting, controller }: {
+  song: LineupSong; index: number; count: number; planned: number | null | undefined; splitting: boolean; controller: SetController;
+}) {
+  const reason = splitting ? "Splitting stems…" : unusableReason(song);
+  const note = !reason && playsFullMix(song) ? "Full mix: cuts and fades only" : null;
+  const number = planned === undefined ? String(index + 1) : planned === null ? "–" : String(planned);
+  const numberHint = planned === undefined ? `Song ${index + 1} in the lineup` : planned === null ? "Not placed in the planned set" : `Song ${planned} in the planned set`;
   return (
     <li className="set-lineup-row" data-unusable={reason ? true : undefined}>
-      <span className="set-lineup-index">{index + 1}</span>
+      <span className="set-lineup-index" title={numberHint}>{number}</span>
       <span className="set-lineup-text">
         <span className="set-lineup-title" title={song.title}>{song.title}</span>
         <span className="set-lineup-meta">
-          <span className="set-lineup-artist" title={song.artist}>{song.artist}</span>
-          {reason ? <span className="set-flag"><Icon name="warning" size={12} />{reason}</span> : null}
+          <span className="set-lineup-artist" title={song.artist || undefined} data-unknown={song.artist.trim() ? undefined : true}>{artistOrPlaceholder(song.artist)}</span>
+          {reason ? <span className="set-flag" data-busy={splitting || undefined}><Icon name={splitting ? "stems" : "warning"} size={12} />{reason}</span> : null}
+          {note ? <span className="set-flag" data-note>{note}</span> : null}
         </span>
       </span>
       <span className="set-lineup-facts" aria-label={`${song.bpm === null ? "no tempo" : `${song.bpm.toFixed(1)} BPM`}, key ${song.key ?? "unknown"}`}>
@@ -72,13 +85,23 @@ function LineupRow({ song, index, count, controller }: { song: LineupSong; index
 
 const songs = (count: number) => `${count} ${count === 1 ? "song" : "songs"}`;
 
-/** Lineup songs that lack only their stems: a split makes them placeable. */
-const stemless = (lineup: readonly LineupSong[]) => lineup.filter((song) => unusableReason(song) === "No stems yet").length;
+/** Lineup songs that play their full mix: a split lets automix mix them by stems. */
+const stemless = (lineup: readonly LineupSong[]) => lineup.filter(playsFullMix).length;
 
-/** The stem split of the lineup's stemless songs: its action, its progress while it runs, and its failures with a retry. */
-function SplitStems({ controller, state }: { controller: SetController; state: SetState }) {
+/**
+ * The stem split of the lineup's stemless songs: its action, its progress while it runs, and its failures with a retry. With no stem
+ * model installed no split can succeed, so it says so and offers Setup's Stems step instead.
+ */
+function SplitStems({ controller, state, stems }: { controller: SetController; state: SetState; stems: StemSetup }) {
   const { splitting, splitFailure } = state;
   const waiting = stemless(state.lineup);
+  if (stems.missing && !splitting) {
+    return waiting > 0 ? (
+      <StateBlock kind="unavailable" title="No stem model installed" detail={`${songs(waiting)} ${waiting === 1 ? "plays its" : "play their"} full mix, so automix can only cut and fade ${waiting === 1 ? "it" : "them"}. Install a stem model in Setup to split them.`}>
+        <button type="button" className="studio-button" onClick={stems.open}><Icon name="stems" size={14} /> Set up stems</button>
+      </StateBlock>
+    ) : null;
+  }
   if (splitting) {
     const progress = `${splitting.done} of ${songs(splitting.total)}${splitting.failed > 0 ? `, ${splitting.failed} failed` : ""}`;
     return (
@@ -112,24 +135,33 @@ function SplitStems({ controller, state }: { controller: SetController; state: S
 
 type Search = { readonly state: "idle" } | { readonly state: "pending" } | { readonly state: "failed"; readonly message: string } | { readonly state: "ready"; readonly tracks: readonly LibraryTrack[] };
 
+/** The library's add button, named in the empty state's help too. */
+const ADD_SELECTED = "Add selected";
+
 function AddSongs({ controller, lineup }: { controller: SetController; lineup: readonly LineupSong[] }) {
   const { library, view } = useServices();
   const selection = useStore(view, (state) => state.selection.tracks);
+  const catalog = useTagCatalog(library);
+  const tags = catalog.kind === "ready" ? catalog.value : null;
   const [text, setText] = useState("");
   const [search, setSearch] = useState<Search>({ state: "idle" });
   const have = new Set(lineup.map((song) => song.uid));
   const fresh = selection.filter((uid) => !have.has(uid));
+  // The library's own search language: field prefixes (bpm:124-128, key:8A~, tag:…) become rules, the rest is full text.
+  const parsed = parseSearch(text.trim(), tags);
+  const queryKey = JSON.stringify([parsed.text, parsed.rules]);
+  const searchable = parsed.text !== "" || parsed.rules.length > 0;
 
   useEffect(() => {
-    const query = text.trim();
-    if (!query) {
+    if (!searchable) {
       setSearch({ state: "idle" });
       return;
     }
+    const [query, rules] = JSON.parse(queryKey) as [string, typeof parsed.rules];
     setSearch({ state: "pending" });
     let live = true;
     const timer = setTimeout(() => {
-      library.tracksQuery({ text: query, limit: 8, filter: { match: "all", rules: [{ field: "missing", op: "is", value: false }] } }).then(
+      library.tracksQuery({ ...(query ? { text: query } : {}), limit: 8, filter: { match: "all", rules: [{ field: "missing", op: "is", value: false }, ...rules] } }).then(
         (page) => { if (live) setSearch({ state: "ready", tracks: page.tracks }); },
         (error: unknown) => { if (live) setSearch({ state: "failed", message: error instanceof Error ? error.message : String(error) }); },
       );
@@ -138,7 +170,7 @@ function AddSongs({ controller, lineup }: { controller: SetController; lineup: r
       live = false;
       clearTimeout(timer);
     };
-  }, [library, text]);
+  }, [library, queryKey, searchable]);
 
   return (
     <div className="set-add">
@@ -151,9 +183,10 @@ function AddSongs({ controller, lineup }: { controller: SetController; lineup: r
         </label>
         <button type="button" className="studio-button" disabled={fresh.length === 0} onClick={() => void controller.addTracks(fresh)}
           data-hint={fresh.length === 0 ? "Select songs in the library to add them here" : "Add the songs selected in the library"}>
-          <Icon name="plus" size={14} /> Selected{fresh.length > 0 ? ` (${fresh.length})` : ""}
+          <Icon name="plus" size={14} /> {ADD_SELECTED}{fresh.length > 0 ? ` (${fresh.length})` : ""}
         </button>
       </div>
+      {parsed.problems.length > 0 ? <p className="set-muted" role="status">{parsed.problems.join(" · ")}</p> : null}
       {search.state === "pending" ? <Skeleton lines={2} label="Searching the library" /> : null}
       {search.state === "failed" ? <StateBlock kind="failed" title="Library search failed" detail={search.message} /> : null}
       {search.state === "ready" && search.tracks.length === 0 ? <p className="set-muted">No songs match “{text.trim()}”.</p> : null}
@@ -161,7 +194,7 @@ function AddSongs({ controller, lineup }: { controller: SetController; lineup: r
         <ul className="set-results" aria-label="Search results">
           {search.tracks.map((track) => (
             <li key={track.uid}>
-              <span className="set-result-text"><span title={track.meta.title}>{track.meta.title}</span><small title={track.meta.artist}>{track.meta.artist}</small></span>
+              <span className="set-result-text"><span title={track.meta.title}>{track.meta.title}</span><small title={track.meta.artist || undefined} data-unknown={track.meta.artist.trim() ? undefined : true}>{artistOrPlaceholder(track.meta.artist)}</small></span>
               <span className="set-result-bpm">{track.meta.bpm === null ? "" : track.meta.bpm.toFixed(0)}</span>
               <button type="button" className="studio-button studio-button-ghost icon-button" aria-label={`Add ${track.meta.title} to the lineup`} disabled={have.has(track.uid)}
                 onClick={() => void controller.addTracks([track.uid])}><Icon name={have.has(track.uid) ? "check" : "plus"} size={14} /></button>
@@ -253,6 +286,16 @@ export function SetPanel() {
   const totalSeconds = state.lineup.reduce((sum, song) => sum + song.seconds, 0);
   const waiting = stemless(state.lineup);
   const planning = state.busy !== null || state.splitting !== null;
+  const stems = useStemSetup();
+  const numbers = arrangement ? songNumbers(arrangement) : null;
+  /** A lineup song's number in the planned set (undefined before a plan, null when the plan left it out). */
+  const plannedNumber = (song: LineupSong): number | null | undefined => {
+    if (!arrangement || !numbers) return undefined;
+    const placed = arrangement.songs.find((one) => one.track.track_id === song.track_id && one.track.plugin_id === song.plugin_id);
+    return placed ? numbers.get(placed.id) ?? null : null;
+  };
+  const tempos = state.lineup.flatMap((song) => (song.bpm === null ? [] : [song.bpm]));
+  const lineupBpm = tempos.length > 0 ? tempos.reduce((sum, bpm) => sum + bpm, 0) / tempos.length : null;
 
   const names = (song: Song): SongNames => {
     const found = state.lineup.find((one) => one.track_id === song.track.track_id && one.plugin_id === song.track.plugin_id);
@@ -280,7 +323,7 @@ export function SetPanel() {
 
   const planButton = (
     <HoldButton required={edited} className={`studio-button${arrangement ? "" : " studio-button-primary"}`} disabled={usable.length === 0 || planning}
-      data-hint={state.splitting ? "Stems are splitting: the set replans when they are done" : usable.length === 0 ? "Add songs that are analysed and split into stems first" : edited ? "Hold to plan from scratch: your edits and locks are dropped" : "Plan a set from the lineup"}
+      data-hint={state.splitting ? "Stems are splitting: the set replans when they are done" : usable.length === 0 ? "Add songs that are analysed first" : edited ? "Hold to plan from scratch: your edits and locks are dropped" : "Plan a set from the lineup"}
       onConfirm={() => void controller.plan("fresh")}>
       <Icon name="automix" size={16} /> {arrangement ? "Plan again" : "Plan the set"}
     </HoldButton>
@@ -305,8 +348,13 @@ export function SetPanel() {
             <p className="section-label">Automix notes
               <span className="set-notes-actions">
                 {waiting > 0 && !state.splitting && arrangement.diagnostics.some((one) => one.code === "stems_missing") ? (
-                  <button type="button" className="studio-button studio-button-ghost" onClick={() => void controller.splitStems()}
-                    data-hint="Split them one at a time, then replan so they are placed"><Icon name="stems" size={14} /> Split {songs(waiting)}</button>
+                  stems.missing ? (
+                    <button type="button" className="studio-button studio-button-ghost" onClick={stems.open}
+                      data-hint="No stem model is installed: open Setup on its Stems step"><Icon name="stems" size={14} /> Set up stems</button>
+                  ) : (
+                    <button type="button" className="studio-button studio-button-ghost" onClick={() => void controller.splitStems()}
+                      data-hint="Split them one at a time, then replan so they mix by stems"><Icon name="stems" size={14} /> Split {songs(waiting)}</button>
+                  )
                 ) : null}
                 <span className="set-count">{arrangement.diagnostics.length}</span>
               </span>
@@ -331,19 +379,19 @@ export function SetPanel() {
     );
   } else if (state.lineup.length === 0) {
     main = (
-      <StateBlock kind="empty" title="Add songs to start" detail="Find songs on the left, drag songs from a source here, or select songs in the Library tab and add them with + Selected. Then plan the set." />
+      <StateBlock kind="empty" title="Add songs to start" detail={`Find songs on the left, drag songs from a source here, or select songs in the Library tab and add them with ${ADD_SELECTED}. Then plan the set.`} />
     );
   } else if (usable.length === 0) {
     main = (
       <StateBlock kind="unavailable" title="No song in the lineup can be placed yet"
-        detail="Automix needs each song analysed (beat grid, energy) and split into stems. Analyse them, then split their stems on the left.">
+        detail="Automix needs each song analysed (beat grid, energy). Songs without split stems play their full mix.">
         {unanalysed.length > 0 ? <button type="button" className="studio-button" onClick={() => void controller.analyse()}>Analyse {songs(unanalysed.length)}</button> : null}
       </StateBlock>
     );
   } else {
     main = (
       <StateBlock kind="empty" title="Ready to plan"
-        detail={`${usable.length} of ${songs(state.lineup.length)} can be placed.${waiting > 0 ? ` ${waiting} more can be placed once their stems are split (on the left).` : ""} Choose a vibe on the left, then press Plan the set above.`} />
+        detail={`${usable.length} of ${songs(state.lineup.length)} can be placed.${waiting > 0 ? ` ${waiting} ${waiting === 1 ? "plays its" : "play their"} full mix (cuts and fades only) until ${waiting === 1 ? "its" : "their"} stems are split${stems.missing ? ", which needs a stem model (Set up stems, on the left)" : " (on the left)"}.` : ""} Choose a vibe on the left, then press Plan the set above.`} />
     );
   }
 
@@ -384,7 +432,9 @@ export function SetPanel() {
             {state.lineup.length === 0 && state.adding === 0 ? <p className="set-muted">No songs yet. Find them below or drag them here.</p> : null}
             {state.lineup.length > 0 ? (
               <ol className="set-lineup" aria-label="Lineup">
-                {state.lineup.map((song, index) => <LineupRow key={song.uid} song={song} index={index} count={state.lineup.length} controller={controller} />)}
+                {state.lineup.map((song, index) => (
+                  <LineupRow key={song.uid} song={song} index={index} count={state.lineup.length} planned={plannedNumber(song)} splitting={state.splitting?.uid === song.uid} controller={controller} />
+                ))}
               </ol>
             ) : null}
             {state.adding > 0 ? <Skeleton lines={Math.min(3, state.adding)} label="Adding songs" /> : null}
@@ -393,7 +443,7 @@ export function SetPanel() {
                 <Icon name="wave" size={14} /> Analyse {songs(unanalysed.length)}
               </button>
             ) : null}
-            <SplitStems controller={controller} state={state} />
+            <SplitStems controller={controller} state={state} stems={stems} />
             <AddSongs controller={controller} lineup={state.lineup} />
           </div>
 
@@ -401,7 +451,8 @@ export function SetPanel() {
             <p className="section-label">Automix</p>
             <Choice label="Vibe" value={state.options.vibe} options={VIBES} onChange={(vibe) => controller.setOptions({ vibe })} />
             <Choice label="Changes" value={state.options.bold} options={BOLD} onChange={(bold) => controller.setOptions({ bold })} />
-            <Choice label="Time per song" value={state.options.stay} options={STAY} onChange={(stay) => controller.setOptions({ stay })} />
+            <Choice label="Time per song" value={state.options.stay} options={STAY_CHOICES.map((one) => ({ ...one, hint: stayText(one.value, lineupBpm) }))}
+              onChange={(stay) => controller.setOptions({ stay })} note={stayText(state.options.stay, lineupBpm)} />
             <Choice label="Decks" value={state.options.max_decks} options={DECKS} onChange={(max_decks) => controller.setOptions({ max_decks })} />
             <label className="set-check">
               <input type="checkbox" checked={state.options.lead} onChange={(event) => controller.setOptions({ lead: event.target.checked })} />

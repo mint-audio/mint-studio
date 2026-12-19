@@ -365,7 +365,7 @@ fn inspect_snapshots_match_the_contract() {
     let snapshot = r.result.unwrap();
     assert!(validator.is_valid(&snapshot), "{snapshot}");
     assert_eq!(snapshot["ran"], json!("headless"));
-    for live in ["workspace", "decks", "clock", "mixer", "grid"] {
+    for live in ["workspace", "decks", "clock", "mixer", "grid", "output"] {
         assert_eq!(snapshot[live], Value::Null, "{live}");
     }
     assert_eq!(snapshot["library"]["tracks"], json!(3));
@@ -373,6 +373,7 @@ fn inspect_snapshots_match_the_contract() {
     let snapshot = run(&exec, &Client::ui(), "app.inspect", json!({})).result.unwrap();
     assert!(validator.is_valid(&snapshot), "{snapshot}");
     assert_eq!(snapshot["decks"][0]["track"], json!(T1));
+    assert_eq!(snapshot["output"]["mode"], json!("none"), "the output part comes from the app");
     let parts = run(&exec, &Client::ui(), "app.inspect", json!({"parts": ["clock", "jobs"]})).result.unwrap();
     let keys: Vec<&String> = parts.as_object().unwrap().keys().collect();
     assert_eq!(keys, ["clock", "jobs", "ran", "schema_version"]);
@@ -517,4 +518,25 @@ fn track_edit_put_assigns_the_uid_position_and_timestamps_it_is_not_given() {
     let given = json!({"uid": T2, "track": T1, "name": "Loop intro", "position": 3, "beats_per_bar": 4, "regions": [{"source_beat": 0, "beats": 16}], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"});
     let r = exec.run(Request { dry_run: true, ..Request::new("track.edit.put", json!({"edit": given})) }, &Client::cli(false));
     assert_eq!(r.result.as_ref().unwrap()["params"]["edit"], given);
+}
+
+#[test]
+fn granting_a_source_a_folder_needs_the_app_and_a_folder_the_client_may_read() {
+    for (refusal, code) in [(Refusal::NoApp, ErrorCode::NoApp), (Refusal::NotHeadless, ErrorCode::NotHeadless)] {
+        let (_, exec) = headless(Fake::new(), refusal);
+        for command in ["library.source.grant", "library.source.revoke"] {
+            assert_eq!(run(&exec, &Client::cli(false), command, json!({"plugin_id": "org.mint.source.local-files", "path": "/music"})).code(), Some(code), "{command}");
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let granted = root.path().join("music");
+    std::fs::create_dir_all(&granted).unwrap();
+    let (_, exec) = attached(Fake::new());
+    let grant = |path: &std::path::Path| json!({"plugin_id": "org.mint.source.local-files", "path": path.to_str().unwrap()});
+    let reader = Client::mcp(false, false, vec![], vec![granted.clone()]);
+    assert_eq!(run(&exec, &reader, "library.source.grant", grant(&granted)).code(), Some(ErrorCode::RefusedReadOnly), "a grant is a write");
+    let writer = Client::mcp(true, false, vec![], vec![granted.clone()]);
+    assert!(run(&exec, &writer, "library.source.grant", grant(&granted)).ok);
+    let error = run(&exec, &writer, "library.source.grant", grant(&root.path().join("private"))).error.unwrap();
+    assert_eq!((error.code, error.param.as_deref()), (ErrorCode::RefusedPath, Some("/path")), "a client cannot hand a source a folder it may not read");
 }

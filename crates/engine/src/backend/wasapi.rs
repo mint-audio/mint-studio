@@ -247,7 +247,7 @@ unsafe fn run(request: &StreamRequest, wanted: Option<&str>, render_factory: Ren
         fallback_from,
         realtime_priority: priority.is_ok(),
     };
-    let mut render_fn = match render_factory(opened.rate, true) {
+    let mut render_fn = match render_factory(opened.rate, super::Pace::Device) {
         Ok(render_fn) => render_fn,
         Err(e) => {
             ready.send(Err(e)).ok();

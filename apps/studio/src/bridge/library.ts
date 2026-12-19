@@ -50,6 +50,8 @@ export type OverrideField = "title" | "artist" | "album" | "genre" | "year" | "l
 export interface AnalysisSummary {
   readonly bpm: number | null;
   readonly key: MusicalKey | null;
+  /** The analysed key's confidence, 0–1; null exactly when `key` is. */
+  readonly key_confidence: number | null;
   readonly energy: number | null;
   readonly loudness_lufs: number | null;
   readonly grid_trust: number | null;
@@ -337,7 +339,7 @@ export type LibraryJobEvent = Extract<LibraryEvent, { type: "library.job" }>;
 
 // library-export-report
 export type ExportSkipReason =
-  | "source_missing" | "not_resolvable" | "source_unavailable" | "file_too_large_fat32" | "format_unsupported_cdj" | "stems_missing" | "render_failed"
+  | "source_missing" | "not_resolvable" | "source_unavailable" | "file_too_large_fat32" | "format_unsupported_cdj" | "render_failed"
   | "io_failed" | "cancelled";
 export type ExportWarningCode =
   | "format_unsupported_cdj" | "format_limited_cdj" | "sample_rate_unsupported_cdj" | "name_sanitized" | "path_truncated" | "hot_cue_demoted"
@@ -351,7 +353,8 @@ export interface ExportReportItem {
   readonly target_path?: string;
   readonly reason?: ExportSkipReason;
   readonly warnings: readonly ExportWarningCode[];
-  readonly rendered_from?: { readonly model_id: string; readonly sample_rate: number };
+  /** `model_id` when the edit was rendered from the track's stems; absent when it was rendered from its full mix. */
+  readonly rendered_from?: { readonly model_id?: string; readonly sample_rate: number };
 }
 export interface ExportReport {
   readonly schema_version: 1;
@@ -393,8 +396,8 @@ export interface RekordboxReport {
   readonly into_folder?: Uid;
 }
 
-/** Export scope: everything, crate-tree nodes, or tracks. */
-export type ExportScope = "all" | { readonly nodes: readonly Uid[] } | { readonly tracks: readonly Uid[] };
+/** Export scope: everything, crate-tree nodes, tracks, or a saved set (one playlist in its song order). */
+export type ExportScope = "all" | { readonly nodes: readonly Uid[] } | { readonly tracks: readonly Uid[] } | { readonly set: Uid };
 
 /** The plugin-api `Track` a source reports, as `tracks_ensure` takes it. */
 export interface SourceTrackInput {
@@ -500,7 +503,7 @@ export interface LibraryBridge {
     readonly path: string; readonly on_conflict?: "merge" | "prefer_xml" | "keep_library"; readonly path_map?: readonly { readonly from: string; readonly to: string }[];
     readonly offset_ms?: number; readonly grids?: "import" | "keep_analysis"; readonly into_folder?: Uid;
   }): Promise<{ readonly job: Uid }>;
-  rekordboxExport(input: { readonly path: string; readonly scope: "all" | { readonly nodes: readonly Uid[] }; readonly tags_to_comment?: boolean }): Promise<{ readonly job: Uid }>;
+  rekordboxExport(input: { readonly path: string; readonly scope: ExportScope; readonly tags_to_comment?: boolean }): Promise<{ readonly job: Uid }>;
   clubExport(input: {
     readonly target: string; readonly scope: ExportScope; readonly profile?: "cdj-safe" | "any"; readonly render_edits?: boolean; readonly skip_unsupported?: boolean;
   }): Promise<{ readonly job: Uid }>;

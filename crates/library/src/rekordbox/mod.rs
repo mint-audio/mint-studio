@@ -57,23 +57,30 @@ pub struct RekordboxImport {
     pub into_folder: Option<String>,
 }
 
-/// `rekordbox_export` `scope`: `"all"` or `{nodes}` (crate tree nodes with their subtrees).
+/// `rekordbox_export` and `club_export` `scope`: `"all"`, `{nodes}` (crate tree nodes with their subtrees), `{tracks}` (no tree) or
+/// `{set}` (a saved set: one playlist named after it, in its song order).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Value", into = "Value")]
 pub enum ExportScope {
     All,
     Nodes(Vec<String>),
+    Tracks(Vec<String>),
+    Set(String),
 }
 
 impl TryFrom<Value> for ExportScope {
     type Error = String;
     fn try_from(v: Value) -> std::result::Result<Self, String> {
+        let list = |v: Value| serde_json::from_value::<Vec<String>>(v).map_err(|e| e.to_string());
         match v {
             Value::String(s) if s == "all" => Ok(ExportScope::All),
-            Value::Object(mut m) if m.len() == 1 && m.contains_key("nodes") => {
-                serde_json::from_value(m.remove("nodes").unwrap_or_default()).map(ExportScope::Nodes).map_err(|e| e.to_string())
-            }
-            _ => Err("scope is \"all\" or {nodes}".into()),
+            Value::Object(mut m) if m.len() == 1 && m.contains_key("nodes") => list(m.remove("nodes").unwrap_or_default()).map(ExportScope::Nodes),
+            Value::Object(mut m) if m.len() == 1 && m.contains_key("tracks") => list(m.remove("tracks").unwrap_or_default()).map(ExportScope::Tracks),
+            Value::Object(mut m) if m.len() == 1 && m.contains_key("set") => match m.remove("set") {
+                Some(Value::String(uid)) => Ok(ExportScope::Set(uid)),
+                _ => Err("scope set is a set uid".into()),
+            },
+            _ => Err("scope is \"all\", {nodes}, {tracks} or {set}".into()),
         }
     }
 }
@@ -83,6 +90,19 @@ impl From<ExportScope> for Value {
         match s {
             ExportScope::All => Value::String("all".into()),
             ExportScope::Nodes(nodes) => serde_json::json!({ "nodes": nodes }),
+            ExportScope::Tracks(tracks) => serde_json::json!({ "tracks": tracks }),
+            ExportScope::Set(set) => serde_json::json!({ "set": set }),
+        }
+    }
+}
+
+impl ExportScope {
+    /// Refuses a scope that names nothing: no nodes, or no tracks (or more than 10 000).
+    pub(crate) fn check(&self) -> crate::error::Result<()> {
+        match self {
+            ExportScope::Nodes(n) if n.is_empty() => crate::error::invalid("scope nodes is empty"),
+            ExportScope::Tracks(t) if t.is_empty() || t.len() > 10_000 => crate::error::invalid("scope tracks names 1-10000 tracks"),
+            _ => Ok(()),
         }
     }
 }

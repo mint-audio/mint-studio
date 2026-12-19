@@ -3,10 +3,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { DeckId } from "../../bridge/engine";
 import type { PluginInfo } from "../../bridge/host";
 import { primaryLocation, type LibraryTrack, type Rating, type SortField, type SortKey, type TagCatalog, type Uid } from "../../bridge/library";
-import { DECK_LETTER } from "../../components/format";
+import { DECK_LETTER, UNKNOWN_ARTIST } from "../../components/format";
 import { LIBRARY_TRACKS_MIME, type DraggedLibraryTracks } from "../../components/libraryDrag";
 import { TRACK_MIME, type DraggedTrack } from "../../components/trackDrag";
-import { AnalysisBadge, BpmCell, ColourCell, CommentEditor, EnergyCell, KeyCell, RatingCell, StatusCell, TAG_WORDS, TagsCell, duration, shortDate } from "./cells";
+import { AnalysisBadge, ArtistText, BpmCell, ColourCell, CommentEditor, EnergyCell, KeyCell, RatingCell, StatusCell, TAG_WORDS, TagsCell, duration, shortDate } from "./cells";
 import { columnSpec, type ColumnId, type ColumnState } from "./columns";
 import type { RowJob, RowJobs } from "./jobs";
 import { keyFit, keyText, type KeyNotation } from "./keys";
@@ -18,8 +18,8 @@ import { browseOnly, fileMissing, loadBlocker, type LibraryActions } from "./use
 export type Variant = "studio" | "booth";
 
 export const ROW_HEIGHT: Readonly<Record<Variant, number>> = { studio: 32, booth: 48 };
-/** The header row: as tall as a Studio row; Booth's is shorter than its rows, since sorting there is not a live action. */
-const HEAD_HEIGHT: Readonly<Record<Variant, number>> = { studio: 32, booth: 28 };
+/** The header row: as tall as a Studio row; in Booth its sort buttons are 44 px targets like every other (DESIGN.md, Booth rules). */
+const HEAD_HEIGHT: Readonly<Record<Variant, number>> = { studio: 32, booth: 44 };
 const OVERSCAN = 8;
 /** Rows asked for beyond the last one on screen, so scrolling meets loaded rows. */
 const AHEAD = 120;
@@ -30,6 +30,8 @@ const SCROLL_SAVE_MS = 200;
 export interface TableReference extends Reference {
   /** "Deck A", for the words of a fit. */
   readonly name: string | null;
+  /** The master deck's own track: its row is not measured against itself. */
+  readonly uid: Uid | null;
 }
 
 export interface TableEdits {
@@ -114,6 +116,56 @@ export function fitColumns(columns: readonly ColumnState[], room: number): reado
   return shown;
 }
 
+/** How much of the column cut by the load buttons' edge shows (0 when a column ends right there), from the header cells' boxes. */
+function edgeSliver(table: HTMLElement): number {
+  const load = table.querySelector<HTMLElement>(".lib-th[data-col=load]");
+  if (!load) return 0;
+  const edge = load.getBoundingClientRect().left;
+  for (const cell of table.querySelectorAll<HTMLElement>(".lib-th:not([data-col=load])")) {
+    const box = cell.getBoundingClientRect();
+    if (box.left < edge && box.right > edge + 1) return Math.round(edge - box.left);
+  }
+  return 0;
+}
+
+/**
+ * The scroll position that shows row `index` whole: unchanged when it already is; scrolling down, it lands on a row boundary, so the
+ * first row in view is whole too and never half under the sticky header (a short panel then leaves its part row at the bottom).
+ */
+export function revealTop(index: number, rowHeight: number, header: number, scrollTop: number, viewHeight: number): number {
+  const top = index * rowHeight;
+  if (top < scrollTop) return top;
+  const bottom = top + rowHeight + header - viewHeight;
+  if (bottom <= scrollTop) return scrollTop;
+  return Math.min(top, Math.ceil(bottom / rowHeight) * rowHeight);
+}
+
+/** Studio's text columns, which give up width (down to their minimum, with an ellipsis) before the table scrolls sideways; the title last. */
+const GIVING: readonly (ReadonlySet<ColumnId>)[] = [new Set(["artist", "album", "genre", "label", "tags", "comment", "source", "analysis"]), new Set(["title"])];
+
+/**
+ * Studio's columns narrowed to `room` px (unmeasured, 0: as saved): the text columns give up width in proportion to what they have above
+ * their minimum, the title only once the others are at theirs, so a cell ends in an ellipsis inside its column instead of being cut
+ * mid-letter by the panel's edge. Only when every text column is at its minimum does the table scroll sideways (and fade under the
+ * load buttons).
+ */
+export function shrinkColumns(columns: readonly ColumnState[], room: number): readonly ColumnState[] {
+  if (room <= 0) return columns;
+  let shown = columns;
+  for (const giving of GIVING) {
+    const total = shown.reduce((sum, column) => sum + column.width, 0);
+    if (total <= room) break;
+    const spare = shown.reduce((sum, column) => sum + (giving.has(column.id) ? Math.max(0, column.width - columnSpec(column.id).min) : 0), 0);
+    if (spare <= 0) continue;
+    const share = Math.min(1, (total - room) / spare);
+    shown = shown.map((column) => {
+      const give = giving.has(column.id) ? Math.max(0, column.width - columnSpec(column.id).min) : 0;
+      return give === 0 ? column : { ...column, width: Math.floor(column.width - give * share) };
+    });
+  }
+  return shown;
+}
+
 /** Columns pinned to the left (art and title, when they lead) with their offsets, so the row stays named while the table scrolls sideways. */
 function pinnedColumns(columns: readonly ColumnState[]): ReadonlyMap<ColumnId, number> {
   const pinned = new Map<ColumnId, number>();
@@ -144,6 +196,11 @@ export function TrackTable(props: TrackTableProps) {
   const [editing, setEditing] = useState<Uid | null>(null);
   const [holding, setHolding] = useState<DeckId | null>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The target deck draws the hold too, until it is released, cancelled or the table loses focus or goes away.
+  useEffect(() => {
+    actions.holdOnto(holding);
+    return () => actions.holdOnto(null);
+  }, [actions, holding]);
   /** The row a Shift range starts from, by uid so a reload or re-sort keeps it. */
   const anchor = useRef<Uid | null>(null);
   /** Ctrl+End past the loaded pages: the row to move to once its page arrives. */
@@ -161,8 +218,11 @@ export function TrackTable(props: TrackTableProps) {
     const top = element.scrollTop;
     const height = element.clientHeight;
     const width = element.clientWidth;
-    // Columns running on under the pinned load buttons fade there instead of being cut mid-letter.
-    element.toggleAttribute("data-clipped", element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+    // Columns running on under the pinned load buttons fade there instead of being cut mid-letter: the fade covers the whole sliver of
+    // the column cut by the edge, so no part of a letter shows at full strength.
+    const clipped = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+    element.toggleAttribute("data-clipped", clipped);
+    if (clipped) element.style.setProperty("--lib-sliver", `${edgeSliver(element)}px`);
     setView((now) => (Math.floor(now.top / rowHeight) === Math.floor(top / rowHeight) && now.height === height && now.width === width ? now : { top, height, width }));
   }, [rowHeight]);
 
@@ -201,17 +261,14 @@ export function TrackTable(props: TrackTableProps) {
   const headId = (column: number) => `lib-head-${variant}-c${column}`;
   const activeTrack = rows[active];
   const loadWidth = variant === "booth" ? decks.length * 52 + 12 : decks.length * 30 + 12;
-  const columns = useMemo(() => (variant === "booth" ? fitColumns(props.columns, view.width - loadWidth) : props.columns), [loadWidth, props.columns, variant, view.width]);
+  const columns = useMemo(() => (variant === "booth" ? fitColumns(props.columns, view.width - loadWidth) : shrinkColumns(props.columns, view.width - loadWidth)), [loadWidth, props.columns, variant, view.width]);
   const pinned = useMemo(() => pinnedColumns(columns), [columns]);
 
   /** Scrolls only vertically to the row; the columns stay where they are. */
   const reveal = (index: number) => {
     const element = scroller.current;
     if (!element) return;
-    const header = HEAD_HEIGHT[variant];
-    const top = index * rowHeight;
-    if (top < element.scrollTop) element.scrollTop = top;
-    else if (top + rowHeight + header > element.scrollTop + element.clientHeight) element.scrollTop = top + rowHeight + header - element.clientHeight;
+    element.scrollTop = revealTop(index, rowHeight, HEAD_HEIGHT[variant], element.scrollTop, element.clientHeight);
   };
 
   /** Brings a column into view between the pinned columns and the load buttons, without moving the rows. */
@@ -433,8 +490,9 @@ export function TrackTable(props: TrackTableProps) {
       const { rows: now, selectedSet: set } = live.current;
       return set.has(track.uid) ? now.filter((row) => set.has(row.uid)) : [track];
     };
-    const fitOf = (track: LibraryTrack) => keyFit(track.meta.key, reference.key);
+    const fitOf = (track: LibraryTrack) => (track.uid === reference.uid ? null : keyFit(track.meta.key, reference.key));
     const nearOf = (track: LibraryTrack) => {
+      if (track.uid === reference.uid) return false;
       const bpm = track.meta.bpm;
       if (bpm === null || !reference.bpm) return false;
       return [1, 0.5, 2].some((times) => Math.abs((bpm * times) / reference.bpm! - 1) * 100 <= BPM_NEAR_PCT / 2);
@@ -451,7 +509,7 @@ export function TrackTable(props: TrackTableProps) {
           return (
             <span className="lib-title-cell">
               <span className="lib-title" title={title}>{title}</span>
-              {variant === "booth" ? <span className="lib-subtitle" title={track.meta.artist}>{track.meta.artist}</span> : null}
+              {variant === "booth" ? <ArtistText className="lib-subtitle" artist={track.meta.artist} /> : null}
               {missing ? (
                 <span className="lib-missing" title="The file is not where the library last saw it"><span aria-hidden="true">!</span> Missing</span>
               ) : browse ? (
@@ -460,7 +518,7 @@ export function TrackTable(props: TrackTableProps) {
             </span>
           );
         }
-        case "artist": return <span className="lib-text" title={track.meta.artist}>{track.meta.artist}</span>;
+        case "artist": return <ArtistText className="lib-text" artist={track.meta.artist} />;
         case "album": return <span className="lib-text" title={track.meta.album}>{track.meta.album ?? ""}</span>;
         case "genre": return <span className="lib-text" title={track.meta.genre}>{track.meta.genre ?? ""}</span>;
         case "label": return <span className="lib-text" title={track.meta.label}>{track.meta.label ?? ""}</span>;
@@ -537,7 +595,7 @@ export function TrackTable(props: TrackTableProps) {
     const rowName = (track: LibraryTrack): string => {
       const bpm = track.meta.bpm ?? track.meta.bpm_hint ?? null;
       const key = keyText(track.meta.key, notation) || (track.meta.key_hint ? keyText(parseKey(track.meta.key_hint), notation) || track.meta.key_hint : "");
-      const parts = [track.meta.title, track.meta.artist];
+      const parts = [track.meta.title, track.meta.artist || UNKNOWN_ARTIST];
       if (bpm !== null) parts.push(`${bpm.toFixed(bpm % 1 === 0 ? 0 : 1)} BPM`);
       if (key) parts.push(key);
       if (!track.analysis && (track.meta.bpm_hint || track.meta.key_hint)) parts.push("not analysed");

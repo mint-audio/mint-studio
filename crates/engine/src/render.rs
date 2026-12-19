@@ -78,8 +78,10 @@ pub enum Event {
     LoopClear,
     /// A jump to a timeline frame.
     Jump(f64),
-    /// A quantized seek: the playhead (and slip's shadow) move by `to - from` timeline beats, keeping the beat phase.
-    BeatJump { from: f64, to: f64 },
+    /// A quantized seek: the playhead (and slip's shadow) move by `to - from` timeline beats, keeping the beat phase. A
+    /// `relative` one moves on from where a jump already waiting in the same block lands, so that beat jumps pressed
+    /// within one beat add up; an absolute one lands on `to` whatever waits.
+    BeatJump { from: f64, to: f64, relative: bool },
     /// A hot cue press while playing; with `hold`, slip returns from it when it is released.
     HotCue { landing: Landing, hold: bool },
     HotRelease,
@@ -181,6 +183,8 @@ enum WorkerMsg {
     Grid(Option<Arc<BeatMap>>, Option<Arc<EditList>>),
     /// A new edit list (or none), and the new epoch that starts with it.
     Edit(Option<Arc<EditList>>, Reposition),
+    /// The track's stems in place of the mix it plays, from the next block on.
+    Stems(Arc<Stems>),
     Stop,
 }
 
@@ -219,6 +223,12 @@ impl DeckWorker {
     /// Plays a new edit list (or the track) from a new epoch.
     pub fn set_edit(&self, edit: Option<Arc<EditList>>, reposition: Reposition) {
         self.tx.send(WorkerMsg::Edit(edit, reposition)).ok();
+    }
+
+    /// Plays `stems` in place of the material the deck has, from the next block it renders, without moving the playhead.
+    pub fn attach(&mut self, stems: Arc<Stems>) {
+        self.stems = stems.clone();
+        self.tx.send(WorkerMsg::Stems(stems)).ok();
     }
 }
 
@@ -479,8 +489,9 @@ pub struct Worker {
     /// A timeline frame to jump to at the next block.
     jump: Option<f64>,
     voice: Option<Voice>,
-    /// A voice that is fading out, how far its fade starts from the next block's start, and where it is.
-    old: Option<(Voice, f64, f64)>,
+    /// A voice that is fading out, how far its fade starts from the next block's start, where it is, and the material it
+    /// reads (the deck's own, or the mix it played before its stems were attached).
+    old: Option<(Voice, f64, f64, Arc<Stems>)>,
     scratch: Scratch,
     block_buf: Vec<f32>,
     old_buf: Vec<f32>,
@@ -623,6 +634,14 @@ impl Worker {
             WorkerMsg::Edit(edit, to) => {
                 self.edit = edit;
                 self.reposition(to);
+            }
+            WorkerMsg::Stems(stems) => {
+                // The next block starts a voice on the stems where the playhead is, crossfaded from the mix: the two are
+                // the same sound, time-aligned, so nothing moves and nothing is heard but the switch of material.
+                let material = std::mem::replace(&mut self.stems, stems);
+                if let Some(previous) = self.voice.take() {
+                    self.old = Some((previous, 0.0, self.position, material));
+                }
             }
             WorkerMsg::Stop => return false,
         }
@@ -780,9 +799,9 @@ impl Worker {
             }
             Event::LoopRoll { beats, on: true } => {
                 let Some(grid) = self.grid.clone() else { return };
-                // The roll starts on the last multiple of its size at or before where the track is.
+                // The roll starts on the last multiple of its size at or before where the track is, and never before beat 0.
                 let anchor = grid.beat(self.shadow.map_or(self.position, |shadow| self.place(shadow).0));
-                let first = (anchor / beats).floor() * beats;
+                let first = ((anchor / beats).floor() * beats).max(0.0);
                 if self.roll.is_none() {
                     self.roll = Some(Roll { before: self.looping.take() });
                 }
@@ -795,10 +814,11 @@ impl Worker {
             }
             Event::LoopClear => self.looping = None,
             Event::Jump(frame) => self.jump = Some(frame),
-            Event::BeatJump { from, to } => {
+            Event::BeatJump { from, to, relative } => {
                 let Some(grid) = self.grid.clone() else { return };
                 let moved = to - from;
-                self.jump = Some(self.at_beat(&grid, to + self.timeline_beat(&grid, self.position, self.region) - from));
+                let (frame, region) = self.jump.filter(|_| relative).map_or((self.position, self.region), |line| self.place(line));
+                self.jump = Some(self.at_beat(&grid, to + self.timeline_beat(&grid, frame, region) - from));
                 self.shadow = self.shadow.map(|shadow| {
                     let (frame, region) = self.place(shadow);
                     self.at_beat(&grid, self.timeline_beat(&grid, frame, region) + moved)
@@ -920,7 +940,7 @@ impl Worker {
             voice_position = frame - k as f64 * velocity;
             let fresh = Voice::new(&self.stems, self.out_rate, voice_position, speed, factor, backwards, &mut self.scratch.input);
             if let Some(previous) = self.voice.replace(fresh) {
-                self.old = Some((previous, k as f64, start_of_block));
+                self.old = Some((previous, k as f64, start_of_block, self.stems.clone()));
             }
             if k == 0 {
                 header.src_start = frame;
@@ -934,8 +954,8 @@ impl Worker {
         let distance = advance.abs();
         let voice = self.voice.get_or_insert_with(|| Voice::new(&self.stems, self.out_rate, start_of_block, speed, factor, backwards, &mut self.scratch.input));
         voice.render(&self.stems, voice_position, distance, factor, &mut self.scratch, &mut self.block_buf);
-        if let Some((old, fade_at, old_position)) = &mut self.old {
-            old.render(&self.stems, *old_position, distance, factor, &mut self.scratch, &mut self.old_buf);
+        if let Some((old, fade_at, old_position, material)) = &mut self.old {
+            old.render(material, *old_position, distance, factor, &mut self.scratch, &mut self.old_buf);
             for i in 0..BLOCK {
                 let weight = (1.0 - (i as f64 - *fade_at) / FADE).clamp(0.0, 1.0) as f32;
                 for j in 0..FRAME_FLOATS {

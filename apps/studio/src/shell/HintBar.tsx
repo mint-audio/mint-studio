@@ -7,20 +7,35 @@ import { shortcutLabel } from "../commands/registry";
 import { Icon } from "../components/Icon";
 import { useFrame } from "../components/useFrame";
 import { useServices, useStore, useStudio } from "../services";
+import { anythingPlaying } from "./audible";
 import { barBeatText, liveBarBeat } from "./clockText";
 import { SPOKEN_HINT_MS, useShellHints } from "./hints";
 import { RestoreDecks } from "./RestoreDecks";
 import { BOOTH_WINDOW } from "../workspace/layout";
 import { useKeyBindings } from "../workspace/useKeyBindings";
 import { useJobs } from "./useJobs";
+import { baseName, folderOf } from "../panels/export/labels";
 
 /** How long a notification stays in the centre slot unless another replaces it (DESIGN.md, Hint bar). */
 export const NOTICE_MS = 10_000;
 
 const INTERACTIVE = "button, a[href], input, select, textarea, [role=slider], [role=button], [role=option], [role=tab], [role=menuitem], [role=radio], [role=checkbox], [role=switch], [role=gridcell]";
 
+/** What a binding's fixed param must equal on the control; a `{ "$from": … }` param is bound when the key fires, so any control matches it. */
+const matchesParam = (fixed: unknown, given: unknown): boolean =>
+  (typeof fixed === "object" && fixed !== null && "$from" in fixed) || JSON.stringify(fixed) === JSON.stringify(given);
+
+/** The control's command params from `data-command-params` (JSON), or none. */
+function controlParams(control: HTMLElement): Readonly<Record<string, unknown>> {
+  const raw = control.dataset.commandParams;
+  if (!raw) return {};
+  const parsed: unknown = JSON.parse(raw);
+  return typeof parsed === "object" && parsed !== null ? parsed as Record<string, unknown> : {};
+}
+
 /**
- * What the hint bar says about a control: its `data-hint` (else its tooltip or accessible name), the key in use for its `data-command`,
+ * What the hint bar says about a control: its `data-hint` (else its tooltip or accessible name), the key in use for its `data-command`
+ * with its `data-command-params` (a key whose fixed params, such as deck and index, differ from the control's is another control's key),
  * and, when it is disabled, its `data-hint-disabled` reason.
  */
 export function describeControl(element: Element | null, mac = isMac(), bindings: readonly KeyBinding[] = KEY_BINDINGS): string | null {
@@ -31,27 +46,70 @@ export function describeControl(element: Element | null, mac = isMac(), bindings
   if (!text) return null;
   const parts = [text];
   const command = control.dataset.command;
-  const shortcut = command ? bindings.find((binding) => binding.spec.id === command)?.shortcut : undefined;
+  const params = command ? controlParams(control) : {};
+  const shortcut = command
+    ? bindings.find((binding) => binding.spec.id === command && Object.entries(binding.shortcut.params ?? {}).every(([key, fixed]) => matchesParam(fixed, params[key])))?.shortcut
+    : undefined;
   if (shortcut) parts.push(shortcutLabel(shortcut, mac));
   const disabled = control.matches(":disabled, [aria-disabled=true]");
   if (disabled && control.dataset.hintDisabled) parts.push(control.dataset.hintDisabled);
   return parts.join(" · ");
 }
 
+/** The attributes `describeControl` reads: a change to any of them on the hovered control re-describes it. */
+const DESCRIBED = ["data-hint", "title", "aria-label", "data-command", "data-command-params", "disabled", "aria-disabled", "data-hint-disabled"];
+
 /**
- * Follows the pointer and keyboard focus over the whole window and answers the description of the control under either. The pointer's
- * hint clears when it leaves the window, when the window loses focus, and when the workspace changes under a still pointer.
+ * Follows the pointer and keyboard focus over the whole window and answers the description of the control under either. A control that
+ * changes under a still pointer (a pad turned on, the lock unlocked, by a click, a key or the engine) is described again, so the bar
+ * never contradicts it. The pointer's hint clears when it leaves the window, when the window loses focus, and when the workspace changes
+ * under a still pointer.
  */
 function useControlHint(workspace: Workspace): string | null {
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const bindings = useKeyBindings();
   useEffect(() => {
-    const onOver = (event: PointerEvent) => setHovered(describeControl(event.target as Element | null, isMac(), bindings));
-    const onOut = (event: PointerEvent) => { if (event.relatedTarget === null) setHovered(null); };
-    const onLeave = () => setHovered(null);
-    const onFocus = (event: FocusEvent) => setFocused((event.target as HTMLElement).matches?.(":focus-visible") ? describeControl(event.target as Element, isMac(), bindings) : null);
-    const onBlur = () => setFocused(null);
+    // The described controls (the closest with a hint, else the closest interactive one): React keeps them while it swaps their insides.
+    let hoveredControl: Element | null = null;
+    let focusedControl: Element | null = null;
+    const controlOf = (element: Element | null) => element?.closest("[data-hint]") ?? element?.closest(INTERACTIVE) ?? null;
+    const describe = (control: Element | null) => (control?.isConnected ? describeControl(control, isMac(), bindings) : null);
+    const watch = new MutationObserver(() => {
+      setHovered(describe(hoveredControl));
+      if (focusedControl) setFocused(describe(focusedControl));
+    });
+    const observe = () => {
+      watch.disconnect();
+      for (const control of [hoveredControl, focusedControl]) if (control) watch.observe(control, { attributes: true, attributeFilter: DESCRIBED });
+    };
+    const onOver = (event: PointerEvent) => {
+      hoveredControl = controlOf(event.target as Element | null);
+      observe();
+      setHovered(describe(hoveredControl));
+    };
+    const onOut = (event: PointerEvent) => {
+      if (event.relatedTarget !== null) return;
+      hoveredControl = null;
+      observe();
+      setHovered(null);
+    };
+    const onLeave = () => {
+      hoveredControl = null;
+      observe();
+      setHovered(null);
+    };
+    const onFocus = (event: FocusEvent) => {
+      const element = event.target as HTMLElement;
+      focusedControl = element.matches?.(":focus-visible") ? controlOf(element) : null;
+      observe();
+      setFocused(describe(focusedControl));
+    };
+    const onBlur = () => {
+      focusedControl = null;
+      observe();
+      setFocused(null);
+    };
     document.addEventListener("pointerover", onOver);
     document.addEventListener("pointerout", onOut);
     document.documentElement.addEventListener("pointerleave", onLeave);
@@ -59,6 +117,7 @@ function useControlHint(workspace: Workspace): string | null {
     document.addEventListener("focusin", onFocus);
     document.addEventListener("focusout", onBlur);
     return () => {
+      watch.disconnect();
       document.removeEventListener("pointerover", onOver);
       document.removeEventListener("pointerout", onOut);
       document.documentElement.removeEventListener("pointerleave", onLeave);
@@ -71,23 +130,42 @@ function useControlHint(workspace: Workspace): string | null {
   return hovered ?? focused;
 }
 
+/** The time of day as "HH:MM", renewed at each minute by a timer rather than the frame loop, which stops in an idle window. */
+function useWallTime(): string {
+  const read = () => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  };
+  const [time, setTime] = useState(read);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      setTime(read());
+      timer = setTimeout(next, 60_000 - (Date.now() % 60_000));
+    };
+    timer = setTimeout(next, 60_000 - (Date.now() % 60_000));
+    return () => clearTimeout(timer);
+  }, []);
+  return time;
+}
+
 /** Shown when nothing is hovered: the master clock's tempo and bar, and the time of day. */
-function IdleClock() {
+function IdleClock({ workspace }: { workspace: Workspace }) {
   const { studio } = useServices();
   const bpm = useStudio((state) => state.clock?.bpm ?? null);
+  // As the top bar's clock: parked in Studio while it runs free with nothing playing.
+  const parked = useStudio((state) => workspace === "studio" && state.clock !== null && state.clock.source !== "internal" && state.clock.masterDeck === null && !anythingPlaying(state));
   const position = useRef<HTMLSpanElement>(null);
-  const wall = useRef<HTMLSpanElement>(null);
+  const time = useWallTime();
   useFrame(() => {
-    if (position.current) position.current.textContent = barBeatText(liveBarBeat(studio));
-    if (wall.current) {
-      const now = new Date();
-      wall.current.textContent = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    }
+    // Written only when it changes.
+    const bar = barBeatText(parked ? null : liveBarBeat(studio));
+    if (position.current && position.current.textContent !== bar) position.current.textContent = bar;
   });
   return (
     <span className="hint-idle">
       <span className="hint-clock">Clock <strong>{bpm === null ? "–" : bpm.toFixed(2)}</strong> BPM · bar <strong ref={position}>–.–</strong></span>
-      <span className="hint-wall" aria-label="Time of day" ref={wall} />
+      <span className="hint-wall" aria-label="Time of day">{time}</span>
     </span>
   );
 }
@@ -105,12 +183,22 @@ function WindowTooSmall({ workspace, decks }: { workspace: Workspace; decks: Dec
 }
 
 /** Output device and latency: the device name truncates, the latency never does; rate, buffer and any fallback are in the tooltip. */
-function Output() {
+function Output({ workspace }: { workspace: Workspace }) {
+  const { commands, studio } = useServices();
   const output = useStudio((state) => state.output);
   const available = useStudio((state) => state.outputAvailable);
   const connected = useStudio((state) => state.connection === "connected");
   if (!connected) return null;
-  if (!available || !output || output.host === null) return <span className="hint-item hint-output">No output device · choose one in Setup</span>;
+  if (!available || !output || output.host === null) {
+    // Settings open in Studio only (DESIGN.md, What each shows): Booth says where, Studio opens them on Audio.
+    if (workspace === "booth") return <span className="hint-item hint-output">No output device · choose one in Studio's Settings</span>;
+    return (
+      <button
+        type="button" className="hint-item hint-output hint-link" data-command="view.settings" data-hint="Open Settings to choose an audio output"
+        onClick={() => void commands.run("view.settings", {}).then((response) => { if (!response.ok) studio.fail("Settings", response.error.message); })}
+      >No output device · choose one in Settings</button>
+    );
+  }
   const latency = output.measuredRoundTripMs ?? output.reportedLatencyMs;
   const device = output.device ?? output.host.toUpperCase();
   const ms = `${latency.toFixed(1)} ms${output.measuredRoundTripMs === null ? "" : " measured"}`;
@@ -123,14 +211,15 @@ function Output() {
   );
 }
 
-/** Running jobs: the first job's name truncates, its percentage and the count of others never do. */
+/** Running jobs: the one that moved last; its name truncates, its percentage and the count of others never do. */
 function Jobs() {
   const jobs = useJobs();
   if (jobs.length === 0) return null;
   const [first, ...rest] = jobs;
-  const percent = first!.fraction === null ? null : `${Math.round(first!.fraction * 100)}%`;
+  const percent = first!.fraction === null || first!.finished ? null : `${Math.round(first!.fraction * 100)}%`;
+  const summary = first!.finished ? first!.label : `${jobs.length} job${jobs.length === 1 ? "" : "s"} running: ${first!.label}${percent ? ` ${percent}` : ""}`;
   return (
-    <span className="hint-item hint-job" role="status" aria-label={`${jobs.length} job${jobs.length === 1 ? "" : "s"} running: ${first!.label}${percent ? ` ${percent}` : ""}`}>
+    <span className="hint-item hint-job" role="status" aria-label={summary}>
       <span className="hint-job-bar" aria-hidden="true"><span style={{ width: `${Math.round((first!.fraction ?? 0) * 100)}%` }} data-indeterminate={first!.fraction === null || undefined} /></span>
       <span className="hint-job-label" aria-hidden="true" title={first!.label}>{first!.label}</span>
       {percent ? <span className="hint-job-percent" aria-hidden="true">{percent}</span> : null}
@@ -149,6 +238,17 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
   const spoken = useStore(hints.spoken, (value) => value);
   const control = useControlHint(workspace);
   const notice = useStudio((state) => state.notice);
+
+  // When a recording stops, say where its file went: the folder is the engine's (record.configure), not one the DJ picked.
+  const recording = useStudio((state) => state.recording);
+  const lastRecording = useRef(recording);
+  useEffect(() => {
+    const before = lastRecording.current;
+    lastRecording.current = recording;
+    if (recording?.state !== "stopped" || before?.state !== "recording") return;
+    const folder = folderOf(recording.path);
+    hints.say(`Recording saved: ${baseName(recording.path)}${folder ? ` in ${folder}` : ""}`);
+  }, [hints, recording]);
 
   useEffect(() => {
     if (!spoken) return;
@@ -177,7 +277,7 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
   return (
     <footer className="hintbar" aria-label="Hint bar">
       <div className="hint-left" data-spoken={spoken ? true : undefined}>
-        {left ? <span className="hint-text">{spoken ? <Icon name="help" size={14} /> : null}{left}</span> : <IdleClock />}
+        {left ? <span className="hint-text">{spoken ? <Icon name="help" size={14} /> : null}{left}</span> : <IdleClock workspace={workspace} />}
       </div>
       {/* What the shell says is announced politely; hover and focus hints are not, so moving around stays quiet. A new hint replaces the node, so the same words said twice are heard twice. */}
       <div className="visually-hidden" role="status" aria-live="polite">{spoken ? <span key={spoken.id}>{spoken.text}</span> : null}</div>
@@ -195,7 +295,7 @@ export function HintBar({ workspace, decks }: { workspace: Workspace; decks: Dec
       <div className="hint-right">
         <WindowTooSmall workspace={workspace} decks={decks} />
         <Jobs />
-        <Output />
+        <Output workspace={workspace} />
       </div>
     </footer>
   );

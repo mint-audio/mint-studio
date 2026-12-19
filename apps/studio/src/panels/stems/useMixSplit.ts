@@ -13,7 +13,7 @@ export interface MixSplit {
   /** Why the split failed, naming the component; null otherwise. */
   readonly error: string | null;
   start(): void;
-  /** Loads the deck again from its stems at the same position (`Studio.swapToStems`). The engine never swaps under a playing deck. */
+  /** Attaches the split stems to the deck in place, playing or paused (`Studio.swapToStems`). */
   switchToStems(): void;
 }
 
@@ -81,6 +81,7 @@ export function useMixSplit(deck: DeckId): MixSplit {
         if (job.current !== id) return;
         setProgress(null);
         setSplit(prepared.stems);
+        void studio.swapToStems(deck, prepared.stems);
       },
       (cause: unknown) => {
         if (job.current !== id) return;
@@ -89,7 +90,7 @@ export function useMixSplit(deck: DeckId): MixSplit {
         setError(`Stem splitter: ${messageOf(cause)}`);
       },
     );
-  }, [host, track, pluginId, deck]);
+  }, [host, studio, track, pluginId, deck]);
 
   const ready = split ?? stemsReady;
   const switchToStems = useCallback(() => {

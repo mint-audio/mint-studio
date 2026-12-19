@@ -471,6 +471,7 @@
       "required": [
         "bpm",
         "key",
+        "key_confidence",
         "energy",
         "loudness_lufs",
         "grid_trust",
@@ -503,6 +504,19 @@
               "$ref": "#/$defs/key"
             }
           ]
+        },
+        "key_confidence": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          ],
+          "description": "analysis-result key.confidence: how sure the key is (below 0.1 the UI marks it unsure). Null exactly when key is null."
         },
         "energy": {
           "anyOf": [

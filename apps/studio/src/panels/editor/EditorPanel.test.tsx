@@ -10,9 +10,10 @@ import { editorStore, openTrack } from "./session";
 let disposers: (() => void)[] = [];
 afterEach(() => { disposers.forEach((dispose) => dispose()); disposers = []; });
 
-function setup() {
+function setup(stemModel = true) {
   const services = testServices({ splitMs: 0 });
   disposers.push(services.dispose);
+  if (!stemModel) services.mock.setup.setDemoState("not_installed");
   services.studio.start();
   services.commands.start();
   render(<ServicesProvider services={services}><EditorPanel /></ServicesProvider>);
@@ -37,9 +38,13 @@ describe("track editor", () => {
     const strip = await loadDeckA(services);
     const regions = within(strip).getAllByRole("option");
     expect(regions).toHaveLength(1);
-    expect(regions[0]).toHaveAccessibleName(/^Region 1 of 1, bars 1 to \d+/);
+    expect(regions[0]).toHaveAccessibleName(/^Region 1 of 1, timeline bars 1 to (\d+), source bars 1 to \1,/);
     expect(screen.getByRole("slider", { name: "Source bars" })).toHaveAttribute("aria-valuetext", expect.stringMatching(/^Bar 1 of \d+$/));
     expect(screen.getByRole("radio", { name: "Deck A" })).toHaveAttribute("aria-checked", "true");
+    // The source's length is the track's, as the library and the deck say it, not the span of its whole bars.
+    const { transport } = services.studio.state.get().decks[1];
+    const seconds = Math.floor(transport.durationFrames / transport.sampleRate);
+    expect(screen.getByText(/^\d+ bars · \d+:\d\d · /)).toHaveTextContent(` · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} · `);
   });
 
   it("splits and duplicates from the keyboard, applies to the silent deck, and undoes", async () => {
@@ -62,7 +67,7 @@ describe("track editor", () => {
     await user.keyboard("{Control>}d{/Control}");
     const regions = within(strip).getAllByRole("option");
     expect(regions).toHaveLength(4);
-    expect(regions[2]).toHaveAccessibleName(/^Region 3 of 4, bars 5 to 6, 2 bars/);
+    expect(regions[2]).toHaveAccessibleName(/^Region 3 of 4, timeline bars 7 to 8, source bars 5 to 6, 2 bars/);
     expect(regions[2]).toHaveAttribute("aria-selected", "true");
     await until(services, (state) => state.decks[1].transport.edit?.timelineBeats === before + 8);
 
@@ -124,9 +129,9 @@ describe("track editor", () => {
     expect(screen.getByText(/^Removed source bars 9 to 12 \(timeline bars 17 to 20\);/)).toHaveAttribute("role", "status");
     const regions = within(strip).getAllByRole("option");
     expect(regions).toHaveLength(count);
-    expect(regions[0]).toHaveAccessibleName(/^Region 1 of 3, bars 1 to 8, 8 bars/);
-    expect(regions[1]).toHaveAccessibleName(/^Region 2 of 3, bars 1 to 8, 8 bars/);
-    expect(regions[2]).toHaveAccessibleName(/^Region 3 of 3, bars 13 to /);
+    expect(regions[0]).toHaveAccessibleName(/^Region 1 of 3, timeline bars 1 to 8, source bars 1 to 8, 8 bars/);
+    expect(regions[1]).toHaveAccessibleName(/^Region 2 of 3, timeline bars 9 to 16, source bars 1 to 8, 8 bars/);
+    expect(regions[2]).toHaveAccessibleName(/^Region 3 of 3, timeline bars 17 to \d+, source bars 13 to /);
   });
 
   it("will not save an edit that is the original, selects the suggested name, and names the edit on the deck", async () => {
@@ -172,7 +177,8 @@ describe("track editor", () => {
     await user.click(screen.getByRole("button", { name: "Cut" }));
     expect(screen.getByText(/^Removed timeline bars 21 to 24 \(source bars 13 to 16\);/)).toBeInTheDocument();
     expect(within(strip).getAllByRole("option").map((one) => one.getAttribute("aria-label")!.replace(/, \d+:\d+$/, ""))).toEqual([
-      "Region 1 of 4, bars 1 to 8, 8 bars", "Region 2 of 4, bars 1 to 8, 8 bars", "Region 3 of 4, bars 9 to 12, 4 bars", expect.stringMatching(/^Region 4 of 4, bars 17 to /),
+      "Region 1 of 4, timeline bars 1 to 8, source bars 1 to 8, 8 bars", "Region 2 of 4, timeline bars 9 to 16, source bars 1 to 8, 8 bars",
+      "Region 3 of 4, timeline bars 17 to 20, source bars 9 to 12, 4 bars", expect.stringMatching(/^Region 4 of 4, timeline bars 21 to \d+, source bars 17 to /),
     ]);
   });
 
@@ -217,14 +223,37 @@ describe("track editor", () => {
     await user.clear(screen.getByRole("textbox", { name: "Save as" }));
     await user.type(screen.getByRole("textbox", { name: "Save as" }), "Outro x2{Enter}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Render to file…" })).toBeEnabled());
+    expect(screen.getByRole("combobox", { name: "Render format" })).toHaveValue("24");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Render format" }), "WAV 16-bit");
     await user.click(screen.getByRole("button", { name: "Render to file…" }));
     const uid = services.studio.state.get().decks[1].trackUid!;
     const [version] = (await services.library.editsList(uid)).edit_lists;
     await waitFor(() => expect(run).toHaveBeenCalledWith({
-      command: "export.track", params: { track: uid, edit: version!.uid, path: expect.stringMatching(/\(Outro x2\)\.wav$/) },
+      command: "export.track", params: { track: uid, edit: version!.uid, path: expect.stringMatching(/\(Outro x2\)\.wav$/), bit_depth: 16 },
     }));
-    // The browser's mock render job answers the executor's report.
-    expect(await screen.findByText(/^Rendered Outro x2 to .*\(Outro x2\)\.wav\.$/)).toBeInTheDocument();
+    // The browser's mock render job answers the executor's report, on its own line: the edit's status line keeps what it said.
+    expect(await screen.findByText(/^Rendered Outro x2: .*\(Outro x2\)\.wav · \d+:\d\d · 16-bit, 48 kHz$/)).toBeInTheDocument();
+    expect(screen.getByText("Saved as Outro x2.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show in folder" }));
+    expect(services.mock.system.revealed).toEqual([expect.stringMatching(/\(Outro x2\)\.wav$/)]);
+  });
+
+  it("says a render is under way on its button and line until the file is written", async () => {
+    const services = setup();
+    await loadDeckA(services);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Extend outro by 8 bars" }));
+    await user.click(screen.getByRole("button", { name: "Save as…" }));
+    await user.type(screen.getByRole("textbox", { name: "Save as" }), "{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Render to file…" })).toBeEnabled());
+    let finish: (value: Awaited<ReturnType<typeof services.control.run>>) => void = () => undefined;
+    vi.spyOn(services.control, "run").mockImplementationOnce(() => new Promise((done) => { finish = done; }));
+    await user.click(screen.getByRole("button", { name: "Render to file…" }));
+    expect(await screen.findByRole("button", { name: "Rendering…" })).toBeDisabled();
+    expect(screen.getByText(/^Rendering Edit to .*\(Edit\)\.wav…$/)).toBeInTheDocument();
+    await act(async () => finish({ ok: false, command: "export.track", error: { code: "failed", domain: "library", domain_code: "io_error", message: "The folder is gone." } }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Render of Edit failed (io_error: The folder is gone.)");
+    expect(screen.getByRole("button", { name: "Render to file…" })).toBeEnabled();
   });
 
   it("opens a library track view.editor points it at and says it cannot be edited without a grid", async () => {
@@ -233,6 +262,18 @@ describe("track editor", () => {
     await screen.findByText("Load a track on a deck to edit it");
     act(() => openTrack(editorStore(services.studio), services.studio.state.get().decks, entry.uid));
     expect(await screen.findByText("Set a grid first")).toBeInTheDocument();
+  });
+
+  it("offers only stem setup when its deck failed for want of a stem model, without repeating the deck's message", async () => {
+    const services = setup(false);
+    await until(services, (state) => state.connection === "connected");
+    act(() => services.studio.state.update((state) => ({
+      ...state, decks: { ...state.decks, 1: { ...state.decks[1], stage: "failed", failure: { component: "Stem splitter", message: "The stem model is not installed." } } },
+    })));
+    expect(await screen.findByRole("button", { name: "Open stem setup" })).toBeInTheDocument();
+    expect(screen.getByText("No stem model installed")).toBeInTheDocument();
+    expect(screen.queryByText(/The stem model is not installed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("names the failing library when a track cannot be opened, with Retry", async () => {

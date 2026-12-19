@@ -105,21 +105,41 @@ describe("Waveforms panel", () => {
     expect(slider).not.toHaveAccessibleDescription();
   });
 
-  it("collapses empty lanes to 32 px strips and gives a loaded lane the height (Studio)", async () => {
-    const empty = setup();
-    const first = show(empty);
+  it("keeps an equal lane per deck, loaded or not, so nothing moves when a deck loads (Studio)", async () => {
+    const services = setup();
+    const { container } = show(services);
     await screen.findByRole("group", { name: "Deck A lane" });
-    expect(first.container.querySelector<HTMLElement>(".wave-lanes")!.style.gridTemplateRows).toBe("32px 32px");
-    first.unmount();
+    const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
+    const equal = "minmax(0, 1fr) var(--wave-overview) minmax(0, 1fr) var(--wave-overview)";
+    expect(lanes.style.gridTemplateRows).toBe(equal);
+    await load(services, 1);
+    expect(lanes.style.gridTemplateRows).toBe(equal);
+    await load(services, 2);
+    act(() => screen.getByRole("slider", { name: /^Deck A waveform/ }).focus());
+    expect(lanes.style.gridTemplateRows).toBe(equal);
+  });
+
+  it("does not redraw an idle lane: the engine's idle deck.state changes nothing it draws", async () => {
     const services = setup();
     await load(services, 1);
     const { container } = show(services);
     await screen.findByRole("slider", { name: /^Deck A waveform/ });
-    const lanes = container.querySelector<HTMLElement>(".wave-lanes")!;
-    expect(lanes.style.gridTemplateRows).toBe("minmax(0, 1fr) var(--wave-overview) 32px");
-    expect(container.querySelector('.wave-lane[data-deck="2"] .wave-overview')).toHaveAttribute("hidden");
-    await load(services, 2);
-    await waitFor(() => expect(lanes.style.gridTemplateRows).toBe("minmax(0, 3fr) var(--wave-overview) minmax(0, 1fr) var(--wave-overview)"));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Deck A lane" }).querySelector(".wave-status")).toBeNull());
+    await frames(4);
+    const canvases = [...container.querySelectorAll<HTMLCanvasElement>('.wave-lane[data-deck="1"] canvas')];
+    expect(canvases).toHaveLength(2);
+    const before = canvases.map((canvas) => draws.get(canvas) ?? 0);
+    expect(before.every((count) => count > 0)).toBe(true);
+    // An idle deck.state (10 Hz on a loaded, stopped deck) is a new slot and transport with the same values.
+    for (let at = 0; at < 5; at += 1) {
+      act(() => services.studio.state.update((state) => ({ ...state, decks: { ...state.decks, 1: { ...state.decks[1], transport: { ...state.decks[1].transport } } } })));
+      await frames(2);
+    }
+    expect(canvases.map((canvas) => draws.get(canvas) ?? 0)).toEqual(before);
+    // A change it draws (a hot cue) redraws both.
+    await act(async () => { await services.studio.command({ cmd: "deck.hotcue.set", deck: 1, index: 1, position: { ms: 5000 } }); });
+    await frames(3);
+    canvases.forEach((canvas, at) => expect(draws.get(canvas)).toBeGreaterThan(before[at]!));
   });
 
   it("Focus lane gives the focused deck the row and shrinks the others to strips (Studio)", async () => {
@@ -202,6 +222,63 @@ describe("Waveforms panel", () => {
     expect(within(lane).getByRole("button", { name: /colours: Three-band/ })).toHaveTextContent("3-band");
     expect(within(lane).queryByText("No grid")).not.toBeInTheDocument();
     expect(draws.get(lane.querySelector<HTMLCanvasElement>(".wave-canvas")!)).toBeGreaterThan(0);
+  });
+
+  it("the Booth dimmer lowers the waveform body but draws the playhead at full strength", async () => {
+    const services = setup();
+    await services.profiles.update({ workspace: "booth" });
+    await load(services, 1);
+    const { container } = show(services);
+    await screen.findByRole("slider", { name: /^Deck A waveform/ });
+    await waitFor(() => expect(screen.getByRole("group", { name: "Deck A lane" }).querySelector(".wave-status")).toBeNull());
+    await frames(3);
+    const canvas = container.querySelector<HTMLCanvasElement>('.wave-lane[data-deck="1"] .wave-overview')!;
+    const drawn: { readonly call: string; readonly alpha: number }[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      const target = this;
+      let alpha = 1;
+      return new Proxy({}, {
+        get: (_target, key) => {
+          if (key === "canvas") return target;
+          if (key === "globalAlpha") return alpha;
+          if (key === "measureText") return () => ({ width: 24 });
+          return (...args: unknown[]) => { if (target === canvas && typeof key === "string") drawn.push({ call: key, alpha }); return args.length < 0 ? null : undefined; };
+        },
+        set: (_target, key, value) => { if (key === "globalAlpha") alpha = value as number; return true; },
+      }) as never;
+    });
+    // The workspace sets the property on its root; the lane reads what reaches its canvas.
+    container.querySelector<HTMLElement>('.wave-lane[data-deck="1"] .wave-canvas')!.style.setProperty("--studio-dim", "0.45");
+    await act(() => services.profiles.update({ dim: 45 }));
+    await frames(4);
+    const body = drawn.filter((one) => one.call === "drawImage" || one.call === "putImageData");
+    expect(body.length).toBeGreaterThan(0);
+    expect(body.every((one) => one.alpha === 0.45)).toBe(true);
+    // The playhead, cue marks and the played shade are drawn over the body at full strength.
+    expect(drawn.filter((one) => one.call === "fillRect").at(-1)?.alpha).toBe(1);
+  });
+
+  it("shows a phase meter on a deck playing against the master, and none on the master or a paused pair", async () => {
+    const services = setup();
+    await load(services, 1);
+    await load(services, 2);
+    const { container } = show(services);
+    await screen.findByRole("slider", { name: /^Deck B waveform/ });
+    await frames(3);
+    const meter = (deck: number) => container.querySelector<HTMLElement>(`.wave-lane[data-deck="${deck}"] .wave-phase`)!;
+    expect(meter(2).hidden).toBe(true);
+    await act(async () => {
+      await services.studio.command({ cmd: "deck.play", deck: 1 });
+      await services.studio.command({ cmd: "deck.play", deck: 2 });
+    });
+    await waitFor(() => expect(services.studio.state.get().decks[2].transport.playing).toBe(true));
+    await frames(4);
+    expect(meter(2).hidden).toBe(false);
+    expect(meter(2).title).toMatch(/master$/);
+    expect(meter(2).style.getPropertyValue("--phase")).toMatch(/^-?0\.\d\d$/);
+    // The offset is also a figure in the lane, readable at arm's length.
+    expect(meter(2).querySelector(".wave-phase-value")?.textContent).toMatch(/^(0|[+−]\d{1,2}) %$/);
+    expect(meter(1).hidden).toBe(true);
   });
 
   it("jumps by beats from the keyboard and zooms with plus and minus", async () => {
@@ -358,6 +435,20 @@ describe("Waveforms panel", () => {
     act(() => { overview.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 100 })); });
     expect(run).not.toHaveBeenCalled();
     expect(hints.spoken.get()?.text).toBe("Deck A is playing: seek it with the deck's controls, so a stray click never jumps the music");
+  });
+
+  it("Booth's overview never seeks, and a click on it says how to move the deck instead", async () => {
+    const services = setup();
+    await services.profiles.update({ workspace: "booth" });
+    await load(services, 1);
+    const { container } = show(services);
+    await screen.findByRole("slider", { name: /^Deck A waveform/ });
+    const run = vi.spyOn(services.commands, "run");
+    const overview = container.querySelector<HTMLCanvasElement>('.wave-lane[data-deck="1"] .wave-overview')!;
+    expect(overview).not.toHaveAttribute("data-seekable");
+    act(() => { overview.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 100 })); });
+    expect(run).not.toHaveBeenCalled();
+    expect(hints.spoken.get()?.text).toMatch(/^Booth's overview only shows deck A's song/);
   });
 
   it("scrubs by dragging the lane, and moves a hot cue by dragging its flag (Studio)", async () => {

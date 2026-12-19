@@ -175,7 +175,8 @@ export interface AutomixSong {
   id: string;
   track: TrackRef;
   track_hash: string;
-  model_id: string;
+  /** Absent on a full-mix song: its stems are not split, so it plays its unsplit track on a mix-only deck (docs/automix.md, Full-mix songs). */
+  model_id?: string;
   at_beat: number;
   start_beat: number;
   beats: number;

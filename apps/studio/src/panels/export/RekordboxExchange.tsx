@@ -95,7 +95,7 @@ function ImportSection() {
           <label className="field">
             Beat grids
             <select className="studio-input" value={form.grids} onChange={(event) => set({ grids: event.target.value as ExportForm["rbImport"]["grids"] })}>
-              <option value="import">Take rekordbox's grids</option>
+              <option value="import">{form.onConflict === "prefer_xml" ? "Take rekordbox's grids, over grids you edited (not locked ones)" : "Take rekordbox's grids where you have not edited one"}</option>
               <option value="keep_analysis">Keep Mint Studio's analysis</option>
             </select>
           </label>
@@ -108,7 +108,7 @@ function ImportSection() {
         <label className="field">
           Place playlists in
           <select className="studio-input" value={form.intoFolder ?? ""} onChange={(event) => set({ intoFolder: event.target.value || null })}>
-            <option value="">A new dated “rekordbox” folder at the top</option>
+            <option value="">A new folder “rekordbox” with today’s date and time, at the top</option>
             {folders.map(({ node, depth }) => <option key={node.uid} value={node.uid}>{`${" ".repeat(depth * 2)}${node.name}`}</option>)}
           </select>
         </label>
